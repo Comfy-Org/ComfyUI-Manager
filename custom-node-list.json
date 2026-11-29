@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "bewizsky",
+            "title": "Eyes4AI Text Repair",
+            "reference": "https://github.com/bewizsky/eyes4ai-text-repair",
+            "files": [
+                "https://github.com/bewizsky/eyes4ai-text-repair"
+            ],
+            "install_type": "git-clone",
+            "description": "Find misspelled text in photos and AI-generated images with Gemini, then use an image-editing workflow to fix localized text and review spelling and style. Includes check-only and SenseNova U1.6 examples."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
