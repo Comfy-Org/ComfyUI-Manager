@@ -40,7 +40,7 @@ def load_execute_install_script(manager_util, calls):
         "sys": sys,
         "open": ansi_open,
         "manager_util": manager_util,
-        "remap_pip_package": lambda name: name,
+        "cm_global": types.SimpleNamespace(pip_overrides={}),
         "try_install_script": lambda url, repo_path, cmd, instant_execution=False: calls.append(cmd),
         "comfy_path": "",
         "manager_files_path": "",
@@ -58,7 +58,7 @@ def load_install_at_startup(manager_util, calls):
     namespace = {
         "os": os,
         "manager_util": manager_util,
-        "remap_pip_package": lambda name: name,
+        "cm_global": types.SimpleNamespace(pip_overrides={}),
         "is_installed": lambda name: False,
         "process_wrap": lambda cmd, cwd, **kwargs: calls.append(cmd),
         "processed_install": set(),
@@ -139,6 +139,19 @@ def test_requirement_line_with_a_no_break_space_fails_the_install(tmp_path, monk
     with pytest.raises(UnicodeDecodeError) as error:
         execute_install_script("https://example.invalid/pack", str(tmp_path))
     assert str(error.value) == "'charmap' codec can't decode byte 0x9d in position 12: character maps to <undefined>"
+    assert calls == []
+
+
+def test_requirement_with_a_non_ascii_url_fragment_fails_the_install(tmp_path, monkeypatch):
+    manager_util = ansi_manager_util(monkeypatch)
+    chardet_names(monkeypatch, "utf-8")
+    (tmp_path / "requirements.txt").write_text("git+https://host/repo#egg=依存\nrich\n", encoding="utf-8")
+
+    calls = []
+    execute_install_script = load_execute_install_script(manager_util, calls)
+
+    with pytest.raises(UnicodeDecodeError):
+        execute_install_script("https://example.invalid/pack", str(tmp_path))
     assert calls == []
 
 

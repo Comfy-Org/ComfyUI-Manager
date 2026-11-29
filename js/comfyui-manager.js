@@ -133,17 +133,6 @@ docStyle.innerHTML = `
 	text-decoration: underline;
 }
 
-#alternatives-grid a {
-	color: #5555FF;
-	font-weight: bold;
-	text-decoration: none;
-}
-
-#alternatives-grid a:hover {
-	color: #7777FF;
-	text-decoration: underline;
-}
-
 .cm-notice-board {
 	width: auto;
 	height: 280px;
@@ -425,13 +414,22 @@ const style = `
 #cm-manual-button-menu {
 	z-index: 10000000000 !important;
 }
+.cm-share-none .cm-share-button {
+	display: none;
+}
 `;
+
+// the frontend mounts the new style buttons into its top bar after setup(), so they are hidden by a class of the page
+function update_share_buttons() {
+	document.body.classList.toggle("cm-share-none", share_option === 'none');
+}
 
 async function init_share_option() {
 	api.fetchApi('/manager/share_option')
 		.then(response => response.text())
 		.then(data => {
 			share_option = to_share_option(data);
+			update_share_buttons();
 		});
 }
 
@@ -706,7 +704,7 @@ async function onQueueStatus(event) {
 
 		let msg = "";
 		
-		if(success_list.length == 0 && comfyui_state.startsWith('skip')) {
+		if(success_list.length == 0 && (comfyui_state == null || comfyui_state.startsWith('skip'))) {
 			if(failed_list.length == 0) {
 				msg += "You are already up to date.";
 			}
@@ -718,7 +716,7 @@ async function onQueueStatus(event) {
 				msg += "ComfyUI has been updated to latest nightly version.<BR><BR>";
 				infoToast("ComfyUI has been updated to the latest nightly version.");
 			}
-			else if(comfyui_state.startsWith('success-stable')) {
+			else if(comfyui_state?.startsWith('success-stable')) {
 				const ver = comfyui_state.split("-").pop();
 				msg += `ComfyUI has been updated to ${ver}.<BR><BR>`;
 				infoToast(`ComfyUI has been updated to ${ver}`);
@@ -1160,12 +1158,7 @@ class ManagerMenuDialog extends ComfyDialog {
 			const value = event.target.value;
 			share_option = value;
 			api.fetchApi('/manager/share_option', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
-			const shareButton = document.getElementById("shareButton");
-			if (value === 'none') {
-				shareButton.style.display = "none";
-			} else {
-				shareButton.style.display = "inline-block";
-			}
+			update_share_buttons();
 		});
 
 		const shareSetttingItem = createSettingsCombo("Share", share_combo);
@@ -1621,7 +1614,8 @@ app.registerExtension({
 						}
 						ShareDialogChooser.instance.show();
 					},
-					tooltip: "Share"
+					tooltip: "Share",
+					classList: "comfyui-button cm-share-button"
 				}).element
 			);
 
@@ -1661,11 +1655,7 @@ app.registerExtension({
 		// make the background color a gradient of blue to green
 		shareButton.style.background = "linear-gradient(90deg, #00C9FF 0%, #92FE9D 100%)";
 		shareButton.style.color = "black";
-
-		// Load share option from local storage to determine whether to show
-		// the share button.
-		const shouldShowShareButton = share_option !== 'none';
-		shareButton.style.display = shouldShowShareButton ? "inline-block" : "none";
+		shareButton.className = "cm-share-button";
 
 		menu.append(shareButton);
 	},
