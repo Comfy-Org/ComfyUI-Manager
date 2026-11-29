@@ -1,16 +1,6 @@
 {
     "custom_nodes": [
         {
-            "author": "bewizsky",
-            "title": "Eyes4AI Text Repair",
-            "reference": "https://github.com/bewizsky/eyes4ai-text-repair",
-            "files": [
-                "https://github.com/bewizsky/eyes4ai-text-repair"
-            ],
-            "install_type": "git-clone",
-            "description": "Find misspelled text in photos and AI-generated images with Gemini, then use an image-editing workflow to fix localized text and review spelling and style. Includes check-only and SenseNova U1.6 examples."
-        },
-        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
@@ -60783,16 +60773,6 @@
         },
         {
             "author": "ukr8b3g-cmyk",
-            "title": "Anima Character Sheet Designer",
-            "reference": "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer",
-            "files": [
-                "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer"
-            ],
-            "install_type": "git-clone",
-            "description": "Create character sheets in ComfyUI with Anima, using prompt text or local image tags. Generate up to 13 independent views with editable prompts and assemble them into a sheet."
-        },
-        {
-            "author": "ukr8b3g-cmyk",
             "title": "H3 Character Sheet Designer",
             "reference": "https://github.com/ukr8b3g-cmyk/H3-Character-Sheet-Designer",
             "files": [
@@ -60880,6 +60860,16 @@
             ],
             "install_type": "git-clone",
             "description": "Translate image prompts and plain text locally through LM Studio with PLaMo 3 Translate. Supports 53 language choices, side-by-side editors, and automatic splitting for long text."
+        },
+        {
+            "author": "ukr8b3g-cmyk",
+            "title": "Anima Character Sheet Designer",
+            "reference": "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer",
+            "files": [
+                "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer"
+            ],
+            "install_type": "git-clone",
+            "description": "Create character sheets in ComfyUI with Anima, using prompt text or local image tags. Generate up to 13 independent views with editable prompts and assemble them into a sheet."
         },
         {
             "author": "D33MO",
@@ -62790,17 +62780,6 @@
             "description": "Run hosted image, video, audio and 3D models from ComfyUI with a ModelRunner API key. One typed node per model. (No GPU Required)"
         },
         {
-            "author": "alaintural",
-            "title": "SyncTile for MiniMax H3",
-            "id": "synctile-h3",
-            "reference": "https://github.com/alaintural/synctile-h3",
-            "files": [
-                "https://github.com/alaintural/synctile-h3"
-            ],
-            "install_type": "git-clone",
-            "description": "SyncTileRefine takes a MiniMax H3 video to 1080p, 2K or 4K on one 24 GB card. Overlapping tiles are blended in latent space after every sampling step, so the result has no seams. A ready workflow is included."
-        },
-        {
             "author": "an80sPWNstar",
             "title": "MiniMax H3 Image Batch",
             "id": "comfyui-h3-image-batch",
@@ -62996,6 +62975,27 @@
             ],
             "install_type": "git-clone",
             "description": "A chat node for the TeamoRouter API: write or expand prompts, caption an input image with a vision model, or translate text with Claude, GPT, Gemini, DeepSeek, GLM, Kimi or Qwen through one OpenAI-compatible API key. You need your own TeamoRouter API key and prepaid balance. No extra dependencies."
+        },
+        {
+            "author": "alaintural",
+            "title": "SyncTile for MiniMax H3",
+            "id": "synctile-h3",
+            "reference": "https://github.com/alaintural/synctile-h3",
+            "files": [
+                "https://github.com/alaintural/synctile-h3"
+            ],
+            "install_type": "git-clone",
+            "description": "SyncTileRefine takes a MiniMax H3 video to 1080p, 2K or 4K on one 24 GB card. Overlapping tiles are blended in latent space after every sampling step, so the result has no seams. A ready workflow is included."
+        },
+        {
+            "author": "bewizsky",
+            "title": "Eyes4AI Text Repair",
+            "reference": "https://github.com/bewizsky/eyes4ai-text-repair",
+            "files": [
+                "https://github.com/bewizsky/eyes4ai-text-repair"
+            ],
+            "install_type": "git-clone",
+            "description": "Find misspelled text in photos and AI-generated images with Gemini, then use an image-editing workflow to fix localized text and review spelling and style. Includes check-only and SenseNova U1.6 examples."
         },
         {
             "author": "ntdviet",

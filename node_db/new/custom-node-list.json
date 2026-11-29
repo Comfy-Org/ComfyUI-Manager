@@ -1,8 +1,39 @@
 {
     "custom_nodes": [
         {
+            "author": "bewizsky",
+            "title": "Eyes4AI Text Repair",
+            "reference": "https://github.com/bewizsky/eyes4ai-text-repair",
+            "files": [
+                "https://github.com/bewizsky/eyes4ai-text-repair"
+            ],
+            "install_type": "git-clone",
+            "description": "Find misspelled text in photos and AI-generated images with Gemini, then use an image-editing workflow to fix localized text and review spelling and style. Includes check-only and SenseNova U1.6 examples."
+        },
+        {
+            "author": "ukr8b3g-cmyk",
+            "title": "Anima Character Sheet Designer",
+            "reference": "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer",
+            "files": [
+                "https://github.com/ukr8b3g-cmyk/Anima-Character-Sheet-Designer"
+            ],
+            "install_type": "git-clone",
+            "description": "Create character sheets in ComfyUI with Anima, using prompt text or local image tags. Generate up to 13 independent views with editable prompts and assemble them into a sheet."
+        },
+        {
+            "author": "alaintural",
+            "title": "SyncTile for MiniMax H3",
+            "id": "synctile-h3",
+            "reference": "https://github.com/alaintural/synctile-h3",
+            "files": [
+                "https://github.com/alaintural/synctile-h3"
+            ],
+            "install_type": "git-clone",
+            "description": "SyncTileRefine takes a MiniMax H3 video to 1080p, 2K or 4K on one 24 GB card. Overlapping tiles are blended in latent space after every sampling step, so the result has no seams. A ready workflow is included."
+        },
+        {
             "author": "AceDataCloud",
-            "title": "Wan by Ace Data Cloud",
+            "title": "Wan",
             "id": "wan",
             "reference": "https://github.com/AceDataCloud/WanComfyUI",
             "files": [
@@ -13,7 +44,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Veo by Ace Data Cloud",
+            "title": "Veo",
             "id": "veo",
             "reference": "https://github.com/AceDataCloud/VeoComfyUI",
             "files": [
@@ -24,7 +55,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Seedream by Ace Data Cloud",
+            "title": "Seedream",
             "id": "seedream",
             "reference": "https://github.com/AceDataCloud/SeedreamComfyUI",
             "files": [
@@ -35,7 +66,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Seedance by Ace Data Cloud",
+            "title": "Seedance",
             "id": "ace-seedance",
             "reference": "https://github.com/AceDataCloud/SeedanceComfyUI",
             "files": [
@@ -46,7 +77,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Qwen Image by Ace Data Cloud",
+            "title": "Qwen Image",
             "id": "qwen-image",
             "reference": "https://github.com/AceDataCloud/QwenImageComfyUI",
             "files": [
@@ -57,7 +88,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Nano Banana by Ace Data Cloud",
+            "title": "Nano Banana",
             "id": "nano-banana",
             "reference": "https://github.com/AceDataCloud/NanoBananaComfyUI",
             "files": [
@@ -68,7 +99,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "MiniMax H3 by Ace Data Cloud",
+            "title": "MiniMax H3",
             "id": "ace-minimax-h3",
             "reference": "https://github.com/AceDataCloud/MiniMaxH3ComfyUI",
             "files": [
@@ -79,7 +110,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Midjourney by Ace Data Cloud",
+            "title": "Midjourney",
             "id": "midjourney",
             "reference": "https://github.com/AceDataCloud/MidjourneyComfyUI",
             "files": [
@@ -90,7 +121,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Kling by Ace Data Cloud",
+            "title": "Kling",
             "id": "kling",
             "reference": "https://github.com/AceDataCloud/KlingComfyUI",
             "files": [
@@ -101,7 +132,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Happy Horse by Ace Data Cloud",
+            "title": "Happy Horse",
             "id": "happy-horse",
             "reference": "https://github.com/AceDataCloud/HappyHorseComfyUI",
             "files": [
@@ -112,7 +143,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Grok by Ace Data Cloud",
+            "title": "Grok",
             "id": "grok",
             "reference": "https://github.com/AceDataCloud/GrokComfyUI",
             "files": [
@@ -123,7 +154,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Google Search by Ace Data Cloud",
+            "title": "Google Search",
             "id": "google-search",
             "reference": "https://github.com/AceDataCloud/GoogleSearchComfyUI",
             "files": [
@@ -134,7 +165,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Flux by Ace Data Cloud",
+            "title": "Flux",
             "id": "flux",
             "reference": "https://github.com/AceDataCloud/FluxComfyUI",
             "files": [
@@ -145,7 +176,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Fish Audio by Ace Data Cloud",
+            "title": "Fish Audio",
             "id": "fish-audio",
             "reference": "https://github.com/AceDataCloud/FishAudioComfyUI",
             "files": [
@@ -156,7 +187,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Face Transform by Ace Data Cloud",
+            "title": "Face Transform",
             "id": "face-transform",
             "reference": "https://github.com/AceDataCloud/FaceTransformComfyUI",
             "files": [
@@ -167,7 +198,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Ace Chat by Ace Data Cloud",
+            "title": "Ace Chat",
             "id": "ace-chat",
             "reference": "https://github.com/AceDataCloud/AceChatComfyUI",
             "files": [
@@ -766,12 +797,12 @@
         },
         {
             "author": "Statite",
-            "title": "ComfyUI-SpecAR",
+            "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
-            "reference": "https://github.com/statite-ai/ComfyUI-SpecAR",
-            "files": ["https://github.com/statite-ai/ComfyUI-SpecAR"],
+            "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
+            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
             "install_type": "git-clone",
-            "description": "SpecAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
+            "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
         {
             "author": "hanshs474",
@@ -1699,7 +1730,7 @@
         },
         {
             "author": "AceDataCloud",
-            "title": "Suno by Ace Data Cloud",
+            "title": "Suno",
             "id": "ace-suno",
             "reference": "https://github.com/AceDataCloud/SunoComfyUI",
             "files": [
