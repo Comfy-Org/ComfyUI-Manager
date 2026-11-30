@@ -1,6 +1,255 @@
 {
     "custom_nodes": [
         {
+            "author": "lunaaispace-eng",
+            "title": "LLM_Prompt [WIP] [REMOVED]",
+            "reference": "https://github.com/lunaaispace-eng/LLM_Prompt",
+            "files": [
+                "https://github.com/lunaaispace-eng/LLM_Prompt"
+            ],
+            "install_type": "git-clone",
+            "description": "LLM prompt node for ComfyUI. (Description by CC)\nNOTE: The files in the repo are not organized."
+        },
+        {
+            "author": "Laolilzp",
+            "title": "Laoli3D [UNSAFE] [REMOVED]",
+            "reference": "https://github.com/Laolilzp/Laoli3D",
+            "files": [
+                "https://github.com/Laolilzp/Laoli3D"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI 3D pose editor enabling visual character manipulation and ControlNet image generation for precise AI figure control without prompt description. (Description by CC)[w/This nodepack contains a node that has a vulnerability allowing write to arbitrary file paths.]"
+        },
+        {
+            "author": "gordon123",
+            "title": "ComfyUI_DreamBoard [WIP] [REMOVED]",
+            "reference": "https://github.com/gordon123/ComfyUI_DreamBoard",
+            "files": [
+                "https://github.com/gordon123/ComfyUI_DreamBoard"
+            ],
+            "install_type": "git-clone",
+            "description": "for making storyboard UNDERCONSTRUCTION!"
+        },
+        {
+            "author": "Agnuxo1",
+            "title": "silicon-comfyui-node [WIP] [REMOVED]",
+            "reference": "https://github.com/Agnuxo1/silicon-comfyui-node",
+            "files": [
+                "https://github.com/Agnuxo1/silicon-comfyui-node"
+            ],
+            "install_type": "git-clone",
+            "description": "A ComfyUI custom node that embeds and verifies cryptographic watermarks in images using SiliconSignature technology.\nNOTE: The files in the repo are not organized."
+        },
+        {
+            "author": "Zeknes",
+            "title": "Comfyui-LLM-Chat [REMOVED]",
+            "reference": "https://github.com/Zeknes/Comfyui-LLM-Chat",
+            "files": [
+                "https://github.com/Zeknes/Comfyui-LLM-Chat"
+            ],
+            "install_type": "git-clone",
+            "description": "Custom ComfyUI node providing unified access to multiple Large Language Models including OpenAI-compatible APIs and local Ollama instances with image support."
+        },
+        {
+            "author": "toxicwind",
+            "title": "TTools for ComfyUI [REMOVED]",
+            "id": "ttools",
+            "reference": "https://github.com/toxicwind/ComfyUI-TTools",
+            "files": [
+                "https://github.com/toxicwind/ComfyUI-TTools"
+            ],
+            "install_type": "git-clone",
+            "description": "Text Randomization and Formatting, JSON Extraction and Processing, SD3 Resolution Solver"
+        },
+        {
+            "author": "StarIICraft",
+            "title": "ComfyUI-Simple-Selector [REMOVED]",
+            "reference": "https://github.com/StarIICraft/ComfyUI-Simple-Selector",
+            "files": [
+                "https://github.com/StarIICraft/ComfyUI-Simple-Selector"
+            ],
+            "install_type": "git-clone",
+            "description": "Logic control node with 5 universal input ports that checks connections in reverse priority order and outputs the index of the first valid active input, with support for muted nodes and any data type."
+        },
+        {
+            "author": "latentastronaut",
+            "title": "comfyui-latent-astronaut-suite [REMOVED]",
+            "reference": "https://github.com/latentastronaut/comfyui-latent-astronaut-suite",
+            "files": [
+                "https://github.com/latentastronaut/comfyui-latent-astronaut-suite"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI nodes for batch processing, loops, and iteration workflows"
+        },
+        {
+            "author": "isam2024",
+            "title": "ComfyUI-FluxHallucinate [REMOVED]",
+            "reference": "https://github.com/isam2024/ComfyUI-FluxHallucinate",
+            "files": [
+                "https://github.com/isam2024/ComfyUI-FluxHallucinate"
+            ],
+            "install_type": "git-clone",
+            "description": "Intentionally degrade Flux dev.1's prompt adherence to recreate the loose, random, *hallucinatory* feel of SD1.5 / SDXL."
+        },
+        {
+            "author": "IA-gyz",
+            "title": "Magik Clone Output [REMOVED]",
+            "reference": "https://github.com/IA-gyz/comfyui-magik-clone-output",
+            "files": [
+                "https://github.com/IA-gyz/comfyui-magik-clone-output"
+            ],
+            "install_type": "git-clone",
+            "description": "Magik Clone Output"
+        },
+        {
+            "author": "IA-gyz",
+            "title": "Magik Booleangate [REMOVED]",
+            "reference": "https://github.com/IA-gyz/comfyui-magik-booleangate",
+            "files": [
+                "https://github.com/IA-gyz/comfyui-magik-booleangate"
+            ],
+            "install_type": "git-clone",
+            "description": "Magik Booleangate"
+        },
+        {
+            "author": "IA-gyz",
+            "title": "Magik Basic Nodes [REMOVED]",
+            "reference": "https://github.com/IA-gyz/comfyui-magik-basic-nodes",
+            "files": [
+                "https://github.com/IA-gyz/comfyui-magik-basic-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Magik Basic Nodes"
+        },
+        {
+            "author": "huygiatrng",
+            "title": "Facefusion_comfyui [REMOVED]",
+            "reference": "https://github.com/huygiatrng/Facefusion_comfyui",
+            "files": [
+                "https://github.com/huygiatrng/Facefusion_comfyui"
+            ],
+            "install_type": "git-clone",
+            "description": "Advanced face swapping for ComfyUI with local ONNX inference - no API required!"
+        },
+        {
+            "author": "Herony82",
+            "title": "WanAnimatePreprocess Track [REMOVED]",
+            "reference": "https://github.com/Herony82/ComfyUI-WanAnimatePreprocess-track",
+            "files": [
+                "https://github.com/Herony82/ComfyUI-WanAnimatePreprocess-track"
+            ],
+            "install_type": "git-clone",
+            "description": "TrackedPoseAndFaceDetection - PoseAndFaceDetection con selezione manuale dei punti di tracking e optical flow (Lucas-Kanade). Richiede ComfyUI-WanAnimatePreprocess."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-Veida [REMOVED]",
+            "id": "comfyui-veida",
+            "reference": "https://github.com/hanshs474/ComfyUI-Veida",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-Veida"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate and edit images through the Veida AI API. Works without an API key on the free tier; add a key to use your account's models (GPT Image 2.5, GPT Image 2, Nano Banana 2, Seedream 5.0)."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-SayMaker [REMOVED]",
+            "id": "comfyui-saymaker",
+            "reference": "https://github.com/hanshs474/ComfyUI-SayMaker",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-SayMaker"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate and edit images and animate them into video through the SayMaker API (Veo 3.1, Kling 3.0, Seedance 2.0, Nano Banana 2, GPT Image 2.5). No local GPU; needs a SayMaker API key."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-movoa [REMOVED]",
+            "id": "comfyui-movoa",
+            "reference": "https://github.com/hanshs474/ComfyUI-movoa",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-movoa"
+            ],
+            "install_type": "git-clone",
+            "description": "Text to video and photo to video with sound via Movoa (movoa.ai). Standard library only; requires a Movoa API key."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-Kavel [REMOVED]",
+            "id": "comfyui-kavel",
+            "reference": "https://github.com/hanshs474/ComfyUI-Kavel",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-Kavel"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate and edit images through the kavel.ai API. Works without an API key on the free tier; add a key to use your account's models (Nano Banana 2, GPT Image 2, Seedream)."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-FreeImageToVideo [REMOVED]",
+            "id": "comfyui-freeimagetovideo",
+            "reference": "https://github.com/hanshs474/ComfyUI-FreeImageToVideo",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-FreeImageToVideo"
+            ],
+            "install_type": "git-clone",
+            "description": "Text to video and image to video with sound (MiniMax H3) through the Free Image to Video API: connect any IMAGE as the first frame or leave it empty for text to video; the MP4 is saved to the output folder. No local GPU; needs a Free Image to Video API key."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-emaki [REMOVED]",
+            "id": "comfyui-emaki",
+            "reference": "https://github.com/hanshs474/ComfyUI-emaki",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-emaki"
+            ],
+            "install_type": "git-clone",
+            "description": "Seedance 2.5 text to video and image to video through the emaki API (Seedance 2.0, MiniMax H3, Veo 3.1 and Nano Banana 2 for first frames too). No local GPU; needs an emaki API key."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-aigifmaker [REMOVED]",
+            "id": "comfyui-aigifmaker",
+            "reference": "https://github.com/hanshs474/ComfyUI-aigifmaker",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-aigifmaker"
+            ],
+            "install_type": "git-clone",
+            "description": "Text to animated GIF through the AI GIF Maker API (native GIF generation, not a converted video). Outputs every frame as an IMAGE batch plus the saved .gif. No local GPU; needs an AI GIF Maker API key."
+        },
+        {
+            "author": "hanshs474",
+            "title": "ComfyUI-abvg [REMOVED]",
+            "id": "comfyui-abvg",
+            "reference": "https://github.com/hanshs474/ComfyUI-abvg",
+            "files": [
+                "https://github.com/hanshs474/ComfyUI-abvg"
+            ],
+            "install_type": "git-clone",
+            "description": "AI birthday video generator from a single photo: they pop champagne on a park bench, blow out a Scorpio cake, or light a crown cake at the car window. Generate 12s 720p vertical birthday clips on Seedance 2 Mini via https://aibirthdayvideogenerator.com/."
+        },
+        {
+            "author": "evanscho",
+            "title": "Advanced Mask Nodes [REMOVED]",
+            "reference": "https://github.com/evanscho/ComfyUI-advanced-mask-nodes",
+            "files": [
+                "https://github.com/evanscho/ComfyUI-advanced-mask-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "A collection of custom nodes for ComfyUI"
+        },
+        {
+            "author": "Ave-Mollan",
+            "title": "civitai-sdk-api-nodes-for-comfyui [REMOVED]",
+            "reference": "https://github.com/Ave-Mollan/CivitAI-SDK-API-nodes-for-ComfyUI",
+            "files": [
+                "https://github.com/Ave-Mollan/CivitAI-SDK-API-nodes-for-ComfyUI"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for CivitAI cloud image generation via API"
+        },
+        {
             "author": "papcorns",
             "title": "ComfyUI-Papcorns-Node-UploadToGCS [REMOVED]",
             "reference": "https://github.com/papcorns/ComfyUI-Papcorns-Node-UploadToGCS",
