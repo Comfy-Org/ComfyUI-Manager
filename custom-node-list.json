@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "assetfeed",
+            "title": "AssetFeed",
+            "reference": "https://github.com/assetfeed/comfyui-assetfeed",
+            "files": [
+                "https://github.com/assetfeed/comfyui-assetfeed"
+            ],
+            "install_type": "git-clone",
+            "description": "Nodes for the AssetFeed API: AssetFeed OCR reads the text in an image, and AssetFeed AI Text Check estimates the AI-written share of an English text. Needs an ASSETFEED_API_KEY environment variable; images and text are sent to api.assetfeed.com; data handling is in the README."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
