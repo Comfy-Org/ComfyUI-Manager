@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- `cm-cli reinstall` keeps the version that is installed. `cm-cli reinstall
+  <nodepack>` without a version removed the nodepack and installed the latest
+  version of the registry, whatever was installed: 1.0.1 became 1.0.2, and a
+  nightly clone became a registry version. It now installs the version that is
+  installed, enabled or disabled, and a nightly clone is cloned again. A
+  nodepack that is not installed gets the latest version, and
+  `<nodepack>@latest`, `<nodepack>@<version>` or a URL installs what it names,
+  as before. When the registry no longer has the version that is installed,
+  the reinstall fails with `not available node: <nodepack>@<version>` and the
+  nodepack stays as it is; `<nodepack>@latest` installs the latest one.
+
 - cm-cli prints a value in square brackets, and a line for each nodepack it
   counts. cm-cli printed every line through rich, which reads a lowercase word
   in square brackets as markup and drops it, and typer shows a help text the

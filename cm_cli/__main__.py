@@ -251,7 +251,13 @@ def reinstall_node(node_spec_str, is_all=False, cnt_msg=''):
         else:
             node_name, version_spec, repo_url = core.unknown_node_id(url), 'unknown', url
     else:
-        node_name, version_spec, _ = unified_manager.resolve_node_spec(node_spec_str)
+        node_name, version_spec, is_specified = unified_manager.resolve_node_spec(node_spec_str)
+        if not is_specified:
+            for guess_mode in ('active', 'inactive'):
+                installed = unified_manager.resolve_unspecified_version(node_name, guess_mode=guess_mode)
+                if installed not in (None, 'unknown'):
+                    version_spec = installed
+                    break
 
     res = asyncio.run(unified_manager.reinstall_by_id(node_name, version_spec, cmd_ctx.channel, cmd_ctx.mode, instant_execution=True,
                                                       no_deps=cmd_ctx.no_deps, repo_url=repo_url))
