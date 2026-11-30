@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### cm-cli reinstall keeps the version that is installed
+
+`cm-cli reinstall <nodepack>` without a version removed the nodepack and
+installed the latest version of the registry, whatever was installed: 1.0.1
+became 1.0.2, and a nightly clone became a registry version. It now installs
+the version that is installed, enabled or disabled, and a nightly clone is
+cloned again. A registry nodepack named by its URL is reinstalled as one named
+by its id, also with `@<version>` or `@nightly`; the version that a URL named
+was dropped before, and the latest one installed. A nodepack that is not
+installed gets the latest version, and `<nodepack>@latest` or
+`<nodepack>@<version>` installs what it names, as before. When the registry no
+longer has the version that is installed, the reinstall fails with `not
+available node: <nodepack>@<version>` and the nodepack stays as it is;
+`<nodepack>@latest` installs the latest one. A nightly clone of a nodepack that
+the node list of the channel lacks is not cloned again: the reinstall says
+`Node '<nodepack>@nightly' not found` and leaves the clone as it is.
+
 ### cm-cli prints a value in square brackets, and a line for each nodepack it counts
 
 cm-cli printed every line through rich, which reads a lowercase word in square
