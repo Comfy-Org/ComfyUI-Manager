@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Install via Git URL keeps the user of an SSH or token URL
+
+Installing a nodepack by a git URL read the part after the last `@` as a commit,
+so the user of `git@github.com:owner/repo.git`, `ssh://git@host/owner/repo.git`
+or `https://user:token@host/owner/repo.git` was read as one. The install cloned
+`git`, `ssh://git` or `https://user:token`, into a folder of that name, and
+failed. Only an `@` in the path, as in `https://github.com/owner/repo@<commit>`,
+names a commit now, also after such a URL.
+
 ### cm-cli reinstall keeps the version that is installed
 
 `cm-cli reinstall <nodepack>` without a version removed the nodepack and
