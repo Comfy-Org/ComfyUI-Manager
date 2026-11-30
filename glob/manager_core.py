@@ -2457,7 +2457,8 @@ def is_valid_url(url):
 
 
 # what comes before the path of a git url: `https://user:token@host/`, `ssh://git@host/` or `git@host:`
-_GIT_URL_HOST_PATTERN = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/]*/|[^/@:]+@[^/@:]+:)')
+# (a repository served at the root of its host, `https://user:token@host`, has no path at all)
+_GIT_URL_HOST_PATTERN = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/]*(?:/|$)|[^/@:]+@[^/@:]+:)')
 
 
 def extract_url_and_commit_id(s):

@@ -65,3 +65,10 @@ def test_the_user_of_a_git_url_is_not_a_commit(installed, index):
     split, clones = installed[index]
     assert split == [without_commit, commit]
     assert clones == [[cloned, 'ComfyUI-Foo']]
+
+
+def test_the_user_of_a_git_url_with_no_path_is_not_a_commit():
+    split = _run_child(
+        "print(json.dumps(manager_core.extract_url_and_commit_id('https://user:token@git.example.com')))"
+    )
+    assert split == ['https://user:token@git.example.com', '']
