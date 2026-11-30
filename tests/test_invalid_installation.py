@@ -17,7 +17,6 @@ from unittest.mock import Mock
 
 import pytest
 import rich.console
-import rich.markup
 
 from _install_flags_testutil import import_reader
 from js_lift import NODE, JsSource, line_containing, parse, run_node, slice_braced
@@ -116,6 +115,24 @@ def registry_api(monkeypatch, core, status='NodeVersionStatusActive', download=a
             'downloadUrl': 'https://example.invalid/comfyui-foo.zip'})))
     monkeypatch.setattr(core.manager_funcs, 'is_flagged_install_allowed', lambda node_id: False)
     monkeypatch.setattr(core.manager_downloader, 'download_url', Mock(side_effect=download))
+
+
+def registry_with_every_version(monkeypatch, core):
+    def version(url, **kwargs):
+        asked = url.split('version=')[1]
+        return SimpleNamespace(status_code=200, json=lambda: {
+            'id': 'version-id', 'node_id': 'comfyui-foo', 'version': asked, 'status': 'NodeVersionStatusActive',
+            'downloadUrl': f'https://example.invalid/comfyui-foo-{asked}.zip'})
+
+    def archive(url, directory, name):
+        asked = url.rsplit('-', 1)[1][:-len('.zip')]
+        with zipfile.ZipFile(Path(directory) / name, 'w') as archive:
+            archive.writestr('__init__.py', 'NODE_CLASS_MAPPINGS = {}\n')
+            archive.writestr('pyproject.toml', f'[project]\nname = "comfyui-foo"\nversion = "{asked}"\n')
+
+    monkeypatch.setattr(core.cnr_utils.requests, 'get', version)
+    monkeypatch.setattr(core.manager_funcs, 'is_flagged_install_allowed', lambda node_id: False)
+    monkeypatch.setattr(core.manager_downloader, 'download_url', archive)
 
 
 def files(path):
@@ -558,6 +575,7 @@ def test_the_notice_tells_the_folders_that_a_reinstall_which_did_not_finish_kept
     assert files(tmp_path) == before
 
 
+@pytest.mark.parametrize('core', ['glob'], indirect=True)
 def test_fetching_updates_leaves_an_invalid_installation_alone(core, custom_nodes, capsys):
     pack(custom_nodes / 'ComfyUI-Bar')
     manager = reload(core)
@@ -566,6 +584,7 @@ def test_fetching_updates_leaves_an_invalid_installation_alone(core, custom_node
     assert 'Traceback' not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize('core', ['glob'], indirect=True)
 def test_fetching_updates_reaches_a_git_pack_whose_id_a_stray_invalid_folder_shares(core, custom_nodes, monkeypatch):
     clone = pack(custom_nodes / 'bar-clone', git_url=BAR_URL)
     pack(custom_nodes / '.disabled/ComfyUI-Bar')
@@ -1438,11 +1457,11 @@ class NodeInstallError(Exception):
 
 
 def cm_cli_reinstall_node(core, out=None):
-    console = rich.console.Console(file=out if out is not None else io.StringIO(), width=1000, color_system=None)
+    out = out if out is not None else io.StringIO()
     return cm_cli_function('reinstall_node', {
-        'asyncio': asyncio, 'os': os, 'core': core, 'unified_manager': core.unified_manager, 'print': console.print,
-        'escape': rich.markup.escape, 'cmd_ctx': SimpleNamespace(channel='default', mode='cache', no_deps=False),
-        'NodeInstallError': NodeInstallError})
+        'asyncio': asyncio, 'os': os, 'core': core, 'unified_manager': core.unified_manager,
+        'print': lambda *objects, **kwargs: core.print(*objects, file=out, **kwargs),
+        'cmd_ctx': SimpleNamespace(channel='default', mode='cache', no_deps=False), 'NodeInstallError': NodeInstallError})
 
 
 @pytest.mark.parametrize('core', ['legacy'], indirect=True)
@@ -1482,6 +1501,109 @@ def test_cm_cli_reinstall_archives_what_sits_at_the_install_path_under_another_k
     assert not (custom_nodes / 'comfyui-foo/my_settings.json').exists()
     reload(core)
     assert core.get_installed_node_packs()['comfyui-foo']['cnr_id'] == 'comfyui-foo'
+
+
+INSTALLED_BEFORE_A_REINSTALL = {
+    'a_version': lambda nodes: pack(nodes / 'comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True),
+    'the_nightly_clone': lambda nodes: pack(nodes / 'comfyui-foo', git_url=FOO_URL),
+    'a_disabled_version': lambda nodes: pack(nodes / '.disabled/comfyui-foo@1_0_0', 'comfyui-foo', version='1.0.0', tracking=True),
+    'a_disabled_nightly_clone': lambda nodes: pack(nodes / '.disabled/comfyui-foo@nightly', git_url=FOO_URL),
+    'a_version_and_a_disabled_nightly_clone': lambda nodes: (
+        pack(nodes / 'comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True),
+        pack(nodes / '.disabled/comfyui-foo@nightly', git_url=FOO_URL)),
+    'nothing': lambda nodes: None,
+}
+
+
+def cm_cli_reinstall(core, custom_nodes, monkeypatch, installed, spec):
+    INSTALLED_BEFORE_A_REINSTALL[installed](custom_nodes)
+    registry_with_every_version(monkeypatch, core)
+    git_clone_stand_in(monkeypatch, core)
+    reload(core)
+    out = io.StringIO()
+
+    cm_cli_reinstall_node(core, out)(spec)
+
+    assert listing(custom_nodes) == ['comfyui-foo']
+    line = out.getvalue().split()
+    assert line[:2] == ['[REINSTALLED]', 'comfyui-foo']
+    left = files(custom_nodes / 'comfyui-foo')
+    return line[2], 'the clone' if '.git/config' in left else left['pyproject.toml'].split('version = ')[1].strip().strip('"')
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('installed', ['a_version', 'a_disabled_version', 'a_version_and_a_disabled_nightly_clone'])
+def test_cm_cli_reinstall_without_a_version_installs_the_version_that_is_installed(core, custom_nodes, monkeypatch,
+                                                                                    installed):
+    assert cm_cli_reinstall(core, custom_nodes, monkeypatch, installed, 'comfyui-foo') == ('[1.0.0]', '1.0.0')
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('listed', [True, False], ids=['in-the-node-list', 'only-in-the-registry'])
+@pytest.mark.parametrize('installed', ['the_nightly_clone', 'a_disabled_nightly_clone'])
+def test_cm_cli_reinstall_without_a_version_clones_the_nightly_that_is_installed(core, custom_nodes, monkeypatch,
+                                                                                  installed, listed):
+    if not listed:
+        monkeypatch.setitem(globals(), 'NODE_LIST', [x for x in NODE_LIST if x['reference'] != FOO_URL])
+    assert cm_cli_reinstall(core, custom_nodes, monkeypatch, installed, 'comfyui-foo') == ('[NIGHTLY]', 'the clone')
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+def test_cm_cli_reinstall_without_a_version_keeps_a_version_that_the_registry_no_longer_has(core, custom_nodes,
+                                                                                            monkeypatch):
+    pack(custom_nodes / 'comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)
+    before = files(custom_nodes)
+    registry_with_every_version(monkeypatch, core)
+    every_version = core.cnr_utils.requests.get
+    monkeypatch.setattr(core.cnr_utils.requests, 'get', lambda url, **kwargs: (
+        SimpleNamespace(status_code=404) if url.endswith('version=1.0.0') else every_version(url, **kwargs)))
+    reload(core)
+    out = io.StringIO()
+
+    with pytest.raises(NodeInstallError):
+        cm_cli_reinstall_node(core, out)('comfyui-foo')
+
+    assert 'not available node: comfyui-foo@1.0.0' in out.getvalue()
+    assert files(custom_nodes) == before
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('installed, spec, version', [
+    ('nothing', 'comfyui-foo', '1.0.1'),
+    ('a_version', 'comfyui-foo@latest', '1.0.1'),
+    ('the_nightly_clone', 'comfyui-foo@latest', '1.0.1'),
+    ('a_version', 'comfyui-foo@1.0.1', '1.0.1'),
+    ('the_nightly_clone', 'comfyui-foo@1.0.0', '1.0.0'),
+], ids=['not-installed', 'latest-over-a-version', 'latest-over-the-nightly-clone', 'another-version', 'a-version-over-the-nightly-clone'])
+def test_cm_cli_reinstall_installs_the_version_it_is_given_and_the_latest_of_a_nodepack_that_is_not_installed(
+        core, custom_nodes, monkeypatch, installed, spec, version):
+    assert cm_cli_reinstall(core, custom_nodes, monkeypatch, installed, spec) == (f'[{version}]', version)
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('folder', ['foo-fork', '.disabled/foo-fork'])
+def test_cm_cli_reinstall_without_a_version_archives_a_clone_of_a_fork_and_installs_the_latest(core, custom_nodes,
+                                                                                                monkeypatch, folder):
+    fork = pack(custom_nodes / folder, git_url='https://github.com/someone/comfyui-foo')
+    before = files(fork)
+    registry_with_every_version(monkeypatch, core)
+    git_clone_stand_in(monkeypatch, core)
+    reload(core)
+    out = io.StringIO()
+
+    cm_cli_reinstall_node(core, out)('comfyui-foo')
+
+    assert out.getvalue().split()[:3] == ['[REINSTALLED]', 'comfyui-foo', '[1.0.1]']
+    assert files(custom_nodes / 'comfyui-foo')['pyproject.toml'] == '[project]\nname = "comfyui-foo"\nversion = "1.0.1"\n'
+    [archived] = (custom_nodes / '.disabled/.archived').glob('*/foo-fork')
+    assert files(archived) == before
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('spec', ['comfyui-foo@nightly', FOO_URL], ids=['at-nightly', 'by-url'])
+def test_cm_cli_reinstall_at_nightly_or_by_a_registered_url_clones_over_an_installed_version(core, custom_nodes,
+                                                                                              monkeypatch, spec):
+    assert cm_cli_reinstall(core, custom_nodes, monkeypatch, 'a_version', spec) == ('[NIGHTLY]', 'the clone')
 
 
 @pytest.mark.parametrize('core', ['legacy'], indirect=True)

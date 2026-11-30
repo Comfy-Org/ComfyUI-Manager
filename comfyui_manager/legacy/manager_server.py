@@ -141,7 +141,7 @@ def _dedicated_install_allowed(flag_key: str) -> bool:
 
 async def get_risky_level(files, pip_packages):
     json_data1 = await core.get_data_by_mode('local', 'custom-node-list.json')
-    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url='https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main')
+    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url=core.DEFAULT_CHANNEL)
 
     all_urls = set()
     for x in json_data1['custom_nodes'] + json_data2['custom_nodes']:
@@ -195,7 +195,6 @@ context.comfy_path = os.path.dirname(folder_paths.__file__)
 core.js_path = os.path.join(context.comfy_path, "web", "extensions")
 
 local_db_model = os.path.join(manager_util.comfyui_manager_path, "model-list.json")
-local_db_alter = os.path.join(manager_util.comfyui_manager_path, "alter-list.json")
 local_db_custom_node_list = os.path.join(manager_util.comfyui_manager_path, "custom-node-list.json")
 local_db_extension_node_mappings = os.path.join(manager_util.comfyui_manager_path, "extension-node-map.json")
 
@@ -354,34 +353,6 @@ def get_model_path(data, show_log=False):
             return os.path.join(base_model, data['filename'])
 
 
-def check_state_of_git_node_pack(node_packs, do_fetch=False, do_update_check=True, do_update=False):
-    if do_fetch:
-        print("Start fetching...", end="")
-    elif do_update:
-        print("Start updating...", end="")
-    elif do_update_check:
-        print("Start update check...", end="")
-
-    def process_custom_node(item):
-        core.check_state_of_git_node_pack_single(item, do_fetch, do_update_check, do_update)
-
-    with concurrent.futures.ThreadPoolExecutor(4) as executor:
-        for k, v in node_packs.items():
-            if v.get('active_version') in ['unknown', 'nightly']:
-                executor.submit(process_custom_node, v)
-
-    if do_fetch:
-        print("\x1b[2K\rFetching done.")
-    elif do_update:
-        update_exists = any(item.get('updatable', False) for item in node_packs.values())
-        if update_exists:
-            print("\x1b[2K\rUpdate done.")
-        else:
-            print("\x1b[2K\rAll extensions are already up-to-date.")
-    elif do_update_check:
-        print("\x1b[2K\rUpdate check done.")
-
-
 def nickname_filter(json_obj):
     preemptions_map = {}
 
@@ -459,6 +430,11 @@ temp_queue_batch = []
 task_batch_queue = deque()
 tasks_in_progress = set()
 task_worker_lock = threading.Lock()
+update_check_done = threading.Event()
+update_check_done.set()
+update_check_lock = threading.Lock()
+update_check_paths = {}
+update_check_ui_ids = set()
 aborted_batch = None
 
 
@@ -524,8 +500,12 @@ async def task_worker():
         if replaces_cnr_with_nightly(cnr_id) and not is_allowed_security_level('middle+'):
             logging.error(SECURITY_MESSAGE_MIDDLE_P)
             return 'failed'
-        core.unified_manager.unified_enable(cnr_id)
-        return 'success'
+        res = core.unified_manager.unified_enable(cnr_id)
+        if res.result:
+            return 'success'
+
+        logging.error(f"[ComfyUI-Manager] Failed to enable '{cnr_id}': {res.msg}")
+        return f"Failed to enable: '{cnr_id}'"
 
     async def do_update(item):
         ui_id, node_name, node_ver = item
@@ -643,9 +623,10 @@ async def task_worker():
         try:
             res = core.unified_manager.unified_disable(node_name, is_unknown)
 
-            if res:
+            if res.result:
                 return 'success'
 
+            logging.error(f"[ComfyUI-Manager] Failed to disable '{node_name}': {res.msg}")
         except Exception:
             traceback.print_exc()
 
@@ -732,6 +713,10 @@ async def task_worker():
         with task_worker_lock:
             kind, item = cur_batch.get_next()
             tasks_in_progress.add((kind, item[0]))
+
+        # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
+        if kind not in ('install-model', 'update-comfyui'):
+            update_check_done.wait()
 
         try:
             if kind in ('install', 'reinstall'):
@@ -923,29 +908,14 @@ async def fetch_customnode_mappings(request):
 
 @routes.get("/v2/customnode/fetch_updates")
 async def fetch_updates(request):
-    try:
-        if request.rel_url.query["mode"] == "local":
-            channel = 'local'
-        else:
-            channel = core.get_config()['channel_url']
-
-        await core.unified_manager.reload(request.rel_url.query["mode"])
-        await core.unified_manager.get_custom_nodes(channel, request.rel_url.query["mode"])
-
-        res = core.unified_manager.fetch_or_pull_git_repo(is_pull=False)
-
-        for x in res['failed']:
-            logging.error(f"FETCH FAILED: {x}")
-
-        logging.info("\nDone.")
-
-        if len(res['updated']) > 0:
-            return web.Response(status=201)
-
-        return web.Response(status=200)
-    except Exception:
-        traceback.print_exc()
-        return web.Response(status=400)
+    return web.json_response(
+        {
+            "error": "This endpoint has been deprecated",
+            "message": "Repository fetching is no longer supported. Please ask for a check with /v2/customnode/check_update.",
+            "deprecated": True,
+        },
+        status=410,
+    )
 
 
 @routes.post("/v2/manager/queue/update_all")
@@ -1091,16 +1061,79 @@ async def installed_list(request):
     return web.json_response(res, content_type='application/json')
 
 
+@routes.post("/v2/customnode/check_update")
+async def check_update(request):
+    rejection = manager_security.reject_non_json_post(request)
+    if rejection is not None:
+        return rejection
+
+    json_data = await request.json()
+    mode = json_data["mode"]
+    ui_id = json_data["ui_id"]
+
+    if mode == "local":
+        channel = 'local'
+    else:
+        channel = core.get_config()['channel_url']
+
+    paths = {}
+    for k, v in (await core.get_unified_total_nodes(channel, mode, 'cache')).items():
+        if v.get('active_version') == 'unknown':
+            path = core.unified_manager.unknown_active_nodes[k][1]
+        elif v.get('active_version') == 'nightly':
+            path = core.unified_manager.active_nodes[k][1]
+        else:
+            continue
+
+        if path not in core.unified_manager.invalid_installations:
+            paths[k] = path
+
+    def check():
+        fetched = 0
+        updatable = []
+
+        def on_fetched(done_count):
+            PromptServer.instance.send_sync("cm-check-update",
+                                            {'status': 'in_progress', 'done_count': fetched + done_count, 'total_count': len(update_check_paths)})
+
+        while True:
+            with update_check_lock:
+                added = dict(list(update_check_paths.items())[fetched:])
+                if updatable is None or not added:
+                    # under the lock: a request is added to this check, or starts the next one
+                    ui_ids = list(update_check_ui_ids)
+                    update_check_done.set()
+                    break
+
+            try:
+                updatable += core.fetch_git_node_packs(added, on_fetched)
+                fetched += len(added)
+            except Exception:
+                # the pages that wait are told that the check failed
+                traceback.print_exc()
+                updatable = None
+
+        PromptServer.instance.send_sync("cm-check-update", {'status': 'done', 'updatable': updatable, 'ui_ids': ui_ids})
+
+    # a check that runs fetches these too, and its result names the requests that it answers
+    with update_check_lock:
+        if update_check_done.is_set():
+            threading.Thread(target=check).start()
+            update_check_done.clear()
+            update_check_paths.clear()
+            update_check_ui_ids.clear()
+
+        update_check_paths.update(paths)
+        update_check_ui_ids.add(ui_id)
+
+    return web.json_response({})
+
+
 @routes.get("/v2/customnode/getlist")
 async def fetch_customnode_list(request):
     """
     provide unified custom node list
     """
-    if request.rel_url.query.get("skip_update", '').lower() == "true":
-        skip_update = True
-    else:
-        skip_update = False
-
     if request.rel_url.query["mode"] == "local":
         channel = 'local'
     else:
@@ -1112,8 +1145,6 @@ async def fetch_customnode_list(request):
 
     core.populate_github_stats(node_packs, await json_obj_github)
     core.populate_favorites(node_packs, await json_obj_extras)
-
-    check_state_of_git_node_pack(node_packs, not skip_update, do_update_check=not skip_update)
 
     for v in node_packs.values():
         populate_markdown(v)
@@ -1130,7 +1161,7 @@ async def fetch_customnode_list(request):
     if channel != 'local':
         found = 'custom'
 
-        if channel == core.DEFAULT_CHANNEL or channel == core.DEFAULT_CHANNEL_LEGACY:
+        if channel == core.DEFAULT_CHANNEL:
             channel = 'default'
         else:
             for name, url in core.get_channel_dict().items():
@@ -1143,21 +1174,6 @@ async def fetch_customnode_list(request):
     result = dict(channel=channel, node_packs=node_packs.to_dict())
 
     return web.json_response(result, content_type='application/json')
-
-
-@routes.get("/customnode/alternatives")
-async def fetch_customnode_alternatives(request):
-    alter_json = await core.get_data_by_mode(request.rel_url.query["mode"], 'alter-list.json')
-
-    res = {}
-
-    for item in alter_json['items']:
-        populate_markdown(item)
-        res[item['id']] = item
-
-    res = core.map_to_unified_keys(res)
-
-    return web.json_response(res, content_type='application/json')
 
 
 def check_model_installed(json_obj):
@@ -1522,10 +1538,11 @@ async def _queue_node_install(json_data, operation):
             node_spec_str = f"{cnr_id}@{selected_version}"
         else:
             node_spec_str = f"{cnr_id}@nightly"
-            git_url = [json_data.get('repository')]
-            if git_url is None:
-                logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: ${git_url}")
-                return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
+            try:
+                git_url = [await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])]
+            except (LookupError, core.InvalidChannel):
+                logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
+                return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
 
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
@@ -1588,8 +1605,8 @@ def _queue_start():
 
 
 async def _fix_custom_node(json_data):
-    if not is_allowed_security_level('middle'):
-        logging.error(SECURITY_MESSAGE_GENERAL)
+    if not is_allowed_security_level('high+'):
+        logging.error(SECURITY_MESSAGE_HIGH_P)
         return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
 
     node_id = json_data.get('id')
@@ -2051,10 +2068,9 @@ async def default_cache_update():
         a = get_cache("custom-node-list.json")
         b = get_cache("extension-node-map.json")
         c = get_cache("model-list.json")
-        d = get_cache("alter-list.json")
-        e = get_cache("github-stats.json")
+        d = get_cache("github-stats.json")
 
-        await asyncio.gather(a, b, c, d, e)
+        await asyncio.gather(a, b, c, d)
 
         if core.get_config()['network_mode'] == 'private':
             logging.info("[ComfyUI-Manager] The private comfyregistry is not yet supported in `network_mode=private`.")

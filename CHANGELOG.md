@@ -7,6 +7,331 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- The PyTorch restore after a nodepack installs the builds that were installed
+  before. When a nodepack changed torch or torchvision and the torch from
+  before had no local label, Manager installed the newest releases, and
+  through uv nothing. For a torch with a label it installed the versions of a
+  table that ends at 2.7.0, or the newest nightly build. A nodepack that
+  removed torch, or removed torchvision and left torch as it was, ended the
+  restore with `Failed to restore PyTorch`. Now Manager installs each of
+  torch, torchvision and torchaudio that is not the build it was before as
+  that build, such as `torch===2.14.0+cu130` from
+  `https://download.pytorch.org/whl/cu130`. A torchvision or torchaudio whose
+  build cannot be had is replaced by one that fits that torch. A package that
+  this torch requires is installed again with it when another package wrote
+  over one of its files, as a torch of another CUDA version does with the CUDA
+  libraries. A last command resolves torch with torchvision and torchaudio:
+  what fits that torch stays, what does not is replaced, and a dependency that
+  the nodepack removed comes back. Then Manager checks in a separate process
+  that torch, torchvision and torchaudio work. For a torch that does not, the
+  packages it requires that lack a file are installed again. A torchvision or
+  torchaudio that does not is installed again from torch's index. What still
+  does not work is named in an ERROR line. When the torch from before cannot
+  be had, Manager restores by its version table as before; the table now goes
+  up to 2.15.0. With uv, the command that installs torch, or a changed
+  torchvision or torchaudio, at its build is sent only in a form that a dry
+  run resolved, and once more when it fails while it installs. For safety the
+  restore does not start when the disk has less free space than it can take:
+  twice the size of what it installs again with pip, one and a half times with
+  uv. pip runs without its cache during the restore, so that it holds each
+  wheel once.
+
+## [4.5] - 2026-11-30
+
+### Removed
+
+- Remove the "Alternatives of A1111" choice from the Filter of the legacy
+  Custom Nodes Manager, with its Alternatives column and the legacy route
+  `GET /customnode/alternatives`. The page asked `/v2/customnode/alternatives`,
+  which no server registers, so the choice showed no rows and an error. Manager
+  no longer fetches `alter-list.json` at start or in `cm-cli update-cache`, and
+  no longer ships it.
+
+### Fixed
+
+- The legacy Manager checks the install of a nightly by the repository that
+  the install clones. It looks that repository up by the id of the nodepack
+  before the install is queued, with the lookup the install itself uses. A
+  nightly of a nodepack that no list has is refused at once, where it failed
+  in the queue.
+
+- `cm-cli reinstall` keeps the version that is installed. `cm-cli reinstall
+  <nodepack>` without a version removed the nodepack and installed the latest
+  version of the registry, whatever was installed: 1.0.1 became 1.0.2, and a
+  nightly clone became a registry version. It now installs the version that is
+  installed, enabled or disabled, and a nightly clone is cloned again. A
+  nodepack that is not installed gets the latest version, and
+  `<nodepack>@latest`, `<nodepack>@<version>` or a URL installs what it names,
+  as before. When the registry no longer has the version that is installed,
+  the reinstall fails with `not available node: <nodepack>@<version>` and the
+  nodepack stays as it is; `<nodepack>@latest` installs the latest one.
+
+- cm-cli prints a value in square brackets, and a line for each nodepack it
+  counts. cm-cli printed every line through rich, which reads a lowercase word
+  in square brackets as markup and drops it, and typer shows a help text the
+  same way. `cm-cli fix` named no version for a git nodepack (`[unknown]`,
+  `[nightly]`), and an install of an id that no list has ended with `not found
+  in` and nothing after it. The name of a nodepack, a reason, a title or an
+  author of the node list, a changelog line, a path or the name of a snapshot
+  lost a part in square brackets that starts with a lowercase letter, and with
+  `--uv-compile` the report of a failed resolution dropped the extra of a
+  requirement, such as `[ffmpeg]` of `opencv-python-headless[ffmpeg]`. A path
+  lost a backslash before a bracket. cm-cli now writes every line as it is, as
+  the Manager writes its own, a coloured line in its colour. A line longer than
+  the console is wide is no longer broken in two, which was at 80 columns where
+  no terminal is attached, as in a script, and a code such as `:bug:` in a
+  value is no longer turned into an emoji. `--help` showed no text for `--mode`
+  and for the argument of `show`, `simple-show`, `update`, `enable`, `disable`
+  and `fix`. These texts are now written without their brackets, as
+  `remote|local|cache`, and read the same with and without rich. `cm-cli
+  simple-show` refused a word that is no list with the tags of a colour around
+  the line: `[bold red]Invalid command: ...[/bold red]`. The reason of a failed
+  `cm-cli fix` had an `f` before it. `cm-cli disable all` printed no line for
+  the Manager and `cm-cli fix all` none for a disabled nodepack, so each
+  skipped a number; both print a line now, as `update all` does. `cm-cli
+  restore-dependencies` counted `__pycache__` as a nodepack. The `cm-cli`
+  command printed an empty line before the output of each command, also before
+  the script of `--show-completion`.
+
+- A git nodepack that a snapshot lists as disabled is restored as disabled. A
+  snapshot lists each git nodepack with whether it was disabled when the
+  snapshot was saved, and a restore did not read that, with `cm-cli
+  restore-snapshot` and from the Snapshot Manager alike. A nodepack saved as
+  disabled was enabled when it was disabled, left enabled when it was enabled,
+  and cloned when it was not installed. It is now left disabled, disabled, and
+  not cloned. A nodepack saved at a version of the registry keeps its git clone
+  disabled: that clone is restored when the version could not be, as before,
+  where the node list of the machine that restores knows the URL of the clone.
+  Where a URL has an enabled and a disabled clone installed, a snapshot lists
+  it as enabled, with the commit of the enabled clone; it listed the clone it
+  read last.
+
+- A disable or an enable does not move a nodepack into a folder that exists.
+  Disabling a nodepack moves its folder into `custom_nodes/.disabled`, and
+  enabling moves it back. Where the folder it moves to was already there, as
+  with an enabled nodepack and a disabled copy of it, the nodepack was moved
+  inside that folder (`.disabled/<name>/<name>`) and reported as disabled.
+  `cm-cli disable`, the Disable button of both UIs, a restore that disables a
+  nodepack, and an enable or an install that first disables the enabled version
+  all did so. The disable or enable now fails with
+  `Destination already exists: <folder>` and the nodepack stays in its folder.
+  An enable or an install that first disables the enabled version now looks at
+  its own folder before it does so, and stops when that version cannot be
+  disabled, so one that is refused changes nothing. The Disable and Enable
+  buttons reported success for a disable or an enable that the Manager refused;
+  they now report the failure, and the terminal says why. `cm-cli install`
+  printed its `ENABLED` line for an enable that failed; it now prints the error.
+  An install that first enables a disabled version stops when that enable fails;
+  it went on to switch the version of whatever was in the folder.
+
+- Both URLs of the default channel,
+  `https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main` and
+  `https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main`, are one
+  channel. The server of the new UI cached the lists under the ltdrdata URL,
+  while the legacy server and cm-cli used the Comfy-Org URL, so
+  `cm-cli update-cache` refreshed lists that the new UI never read. A first
+  start with the new UI writes the ltdrdata URL into `config.ini`. With that
+  `config.ini` the legacy Custom Nodes Manager left out every nodepack that is
+  only in the registry, and the channel menu of the legacy Manager showed no
+  channel. Both servers and cm-cli now write and read one set of cache files
+  under the Comfy-Org URL, whichever URL `config.ini` or `channels.list`
+  names, and `default` is selected. Neither file is rewritten. Lists cached
+  under the ltdrdata URL are no longer read: the next start fetches them
+  again under the Comfy-Org URL. With `network_mode = offline`, or `private`
+  when the start cannot reach the channel, a user who only used the new UI
+  reads the lists that come with the installed version until a start fetches
+  the lists or `cm-cli update-cache` is run.
+- Every place that installs the `requirements.txt` of a nodepack line by line
+  reads a line the same way. In an install, an update and a fix, the legacy
+  core, which `cm-cli` uses, gave a requirement with a comment, such as
+  `pygit2>=1.18  # clone_repository(proxy=...) requires 1.18.0+` in the
+  Manager's own `requirements.txt`, to pip or uv as one argument, which both
+  refuse, so `cm-cli fix all` and `cm-cli restore-dependencies` ended with a
+  traceback and exit 1. Every other place cut a URL at its `#`, so
+  `git+https://host/repo#subdirectory=sub` installed the root of the
+  repository, which pip and uv refuse as no Python project. A requirement
+  followed by `--index-url URL` went to the installer as one argument in an
+  install from the registry, an update and a fix of a nodepack, `cm-cli`
+  included. An entry of `pip_overrides.json` did not apply to a line with a
+  comment there either, nor in a reserved install that runs at the next
+  start. Now a comment starts at a `#` at the start of the line or after
+  whitespace, as pip reads it, and a requirement followed by
+  `--index-url URL` is installed from that index in every place. A
+  requirement followed by another option, such as
+  `flash-attn --no-build-isolation`, still goes to the installer as one
+  argument and fails as before.
+- An option in `requirements.txt` applies to its own row only. A row of the
+  `requirements.txt` of a nodepack that has only an option, such as
+  `--extra-index-url URL`, `--trusted-host host` or `-r other.txt`, went to
+  pip or uv as one argument, which both refuse. In an install from the
+  registry, an update and a fix of a nodepack, `cm-cli` included, that
+  failure stopped every row after it: none of them was installed, and the
+  nodepack was reported as failed. The Manager installs requirements one row
+  at a time. A row with only an option has nothing to install: it is now
+  left out with the line `skip '<row>': the Manager installs requirements one
+  row at a time and does not apply this row`, and the rows after it are
+  installed. `-r` and `-c` install nothing. A row `-e path` or
+  `--editable path` is an editable requirement and goes to the installer as
+  `-e` and its target, which pip and uv install as editable; before, uv
+  installed `-e path` and pip refused it. With a git URL, pip installs `-e`
+  as it is written. uv installs an editable from a local folder only, so with
+  uv a row `-e git+URL`, with or without index options after it, is installed
+  without `-e`, and a line says so; before, uv refused the row.
+  `--extra-index-url URL` after a requirement now goes to the installer with
+  that requirement, as `--index-url URL` does.
+- A row of `requirements.txt` that names a path, such as `-e .`,
+  `-e ./local` or `./wheels/demo-1.0-py3-none-any.whl`, is installed for each
+  nodepack. In one session the Manager installs a row once: a row that an
+  earlier nodepack has installed is not installed again, and such a row
+  counted as the same row in every nodepack, although the installer reads the
+  path from the folder of each nodepack. In an install, an update and a fix
+  without the unified resolver, the second nodepack with such a row was
+  reported as done without its row being installed. A row counts as one that
+  names a path when an argument of it, without extras and marker, exists as a
+  path seen from that folder. Any other row is installed once in a session,
+  as before.
+- `cm-cli show snapshot` and `cm-cli simple-show snapshot` print the snapshot
+  of the current state: as JSON with `show`, and with `simple-show` a line
+  with the commit hash of ComfyUI and of each git nodepack. They printed only
+  a `RuntimeWarning` that a coroutine was never awaited, and ended with exit
+  code 0. The hashes, the URLs and the JSON are written as they are, so a hash
+  that starts with a letter is no longer left out and a long line is not
+  broken.
+- `cm-cli enable all` enables the disabled nodepacks. It enabled nothing and
+  said `Already enabled` for every nodepack, the disabled ones too: `all`
+  names each nodepack with its version, and a nodepack named with a version
+  counted as enabled and as disabled at once. `enable`, `disable`, `update`
+  and `fix` now look at the state of the version that is named, also in
+  `<id>@<version>` on the command line, so `disable all` says
+  `Already disabled` for a disabled registry nodepack instead of
+  `Not installed`, and `fix all` leaves the disabled nodepacks out instead of
+  printing an error for each. `<id>@latest` names no installed version, so
+  with it these four commands act on the installed nodepack, as with the id
+  alone. A disabled version with a pre-release part, such as `1.0.0-rc1`, is
+  enabled as well: it was named `1.0.0rc1`, which no installed version is
+  called, so `cm-cli enable` did not find it. The legacy Custom Nodes Manager
+  shows the version of a disabled nodepack under that name too. For a
+  registry nodepack that is not installed, `update` and `fix` say
+  `Not installed` and `enable` and `disable` say `Not found`, instead of
+  `Disabled` and `Already disabled`.
+- `cm-cli install --exit-on-fail` ends with exit code 1 when an id that
+  neither the registry nor the node list knows, or a git URL, could not be
+  installed. It goes on with the other nodepacks of the command, then lists
+  the ones that failed. The option did not reach the install, and the command
+  ended with exit code 0.
+- `cm-cli show installed`, `show enabled` and `show disabled`, and the same
+  lists of `simple-show`, list a git nodepack that neither the node list of the
+  channel nor the registry knows, with its id and `author: N/A`. They left it
+  out, enabled or disabled, where the documentation says that `installed`
+  shows all nodes that have been installed.
+- `cm-cli` no longer writes the line `[ComfyUI-Manager] Using GitPython
+  backend`, or its pygit2 form. The line was written whenever the Manager was
+  loaded, so it came first in the output of every `cm-cli` command:
+  `cm-cli --show-completion` did not print the completion script alone, a
+  shell that evaluated it said `[ComfyUI-Manager]: command not found`, and
+  with the completion installed a Tab offered the line among its candidates.
+  The server writes the line at its start, on stderr as the other messages
+  about git.
+- `cm-cli deps-in-workflow` tells whether a nodepack installed from the
+  registry is installed. It wrote `"state": "not-installed"` for such a
+  nodepack, enabled or disabled, and for a git nodepack disabled into
+  `custom_nodes/.disabled`: it looked for a folder named after the
+  repository, but a registry install has a folder named by its id, and a
+  disable moves the folder into `.disabled`. The state now comes from the
+  nodepacks the Manager knows to be installed, as in the Custom Nodes
+  Manager. `cm-cli install-deps`, which reads the same state, enables a
+  disabled nodepack as `cm-cli enable` does. For a disabled registry
+  nodepack it cloned the repository as a nightly beside it, and a git
+  nodepack in `.disabled` stayed disabled. It no longer runs an `enable.py`
+  of the nodepack, which `cm-cli enable` and the Custom Nodes Manager do not
+  run either.
+- `cm-cli restore-snapshot` with `--pip-non-url`, `--pip-non-local-url` or
+  `--pip-local-url` restores a package installed in editable mode, as
+  `pip install -e` makes it. It ended with exit code 1: the pip list of the
+  snapshot has it as `-e <path or url>` (pip adds a comment line before it),
+  and the restore gave those lines to pip as packages of PyPI, which pip
+  refused; every package was then installed again one at a time. An editable
+  install is now restored as editable with the option of where it is:
+  `--pip-local-url` for a path, `--pip-non-local-url` for a repository URL.
+  With uv, a git URL is installed without `-e`, as such a row of
+  `requirements.txt` is, and a line says so. A path that the machine does not
+  have is listed under `Installation failed for pip packages`, as a `file:`
+  URL is. The comment line is skipped.
+- The Filter "In Workflow" of the legacy Model Manager lists only the models
+  whose file a widget of the workflow names, also in a subfolder. It took the
+  name of each model file of the workflow without its extension and showed
+  every row that had that text anywhere in its name, type, base, description,
+  file name or save path. The default workflow loads `ae.safetensors`, and the
+  filter showed 29 rows, every TAESD model among them, where only FLUX.1 VAE
+  model is that file. It also cleared the marks of a search, and did not list
+  a model whose file has none of eight extensions, such as a `.gguf` file.
+- The Filter of the legacy Model Manager works together with Type and Base.
+  With a choice other than All it ignored them: Type TAESD with the Filter at
+  Not Installed showed all 569 models that are not installed, instead of the
+  8 TAESD models. The list now shows the rows that match the Filter, Type,
+  Base and the search together.
+- After Stop, the legacy Custom Nodes Manager shows Install again on the rows
+  whose install did not start, hides the Stop button, and offers Restart when
+  a nodepack of the batch was installed. Those rows stayed shown as being
+  installed and the Stop button stayed: the page waited for the report of the
+  end of its batch, and the server sends none for a batch that Stop drops. When
+  the queue reports its own end and is no longer running, the page now ends the
+  install, as the Model Manager already does.
+- Try fix in the legacy Custom Nodes Manager is refused when it is pressed at
+  a `security_level` that does not allow it, as the other actions of the list
+  are. At the default `security_level = normal` the server took the request
+  and then did not run it: the box said only `failed`, the row said
+  `Restart Required` with a Restart button, and after the restart the
+  nodepack still failed to import. Try fix needs `security_level = normal-` or
+  `weak` with a loopback `--listen`, or `weak` with
+  `network_mode = personal_cloud`. At any other level the box now says
+  `[FAIL]` with the name of the nodepack, the terminal log says which setting
+  is needed, nothing is queued, and no restart is asked for.
+- An update of ComfyUI by the legacy Manager skips ComfyUI's
+  `manager_requirements.txt` when `COMFYUI_MANAGER_SKIP_MANAGER_REQUIREMENTS`
+  is set, as one by the new Manager does. It installed the file anyway, and
+  with it the Manager version that ComfyUI pins in place of the installed one.
+  Without the variable an update installs that pin, as before.
+- An install without torchaudio is no longer reported as one without
+  PyTorch, and gets the PyTorch restore after a nodepack. ComfyUI no longer
+  needs torchaudio (Comfy-Org/ComfyUI#16457). On an install without it,
+  Manager logged `[ComfyUI-Manager] PyTorch is not installed` at every start
+  and after an install, an update or a fix of a nodepack that has
+  requirements, and did not restore PyTorch when a nodepack changed torch or
+  torchvision (#3388). That line is no longer logged, and after such a
+  nodepack Manager runs the PyTorch restore that an install with torchaudio
+  gets. The restore installs torchaudio only when the install had it or the
+  nodepack added it. A nodepack that changes only torchaudio no longer starts
+  that restore.
+
+- The legacy server lists a nodepack installed from the registry with its id
+  as the registry writes it, as `ComfyUI_SigmoidOffsetScheduler`, as the
+  server of the new UI already does. It gave the id in lowercase, a node
+  added to a workflow took that id, and the legacy Custom Nodes Manager,
+  which names the nodepack as the registry writes it, did not find it from
+  that node. Custom Nodes In Workflow and Used In Workflow showed
+  `0 custom nodes` for such a workflow, and Check Missing and Install Missing
+  Custom Nodes said `Failed to find the following ComfyRegistry list` for the
+  id and then listed the same nodepack.
+- The legacy Custom Nodes Manager also finds the nodepack of a workflow node
+  whose id differs from the registry's only in case, as the lowercased id in
+  a workflow saved with an earlier install. When that nodepack was not
+  installed, Check Missing and Install Missing Custom Nodes said `Failed to
+  find the following ComfyRegistry list` for the id, and did not list the
+  nodepack at all when the node map did not know the node. The id of a node
+  is now matched without regard to case when the list has no exact match.
+- Update All in the legacy Manager menu shows its result again when its tasks
+  are done: a box that lists the nodepacks that were updated and those whose
+  update failed, with a RESTART button, or says that everything is up to
+  date. The menu sent the batch without the id by which it recognizes the
+  report of the batch's end, so it ignored that report and showed nothing.
+  Update All Custom Nodes of the desktop app, which does not update ComfyUI,
+  shows its result as well.
+
+## [4.4.3] - 2026-11-24
+
 ### Changed
 
 - A search in the legacy Custom Nodes Manager lists the best matches first.
@@ -24,6 +349,35 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   sorts from the highest value down.
 
 ### Fixed
+
+- Check Update in the legacy Custom Nodes Manager no longer stops the server,
+  and shows how far it is. It fetched every git nodepack inside the request
+  for the node list. Until the last fetch had ended the server answered
+  nothing else, and with many git nodepacks the page gave up after a minute
+  with `Failed to get custom node list.` (#3574). The check now runs in the
+  background. The page shows `Checking updates (n/total) ...` while the
+  repositories are fetched, the server goes on answering, and the nodepacks
+  that have an update are listed when the check has ended. A task on
+  nodepacks that is started during a check, such as Update All, runs when the
+  check has ended, as before. A model download and an update of ComfyUI do
+  not wait for it. When the connection to the server is lost and comes back
+  during a check, as when the server restarts, the page asks for the check
+  again.
+
+  A git nodepack that the registry does not know was left out of the check,
+  unless the node list gave it an `id` that is its repository name. Every
+  enabled git nodepack of the list is fetched now, so a check can take longer
+  than before.
+
+  On Windows, a check that found an update for a git nodepack put the
+  install script of that nodepack down to run at the next start, though
+  nothing had been updated. A check no longer does that.
+
+  `GET /v2/customnode/getlist` no longer fetches, with or without
+  `skip_update`, and `GET /v2/customnode/fetch_updates` of the legacy server
+  answers 410, as that of the new one does. A check is asked for with
+  `POST /v2/customnode/check_update` of the legacy server and reports by the
+  `cm-check-update` event.
 
 - A reserved install does not install a URL requirement again. A requirement
   that is a URL, as `git+https://github.com/owner/repo` or the URL of a wheel,
@@ -824,6 +1178,8 @@ programmatic clients.
   perform the change from a trusted entry point. Read access via `GET` is
   unaffected.
 
+[4.5]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4.3...v4.5
+[4.4.3]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4.2...v4.4.3
 [4.4.2]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4.1...v4.4.2
 [4.4.1]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4...v4.4.1
 [4.4]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.3...v4.4
