@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "1ouxilisi",
+            "title": "ComfyUI-Storyboard",
+            "reference": "https://github.com/1ouxilisi/comfyui-storyboard",
+            "files": [
+                "https://github.com/1ouxilisi/comfyui-storyboard"
+            ],
+            "install_type": "git-clone",
+            "description": "Split a script or novel chapter into a shot list (shot size, camera move, duration, Chinese prompt) and export it as CSV. Two nodes, pure Python standard library, no dependencies."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
