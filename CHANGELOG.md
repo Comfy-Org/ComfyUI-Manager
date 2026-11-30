@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### The PyTorch restore after a nodepack installs the builds that were installed before
+
+When a nodepack changed torch or torchvision and the torch from before had
+no local label, Manager installed the newest releases, and through uv
+nothing. For a torch with a label it installed the versions of a table that
+ends at 2.7.0, or the newest nightly build. A nodepack that removed torch,
+or removed torchvision and left torch as it was, ended the restore with
+`Failed to restore PyTorch`.
+
+Now Manager installs each of torch, torchvision and torchaudio that is not
+the build it was before as that build, such as `torch===2.14.0+cu130` from
+`https://download.pytorch.org/whl/cu130`. A torchvision or torchaudio whose
+build cannot be had is replaced by one that fits that torch. A package that
+this torch requires is installed again with it when another package wrote
+over one of its files, as a torch of another CUDA version does with the
+CUDA libraries. A last command resolves torch with torchvision and
+torchaudio: what fits that torch stays, what does not is replaced, and a
+dependency that the nodepack removed comes back.
+
+Then Manager checks in a separate process that torch, torchvision and
+torchaudio work. For a torch that does not, the packages it requires that
+lack a file are installed again. A torchvision or torchaudio that does not
+is installed again from torch's index. What still does not work is named in
+an ERROR line. When the torch from before cannot be had, Manager restores
+by its version table as before; the table now goes up to 2.15.0. With uv,
+the command that installs torch, or a changed torchvision or torchaudio, at
+its build is sent only in a form that a dry run resolved, and once more
+when it fails while it installs. For safety the restore does not start when
+the disk has less free space than it can take: twice the size of what it
+installs again with pip, one and a half times with uv. pip runs without its
+cache during the restore, so that it holds each wheel once.
+
 ### cm-cli reinstall keeps the version that is installed
 
 `cm-cli reinstall <nodepack>` without a version removed the nodepack and
