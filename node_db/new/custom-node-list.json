@@ -1,6 +1,28 @@
 {
     "custom_nodes": [
         {
+            "author": "AceDataCloud",
+            "title": "GPT Image",
+            "id": "gpt-image",
+            "reference": "https://github.com/AceDataCloud/GPTImageComfyUI",
+            "files": [
+                "https://github.com/AceDataCloud/GPTImageComfyUI"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate and edit images with GPT Image, retrieve task results, and load the resulting images in ComfyUI. Requires an Ace Data Cloud API key. Generation and editing are metered."
+        },
+        {
+            "author": "AceDataCloud",
+            "title": "ACE Music",
+            "id": "ace-acemusic",
+            "reference": "https://github.com/AceDataCloud/ACEMusicComfyUI",
+            "files": [
+                "https://github.com/AceDataCloud/ACEMusicComfyUI"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate ACE Music songs and lyrics, import reference assets, and retrieve results by task ID. Requires an Ace Data Cloud API key. Generation and reference imports are metered."
+        },
+        {
             "author": "assetfeed",
             "title": "AssetFeed",
             "reference": "https://github.com/assetfeed/comfyui-assetfeed",
