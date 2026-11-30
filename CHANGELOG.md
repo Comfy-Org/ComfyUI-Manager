@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The legacy Manager checks the install of a nightly by the repository that
+  the install clones. It looks that repository up by the id of the nodepack
+  before the install is queued, with the lookup the install itself uses. A
+  nightly of a nodepack that no list has is refused at once, where it failed
+  in the queue.
+
 - `cm-cli reinstall` keeps the version that is installed. `cm-cli reinstall
   <nodepack>` without a version removed the nodepack and installed the latest
   version of the registry, whatever was installed: 1.0.1 became 1.0.2, and a
