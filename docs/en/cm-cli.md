@@ -104,7 +104,7 @@ ComfyUI-Loopchain
 
 * Detailed Operations
     * `install`: Installs the specified custom nodes.
-    * `reinstall`: Removes and then reinstalls the specified custom nodes.
+    * `reinstall`: Removes and then reinstalls the specified custom nodes. A nodepack named by its id without a version is reinstalled at the version that is installed.
     * `uninstall`: Uninstalls the specified custom nodes.
     * `update`: Updates the specified custom nodes.
     * `disable`: Disables the specified custom nodes.
