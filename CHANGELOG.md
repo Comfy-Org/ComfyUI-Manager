@@ -19,6 +19,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A nodepack that only the registry lists shows Update in the legacy Custom
+  Nodes Manager when the registry has a newer version. A nodepack that is in
+  the registry and not in the node list never showed **Update** there, and
+  the Update filter did not list it (#3220, #3261). The row showed
+  **Try update**, which did update it, but nothing said that an update was
+  there. The row of an enabled nodepack of this kind now shows **Update**,
+  and the Update filter lists it. A nodepack installed as nightly gets no
+  **Update** this way, as for a nodepack of the node list. When such a
+  nodepack failed to import and has a newer version, its row shows
+  **Update** in place of `IMPORT FAILED ↗` and **Try fix**, as the row of a
+  nodepack of the node list already did. The Import Failed filter still
+  lists it. The Nodes Manager already offered **Update** for such a nodepack
+  and is not changed.
+
 - The PyTorch restore after a nodepack installs the builds that were installed
   before. When a nodepack changed torch or torchvision and the torch from
   before had no local label, Manager installed the newest releases, and
