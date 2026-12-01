@@ -36,6 +36,18 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A nodepack that two node mappings name shows all its nodes in the legacy
+  Custom Nodes Manager, and the list is drawn. Two node mappings can name one
+  nodepack, one by its id or git URL and one by its `title_aux`. The second
+  mapping replaced the nodes of the first. When another nodepack had a node
+  of the first mapping, the page failed with `TypeError: Cannot read
+  properties of undefined (reading 'conflicts')` and drew no list (#2502). A
+  node that both mappings name showed a conflict with no other nodepack, or
+  each other nodepack twice. The Nodes column and the node list of such a
+  nodepack now have the nodes of both mappings, and each conflict names each
+  other nodepack once. A row can therefore list more nodes than before. The
+  Nodes Manager does not run this code.
+
 - An install from a Git URL installs the dependencies when Windows cannot
   read `requirements.txt`. An install of a nodepack from a Git URL
   (**Install via Git URL** of the legacy Custom Nodes Manager,
