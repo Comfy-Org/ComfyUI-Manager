@@ -57120,13 +57120,13 @@
         },
         {
             "author": "alphaziod",
-            "title": "saya-comfy-couple-plus",
-            "reference": "https://github.com/alphaziod/saya-comfy-couple-plus",
+            "title": "Saya Couple",
+            "reference": "https://github.com/alphaziod/saya-studio-x-couple",
             "files": [
-                "https://github.com/alphaziod/saya-comfy-couple-plus"
+                "https://github.com/alphaziod/saya-studio-x-couple"
             ],
             "install_type": "git-clone",
-            "description": "Saya Comfy Couple+ is a modified Comfy Couple node for ComfyUI made for cleaner solo, duo, and dual-character workflows with better control over prompts, masks, and IPAdapter routing."
+            "description": "Separate MAIN scene / ACTION / P1 / P2 prompts for each character, in couple or solo mode, with no changes to the ComfyUI core."
         },
         {
             "author": "andreyvagner74-art",
