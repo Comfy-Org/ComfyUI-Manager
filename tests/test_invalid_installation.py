@@ -249,6 +249,31 @@ def test_uninstall_by_id_after_the_registry_list_has_loaded_removes_what_the_sca
     assert listing(custom_nodes) == []
 
 
+BAZ_LATEST = next(item['latest_version']['version'] for item in REGISTRY if item['id'] == 'comfyui-baz')
+
+
+@pytest.mark.parametrize('installed, state, active_version, offered', [
+    ('1.0.0', 'enabled', '1.0.0', 'true'),
+    (BAZ_LATEST, 'enabled', BAZ_LATEST, 'false'),
+    ('nightly', 'enabled', 'nightly', 'false'),
+    ('disabled 1.0.0', 'disabled', None, 'false'),
+    (None, 'not-installed', None, 'false'),
+])
+def test_a_pack_that_only_the_registry_lists_offers_update_for_an_older_version_alone(core, custom_nodes, installed,
+                                                                                    state, active_version, offered):
+    if installed == 'nightly':
+        pack(custom_nodes / 'comfyui-baz', git_url='https://github.com/example/comfyui-baz')
+    elif installed == 'disabled 1.0.0':
+        pack(custom_nodes / '.disabled/comfyui-baz@1_0_0', 'comfyui-baz', version='1.0.0', tracking=True)
+    elif installed is not None:
+        pack(custom_nodes / 'comfyui-baz', 'comfyui-baz', version=installed, tracking=True)
+    reload(core)
+
+    row = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))['comfyui-baz']
+
+    assert (row['state'], row.get('active_version'), row.get('update-state')) == (state, active_version, offered)
+
+
 @pytest.mark.parametrize('valid, row, state', [
     ('comfyui-foo', 'comfyui-foo', 'enabled'),
     ('.disabled/comfyui-foo@1_0_1', 'comfyui-foo', 'disabled'),
