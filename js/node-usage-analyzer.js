@@ -4,7 +4,8 @@ import {
 	manager_instance,
 	fetchData, md5, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, uninstallNodes,
-	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager
+	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager,
+	sanitizeHTML, safeHref
 } from "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -100,7 +101,7 @@ export class NodeUsageAnalyzer {
 
 			".nu-manager-stop": {
 				click: () => {
-					api.fetchApi('/manager/queue/reset');
+					api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 					infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
 				}
 			},
@@ -220,7 +221,8 @@ export class NodeUsageAnalyzer {
 			maxWidth: 500,
 			classMap: 'nu-pack-name',
 			formatter: function (name, rowItem, columnItem, cellNode) {
-				return `<a href=${rowItem.reference} target="_blank"><b>${name}</b></a>`;
+				// Names are escaped during loadData; references need URL and attribute handling.
+				return `<a href="${safeHref(rowItem.reference)}" target="_blank" rel="noopener noreferrer"><b>${name}</b></a>`;
 			}
 		}, {
 			id: 'used_in_count',
@@ -283,7 +285,8 @@ export class NodeUsageAnalyzer {
 		workflowList.forEach((workflow, i) => {
 			list.push(`<div class="cn-nodes-row">`);
 			list.push(`<div class="cn-nodes-sn">${i + 1}</div>`);
-			list.push(`<div class="cn-nodes-name">${workflow.filename}</div>`);
+			// Workflow filenames are raw server data.
+			list.push(`<div class="cn-nodes-name">${sanitizeHTML(String(workflow.filename))}</div>`);
 			list.push(`<div class="cn-nodes-details">${workflow.nodeCount} node${workflow.nodeCount > 1 ? 's' : ''}</div>`);
 			list.push(`</div>`);
 		});
@@ -337,7 +340,7 @@ export class NodeUsageAnalyzer {
 		let needRefresh = false;
 		let errorMsg = "";
 
-		await api.fetchApi('/manager/queue/reset');
+		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
 		let target_items = [];
 
@@ -346,23 +349,26 @@ export class NodeUsageAnalyzer {
 			target_items.push(item);
 
 
-			this.ui.showStatus(`Install ${item.name} ...`);
+			// Here item.name is a raw pack key, not a server-escaped title.
+			this.ui.showStatus(`Install ${sanitizeHTML(String(item.name))} ...`);
 
 			const data = item.originalData;
 			data.ui_id = item.hash;
 
 			const res = await api.fetchApi(`/manager/queue/install_model`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(data)
 			});
 
 			if (res.status != 200) {
-				errorMsg = `'${item.name}': `;
+				// Escape raw task errors for both HTML message destinations.
+				errorMsg = `'${sanitizeHTML(String(item.name))}': `;
 
 				if (res.status == 403) {
 					errorMsg += `This action is not allowed with this security level configuration.\n`;
 				} else {
-					errorMsg += await res.text() + '\n';
+					errorMsg += sanitizeHTML(await res.text()) + '\n';
 				}
 
 				break;
@@ -382,7 +388,7 @@ export class NodeUsageAnalyzer {
 			}
 		}
 		else {
-			await api.fetchApi('/manager/queue/start');
+			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 			this.ui.showStop();
 			showTerminal();
 		}
@@ -466,8 +472,9 @@ export class NodeUsageAnalyzer {
 		for (let hash in result) {
 			let v = result[hash];
 
+			// Escape raw task errors for both HTML message destinations.
 			if (v != 'success' && v != 'skip')
-				errorMsg += v + '\n';
+				errorMsg += sanitizeHTML(String(v)) + '\n';
 		}
 
 		for (let k in self.install_context.targets) {
@@ -591,7 +598,7 @@ export class NodeUsageAnalyzer {
 			if (result.error.toString().includes('204')) {
 				this.showMessage("No workflows were found for analysis.");
 			} else {
-				this.showError(result.error);
+				this.showError(sanitizeHTML(String(result.error)));
 				this.hideLoading();
 				return;
 			}
@@ -603,6 +610,13 @@ export class NodeUsageAnalyzer {
 		Object.keys(node_packs).forEach((packKey, index) => {
 			const pack = node_packs[packKey];
 
+			// packs that aren't in the node DB come back without an 'id'; the uninstall
+			// endpoint keys off it, so backfill it from the pack key (as the custom node
+			// manager does) or the uninstall is queued against a null node name
+			if (pack.id === undefined) {
+				pack.id = packKey;
+			}
+
 			// Only include installed packages (filter out "not-installed" packages)
 			if (pack.state === "not-installed") {
 				return; // Skip non-installed packages
@@ -612,11 +626,13 @@ export class NodeUsageAnalyzer {
 			const workflowDetails = result.workflowDetailsMap?.get(packKey) || [];
 
 			models.push({
-				title: pack.title || packKey,
+				// Preserve server-escaped titles; escape only the raw pack-key fallback.
+				title: pack.title || sanitizeHTML(String(packKey)),
 				reference: pack.reference || pack.files?.[0] || '#',
 				used_in_count: usedCount,
 				workflowDetails: workflowDetails,
 				name: packKey,
+				hash: md5(packKey),
 				originalData: pack
 			});
 		});
@@ -639,6 +655,7 @@ export class NodeUsageAnalyzer {
 
 	// ===========================================================================================
 
+	// Messages accept HTML; see createUIStateManager in common.js.
 	showSelection(msg) {
 		this.element.querySelector(".nu-manager-selection").innerHTML = msg;
 	}
