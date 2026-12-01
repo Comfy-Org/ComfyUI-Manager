@@ -70,7 +70,7 @@ async def _get_cnr_data(cache_mode=True, dont_wait=True):
         
         while remained:
             # Add comfyui_version and form_factor to the API request
-            sub_uri = f'{base_url}/nodes?page={page}&limit=30&comfyui_version={comfyui_ver}&form_factor={form_factor}'
+            sub_uri = f'{base_url}/nodes?page={page}&limit=100&comfyui_version={comfyui_ver}&form_factor={form_factor}'
             sub_json_obj = await asyncio.wait_for(manager_util.get_data_with_cache(sub_uri, cache_mode=False, silent=True, dont_cache=True), timeout=30)
             remained = page < sub_json_obj['totalPages']
 

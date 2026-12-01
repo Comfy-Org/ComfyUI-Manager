@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### ComfyRegistry is read in pages of 100 nodes, in about a minute instead of three
+
+At every start, the Manager reads the whole node list of ComfyRegistry before
+it logs `All startup tasks have been completed.`, and on a first start the
+Custom Nodes Manager shows no registry data until the read has ended. The
+read asked for 30 nodes per page and waited 0.5 s after each page, so a read
+of the whole registry took about three minutes. It now asks for 100 nodes
+per page, the most the registry gives, and takes about a minute
+(#3031, #3048). The same read runs for Update All in the Local and
+Channel (remote) DB modes, and for `cm-cli` when it reads the registry.
+
+On a link of about 2 to 5 KB/s to the registry, a page of 100 nodes takes
+longer than the 30 s a request may take. The read then fails with
+`Cannot connect to comfyregistry.` and the cache of the last read is kept.
+On such a link the read used to end after half an hour or more.
+
 ### A nodepack that only the registry lists shows Update when the registry has a newer version
 
 A nodepack that is in the registry and not in the node list never showed
