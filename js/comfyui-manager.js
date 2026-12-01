@@ -133,17 +133,6 @@ docStyle.innerHTML = `
 	text-decoration: underline;
 }
 
-#alternatives-grid a {
-	color: #5555FF;
-	font-weight: bold;
-	text-decoration: none;
-}
-
-#alternatives-grid a:hover {
-	color: #7777FF;
-	text-decoration: underline;
-}
-
 .cm-notice-board {
 	width: auto;
 	height: 280px;
@@ -235,6 +224,7 @@ var switch_comfyui_button = null;
 var update_all_button = null;
 var restart_stop_button = null;
 var update_policy_combo = null;
+var update_policy_chosen = false;
 
 let share_option = 'all';
 const share_options = [
@@ -424,13 +414,22 @@ const style = `
 #cm-manual-button-menu {
 	z-index: 10000000000 !important;
 }
+.cm-share-none .cm-share-button {
+	display: none;
+}
 `;
+
+// the frontend mounts the new style buttons into its top bar after setup(), so they are hidden by a class of the page
+function update_share_buttons() {
+	document.body.classList.toggle("cm-share-none", share_option === 'none');
+}
 
 async function init_share_option() {
 	api.fetchApi('/manager/share_option')
 		.then(response => response.text())
 		.then(data => {
 			share_option = to_share_option(data);
+			update_share_buttons();
 		});
 }
 
@@ -488,12 +487,12 @@ async function updateComfyUI() {
 
 	set_inprogress_mode();
 
-	const response = await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST' });
+	const response = await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
 	showTerminal();
 
 	is_updating = true;
-	await api.fetchApi('/manager/queue/start', { method: 'POST' });
+	await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 }
 
 function showVersionSelectorDialog(versions, current, onSelect) {
@@ -641,18 +640,17 @@ async function switchComfyUI() {
 		}
 
 		showVersionSelectorDialog(versions, obj.current, async (selected_version) => {
-			if(selected_version == 'nightly') {
-				update_policy_combo.value = 'nightly-comfyui';
-				api.fetchApi('/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: 'nightly-comfyui' }) });
-			}
-			else {
-				update_policy_combo.value = 'stable-comfyui';
-				api.fetchApi('/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: 'stable-comfyui' }) });
-			}
-
 			let response = await api.fetchApi('/comfyui_manager/comfyui_switch_version', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ver: selected_version }), cache: "no-store" });
 			if (response.status == 200) {
+				const update_policy = selected_version == 'nightly' ? 'nightly-comfyui' : 'stable-comfyui';
+				update_policy_chosen = true;
+				update_policy_combo.value = update_policy;
+				api.fetchApi('/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: update_policy }) });
+
 				infoToast(`ComfyUI version is switched to ${selected_version}`);
+			}
+			else if (response.status == 403) {
+				await handle403Response(response);
 			}
 			else {
 				customAlert('Failed to switch ComfyUI version.');
@@ -706,7 +704,7 @@ async function onQueueStatus(event) {
 
 		let msg = "";
 		
-		if(success_list.length == 0 && comfyui_state.startsWith('skip')) {
+		if(success_list.length == 0 && (comfyui_state == null || comfyui_state.startsWith('skip'))) {
 			if(failed_list.length == 0) {
 				msg += "You are already up to date.";
 			}
@@ -718,7 +716,7 @@ async function onQueueStatus(event) {
 				msg += "ComfyUI has been updated to latest nightly version.<BR><BR>";
 				infoToast("ComfyUI has been updated to the latest nightly version.");
 			}
-			else if(comfyui_state.startsWith('success-stable')) {
+			else if(comfyui_state?.startsWith('success-stable')) {
 				const ver = comfyui_state.split("-").pop();
 				msg += `ComfyUI has been updated to ${ver}.<BR><BR>`;
 				infoToast(`ComfyUI has been updated to ${ver}`);
@@ -792,7 +790,7 @@ async function updateAll(update_comfyui) {
 
 	if(update_comfyui) {
 		update_all_button.innerText = "Updating ComfyUI...";
-		await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST' });
+		await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 	}
 
 	const response = await api.fetchApi('/manager/queue/update_all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: mode }) });
@@ -807,7 +805,7 @@ async function updateAll(update_comfyui) {
 	}
 	else if(response.status == 200) {
 		is_updating = true;
-		await api.fetchApi('/manager/queue/start', { method: 'POST' });
+		await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 	}
 }
 
@@ -836,7 +834,7 @@ function restartOrStop() {
 		rebootAPI();
 	}
 	else {
-		api.fetchApi('/manager/queue/reset', { method: 'POST' });
+		api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 		infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
 	}
 }
@@ -996,11 +994,14 @@ class ManagerMenuDialog extends ComfyDialog {
 		this.datasrc_combo.appendChild($el('option', { value: 'local', text: 'Local' }, []));
 		this.datasrc_combo.appendChild($el('option', { value: 'remote', text: 'Channel (remote)' }, []));
 
+		// a choice made before the stored value arrives is not to be replaced by it
+		let db_mode_chosen = false;
 		api.fetchApi('/manager/db_mode')
 			.then(response => response.text())
-			.then(data => { this.datasrc_combo.value = data; });
+			.then(data => { if(!db_mode_chosen) this.datasrc_combo.value = data; });
 
 		this.datasrc_combo.addEventListener('change', function (event) {
+			db_mode_chosen = true;
 			api.fetchApi('/manager/db_mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: event.target.value }) });
 		});
 
@@ -1142,23 +1143,22 @@ class ManagerMenuDialog extends ComfyDialog {
 			share_combo.appendChild($el('option', { value: option[0], text: `${option[1]}` }, []));
 		}
 
+		let share_option_chosen = false;
 		api.fetchApi('/manager/share_option')
 			.then(response => response.text())
 			.then(data => {
-				share_option = to_share_option(data);
-				share_combo.value = share_option;
+				if(!share_option_chosen) {
+					share_option = to_share_option(data);
+					share_combo.value = share_option;
+				}
 			});
 
 		share_combo.addEventListener('change', function (event) {
+			share_option_chosen = true;
 			const value = event.target.value;
 			share_option = value;
-			api.fetchApi(`/manager/share_option?value=${value}`);
-			const shareButton = document.getElementById("shareButton");
-			if (value === 'none') {
-				shareButton.style.display = "none";
-			} else {
-				shareButton.style.display = "inline-block";
-			}
+			api.fetchApi('/manager/share_option', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
+			update_share_buttons();
 		});
 
 		const shareSetttingItem = createSettingsCombo("Share", share_combo);
@@ -1169,14 +1169,18 @@ class ManagerMenuDialog extends ComfyDialog {
 		component_policy_combo.appendChild($el('option', { value: 'workflow', text: 'Use workflow version' }, []));
 		component_policy_combo.appendChild($el('option', { value: 'higher', text: 'Use higher version' }, []));
 		component_policy_combo.appendChild($el('option', { value: 'mine', text: 'Use my version' }, []));
+		let component_policy_chosen = false;
 		api.fetchApi('/manager/policy/component')
 			.then(response => response.text())
 			.then(data => {
-				component_policy_combo.value = data;
-				set_component_policy(data);
+				if(!component_policy_chosen) {
+					component_policy_combo.value = data;
+					set_component_policy(data);
+				}
 			});
 
 		component_policy_combo.addEventListener('change', function (event) {
+			component_policy_chosen = true;
 			api.fetchApi('/manager/policy/component', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: event.target.value }) });
 			set_component_policy(event.target.value);
 		});
@@ -1192,10 +1196,12 @@ class ManagerMenuDialog extends ComfyDialog {
 		api.fetchApi('/manager/policy/update')
 			.then(response => response.text())
 			.then(data => {
-				update_policy_combo.value = data;
+				if(!update_policy_chosen)
+					update_policy_combo.value = data;
 			});
 
 		update_policy_combo.addEventListener('change', function (event) {
+			update_policy_chosen = true;
 			api.fetchApi('/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: event.target.value }) });
 		});
 
@@ -1608,7 +1614,8 @@ app.registerExtension({
 						}
 						ShareDialogChooser.instance.show();
 					},
-					tooltip: "Share"
+					tooltip: "Share",
+					classList: "comfyui-button cm-share-button"
 				}).element
 			);
 
@@ -1648,11 +1655,7 @@ app.registerExtension({
 		// make the background color a gradient of blue to green
 		shareButton.style.background = "linear-gradient(90deg, #00C9FF 0%, #92FE9D 100%)";
 		shareButton.style.color = "black";
-
-		// Load share option from local storage to determine whether to show
-		// the share button.
-		const shouldShowShareButton = share_option !== 'none';
-		shareButton.style.display = shouldShowShareButton ? "inline-block" : "none";
+		shareButton.className = "cm-share-button";
 
 		menu.append(shareButton);
 	},
