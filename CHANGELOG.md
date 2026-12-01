@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### An install without a version enables a disabled registry nodepack, and an enable request fails for one the registry data does not list
+
+An install without a version did not see a registry nodepack that was
+disabled: with the nodepack disabled at 1.0.0 and the registry at 2.0.0,
+`cm-cli install <id>` installed 2.0.0. It now enables 1.0.0, with no download
+(#3469, #3528). Where the folder of the newest disabled version is gone, it
+enables the newest version whose folder is there.
+
+A request to enable a disabled nodepack that the registry data does not list
+was answered with success, and nothing was enabled. It is now answered with
+400 and `Specified inactive node not exists: <id>`. The Custom Nodes Manager
+shows such a nodepack as not installed and has no **Enable** for it, so the
+page does not send this request.
+
 ### An install from a Git URL installs the dependencies when Windows cannot read `requirements.txt`
 
 An install of a nodepack from a Git URL (**Install via Git URL**,

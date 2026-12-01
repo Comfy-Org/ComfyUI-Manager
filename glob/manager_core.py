@@ -647,6 +647,12 @@ class UnifiedManager:
         for folder in folders:
             self.invalid_installations.pop(folder, None)
 
+    def forget_gone_disabled_versions_if_one_is_left(self, node_id):
+        disabled = self.cnr_inactive_nodes.get(node_id, {})
+        gone = [x for x in disabled.values() if not os.path.exists(x)]
+        if len(gone) < len(disabled):
+            self.forget_folders(gone)
+
     def move_invalid_installation(self, from_path, to_path, enabled):
         x = self.invalid_installations.pop(from_path, None)
         if x is not None:
@@ -1077,7 +1083,7 @@ class UnifiedManager:
 
         if version_spec is None:
             version_spec = self.resolve_unspecified_version(node_id, guess_mode='inactive')
-            if version_spec is None:
+            if version_spec is None and not self.is_enabled(node_id):
                 return result.fail(f'Specified inactive node not exists: {node_id}')
 
         if self.is_enabled(node_id, version_spec):
@@ -1528,6 +1534,8 @@ class UnifiedManager:
 
         repo_url = None
         if version_spec is None:
+            if node_id in self.cnr_map:
+                self.forget_gone_disabled_versions_if_one_is_left(node_id)
             if self.is_enabled(node_id):
                 return ManagedResult('skip')
             elif self.is_disabled(node_id):
