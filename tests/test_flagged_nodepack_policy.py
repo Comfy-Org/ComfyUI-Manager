@@ -251,6 +251,132 @@ print(json.dumps({'ok': result.result, 'old_path': installed.exists(),
                     'queries': 0, 'downloads': 0, 'scripts': 0}
 
 
+def test_unspecified_version_enable_restores_cnr_disabled_pack():
+    data = run('''
+installed = nodes / '.disabled/fixture@1_0_0'
+installed.mkdir(parents=True)
+(installed / '__init__.py').write_text('already installed')
+manager.cnr_map['fixture'] = {'id': 'fixture'}
+manager.cnr_inactive_nodes['fixture'] = {'1.0.0': str(installed)}
+# version_spec=None: the inactive-dict fallback must recognize the disabled
+# CNR pack (a dict never equals version_spec) and enable must restore it
+# without re-downloading, instead of routing install_by_id to a fresh install
+disabled = manager.is_disabled('fixture')
+result = manager.unified_enable('fixture')
+print(json.dumps({'disabled': disabled, 'ok': result.result, 'action': result.action,
+    'msg': result.msg,
+    'active_ok': manager.active_nodes.get('fixture') == ('1.0.0', str(nodes / 'fixture')),
+    'old_path': installed.exists(),
+    'downloads': core.manager_downloader.download_url.call_count}))
+''')
+    assert data == {'disabled': True, 'ok': True, 'action': 'enable', 'msg': None,
+                    'active_ok': True, 'old_path': False, 'downloads': 0}
+
+
+@pytest.mark.parametrize('key', ['1.0.0', '1.0.0-beta'])
+def test_install_without_version_restores_the_disabled_version(key):
+    data = run(f"""
+status = 'NodeVersionStatusActive'
+installed = nodes / '.disabled/fixture@1_0_0'
+installed.mkdir(parents=True)
+(installed / '__init__.py').write_text('v1')
+(installed / '.tracking').write_text('__init__.py')
+manager.cnr_map['fixture'] = {{'id': 'fixture', 'latest_version': {{'version': '2.0.0'}}}}
+manager.cnr_inactive_nodes['fixture'] = {{{key!r}: str(installed)}}
+result = asyncio.run(manager.install_by_id('fixture', instant_execution=True))
+f = nodes / 'fixture/__init__.py'
+print(json.dumps({{'ok': result.result, 'action': result.action, 'content': f.read_text() if f.exists() else None,
+    'downloads': core.manager_downloader.download_url.call_count, 'queries': get.call_count}}))
+""")
+    assert data == {'ok': True, 'action': 'enable', 'content': 'v1', 'downloads': 0, 'queries': 0}
+
+
+def press_enable(body):
+    return f"BODY = {body!r}" + """
+import ast
+from aiohttp import web
+source = pathlib.Path(core.__file__).with_name('manager_server.py').read_text(encoding='utf-8')
+handler = [node for node in ast.parse(source).body
+           if isinstance(node, ast.AsyncFunctionDef) and node.name == '_queue_node_install']
+events = []
+namespace = {'core': core, 'web': web, 'logging': logging, 'os': os,
+    '_reject_non_json_content_type': lambda request: None, 'is_allowed_security_level': lambda level: True,
+    'PromptServer': SimpleNamespace(instance=SimpleNamespace(send_sync=lambda event, data: events.append(data)))}
+exec(compile(ast.Module(body=handler, type_ignores=[]), 'manager_server.py', 'exec'), namespace)
+body = dict(BODY, channel='default', mode='cache', ui_id='row', skip_post_install=True)
+response = asyncio.run(namespace['_queue_node_install'](SimpleNamespace(json=AsyncMock(return_value=body)), 'install'))
+reported = [event['nodepack_result'] for event in events if event['status'] == 'done']
+"""
+
+
+def test_enable_button_answers_success_for_an_enabled_pack_that_the_registry_data_does_not_list():
+    data = run("""
+enabled, disabled = nodes / 'fixture', nodes / '.disabled/fixture@0_9_0'
+for folder, version in ((enabled, '1.0.0'), (disabled, '0.9.0')):
+    folder.mkdir(parents=True)
+    (folder / '__init__.py').write_text(version)
+manager.active_nodes['fixture'] = ('1.0.0', str(enabled))
+manager.cnr_inactive_nodes['fixture'] = {'0.9.0': str(disabled)}
+""" + press_enable({'id': 'fixture', 'version': '1.0.0', 'selected_version': '0.9.0'}) + """
+print(json.dumps({'status': response.status, 'reported': reported,
+    'enabled': (enabled / '__init__.py').read_text(), 'disabled': (disabled / '__init__.py').read_text()}))
+""")
+    assert data == {'status': 200, 'reported': [{'row': 'success'}], 'enabled': '1.0.0', 'disabled': '0.9.0'}
+
+
+def test_enable_button_says_why_for_a_disabled_pack_that_the_registry_data_does_not_list():
+    data = run("""
+disabled = nodes / '.disabled/fixture@1_0_0'
+disabled.mkdir(parents=True)
+(disabled / '__init__.py').write_text('v1')
+manager.cnr_inactive_nodes['fixture'] = {'1.0.0': str(disabled)}
+""" + press_enable({'id': 'fixture', 'version': '1.0.0', 'selected_version': '1.0.0'}) + """
+print(json.dumps({'status': response.status, 'text': response.text, 'reported': reported,
+    'disabled': (disabled / '__init__.py').read_text(), 'enabled': (nodes / 'fixture').exists()}))
+""")
+    assert data == {'status': 400, 'text': 'Specified inactive node not exists: fixture', 'reported': [],
+                    'disabled': 'v1', 'enabled': False}
+
+
+@pytest.mark.parametrize('disabled, printed, enabled', [
+    (['0.9.0', '1.0.0'], ['1/1 [ ENABLED ] fixture'], '0.9.0'),
+    (['1.0.0'], ["ERROR: An error occurred while installing 'fixture'.",
+                 'Specified inactive node path not exists: <folder>'], None),
+], ids=['an older version is left', 'no version is left'])
+def test_cli_install_without_version_when_the_newest_disabled_version_was_removed_after_the_scan(disabled, printed, enabled):
+    data = run(f"DISABLED = {disabled!r}" + """
+import ast, shutil, rich.console
+status = 'NodeVersionStatusActive'
+async def get_cnr_data(*args, **kwargs):
+    return [{'id': 'fixture', 'name': 'Fixture', 'repository': 'https://github.com/owner/fixture',
+             'publisher': {'name': 'owner'}, 'latest_version': {'version': '2.0.0'}}]
+cnr_utils.get_cnr_data = get_cnr_data
+sys.modules['folder_paths'].get_folder_paths = lambda name: [str(nodes)]
+for version in DISABLED:
+    folder = nodes / ('.disabled/fixture@' + version.replace('.', '_'))
+    folder.mkdir(parents=True)
+    (folder / '__init__.py').write_text(version)
+    (folder / '.tracking').write_text('__init__.py\\npyproject.toml\\n')
+    (folder / 'pyproject.toml').write_text(f'[project]\\nname = "fixture"\\nversion = "{version}"\\n')
+asyncio.run(manager.reload('cache', dont_wait=False))
+gone = nodes / '.disabled/fixture@1_0_0'
+shutil.rmtree(gone)
+source = (pathlib.Path(core.__file__).parent.parent / 'cm-cli.py').read_text(encoding='utf-8')
+found = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == 'install_node']
+out = io.StringIO()
+scope = {'core': core, 'unified_manager': manager, 'asyncio': asyncio, 'sys': sys,
+    'print': rich.console.Console(file=out, width=1000, color_system=None).print,
+    'cmd_ctx': SimpleNamespace(channel='default', mode='cache', no_deps=False)}
+exec(compile(ast.Module(found, []), 'cm-cli.py', 'exec'), scope)
+scope['install_node']('fixture', cnt_msg='1/1')
+enabled = nodes / 'fixture/__init__.py'
+print(json.dumps({'printed': [' '.join(line.replace(str(gone), '<folder>').split()) for line in out.getvalue().splitlines()],
+    'enabled': enabled.read_text() if enabled.exists() else None,
+    'downloads': core.manager_downloader.download_url.call_count}))
+""")
+    assert data == {'printed': printed, 'enabled': enabled, 'downloads': 0}
+
+
 def test_reinstall_stops_when_the_installed_folder_cannot_be_moved_aside():
     data = run('''
 status = 'NodeVersionStatusActive'
