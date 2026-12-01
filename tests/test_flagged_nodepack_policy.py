@@ -454,6 +454,109 @@ def test_snapshot_denial_preserves_existing_pack_without_retry(core, monkeypatch
     assert get.call_count == 1
 
 
+def disabled_fixture(manager, tmp_path, versions, in_registry_data=True):
+    if in_registry_data:
+        manager.cnr_map['fixture'] = {'id': 'fixture', 'latest_version': {'version': '2.0.0'}}
+    for key in versions:
+        folder = tmp_path / ('.disabled/fixture@' + key.replace('.', '_'))
+        folder.mkdir(parents=True)
+        (folder / '__init__.py').write_text(key)
+        (folder / '.tracking').write_text('__init__.py')
+        manager.cnr_inactive_nodes.setdefault('fixture', {})[key] = str(folder)
+    return manager
+
+
+def mock_registry_query_and_download(core, monkeypatch):
+    get, download = Mock(return_value=api_response('NodeVersionStatusActive')), Mock()
+    monkeypatch.setattr(core.cnr_utils.requests, 'get', get)
+    monkeypatch.setattr(core.manager_downloader, 'download_url', download)
+    monkeypatch.setattr(core.manager_downloader, 'basic_download_url', download)
+    return get, download
+
+
+def press_enable(core, manager, node_id):
+    path = Path(core.__file__).with_name('manager_server.py')
+    names = {'do_enable', 'replaces_cnr_with_nightly'}
+    nodes = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
+    allowed = lambda level: True
+    namespace = {'core': SimpleNamespace(unified_manager=manager), 'logging': logging, 'SECURITY_MESSAGE_MIDDLE_P': '',
+                 'is_allowed_security_level': allowed, 'security_utils': SimpleNamespace(is_allowed_security_level=allowed)}
+    if core.__name__ == 'comfyui_manager.glob.manager_core':
+        from comfyui_manager.data_models import EnablePackParams, OperationResult
+        namespace.update(OperationResult=OperationResult, EnablePackParams=EnablePackParams)
+        task = EnablePackParams(cnr_id=node_id)
+    else:
+        task = ('row', node_id)
+    exec(compile(ast.Module(nodes, []), str(path), 'exec'), namespace)
+    return asyncio.run(namespace['do_enable'](task))
+
+
+@pytest.mark.parametrize('key', ['1.0.0', '1.0.0-beta'])
+def test_install_without_version_restores_the_disabled_version(core, monkeypatch, tmp_path, key):
+    get, download = mock_registry_query_and_download(core, monkeypatch)
+    manager = disabled_fixture(core.UnifiedManager(), tmp_path, [key])
+
+    result = asyncio.run(manager.install_by_id('fixture', instant_execution=True))
+
+    assert (result.result, result.action, (tmp_path / 'fixture/__init__.py').read_text()) == (True, 'enable', key)
+    assert manager.active_nodes['fixture'] == (key, str(tmp_path / 'fixture'))
+    assert (get.call_count, download.call_count) == (0, 0)
+
+
+def test_enable_without_version_restores_the_disabled_version(core, tmp_path):
+    manager = disabled_fixture(core.UnifiedManager(), tmp_path, ['1.0.0'])
+
+    assert manager.is_disabled('fixture')
+    result = manager.unified_enable('fixture')
+
+    assert (result.result, result.action, (tmp_path / 'fixture/__init__.py').read_text()) == (True, 'enable', '1.0.0')
+    assert not (tmp_path / '.disabled/fixture@1_0_0').exists()
+
+
+def test_enable_button_answers_success_for_an_enabled_pack_that_the_registry_data_does_not_list(core, tmp_path):
+    manager = disabled_fixture(core.UnifiedManager(), tmp_path, ['0.9.0'], in_registry_data=False)
+    enabled = tmp_path / 'fixture'
+    enabled.mkdir()
+    (enabled / '__init__.py').write_text('1.0.0')
+    manager.active_nodes['fixture'] = ('1.0.0', str(enabled))
+
+    assert press_enable(core, manager, 'fixture') == 'success'
+    assert (enabled / '__init__.py').read_text() == '1.0.0'
+    assert (tmp_path / '.disabled/fixture@0_9_0/__init__.py').read_text() == '0.9.0'
+
+
+def test_enable_button_says_why_for_a_disabled_pack_that_the_registry_data_does_not_list(core, tmp_path, caplog):
+    manager = disabled_fixture(core.UnifiedManager(), tmp_path, ['1.0.0'], in_registry_data=False)
+
+    assert press_enable(core, manager, 'fixture') == "Failed to enable: 'fixture'"
+    assert 'Specified inactive node not exists: fixture' in caplog.text
+    assert (tmp_path / '.disabled/fixture@1_0_0/__init__.py').read_text() == '1.0.0'
+    assert not (tmp_path / 'fixture').exists()
+
+
+@pytest.mark.parametrize('disabled, done, enabled', [
+    (['0.9.0', '1.0.0'], (True, 'enable', None), '0.9.0'),
+    (['1.0.0'], (False, 'enable', 'Specified inactive node path not exists: <folder>'), None),
+], ids=['an older version is left', 'no version is left'])
+def test_install_without_version_when_the_newest_disabled_version_was_removed_after_the_scan(
+    core, monkeypatch, tmp_path, disabled, done, enabled,
+):
+    _, download = mock_registry_query_and_download(core, monkeypatch)
+    manager = disabled_fixture(core.UnifiedManager(), tmp_path, disabled)
+    gone = tmp_path / '.disabled/fixture@1_0_0'
+    for file in gone.iterdir():
+        file.unlink()
+    gone.rmdir()
+
+    result = asyncio.run(manager.install_by_id('fixture', instant_execution=True))
+
+    restored = tmp_path / 'fixture/__init__.py'
+    assert (result.result, result.action, result.msg and result.msg.replace(str(gone), '<folder>')) == done
+    assert (restored.read_text() if restored.exists() else None) == enabled
+    assert download.call_count == 0
+
+
 @pytest.mark.parametrize('core', ['legacy'], indirect=True)
 def test_reinstall_stops_when_the_installed_folder_cannot_be_moved_aside(core, monkeypatch, tmp_path):
     get = Mock(return_value=api_response('NodeVersionStatusActive'))

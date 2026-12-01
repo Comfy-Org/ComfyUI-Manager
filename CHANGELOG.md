@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- An install without a version enables a disabled registry nodepack, and
+  Enable fails for one the registry data does not list. An install without a
+  version did not see a registry nodepack that was disabled: with the nodepack
+  disabled at 1.0.0 and the registry at 2.0.0, `cm-cli install <id>` installed
+  2.0.0. It now enables 1.0.0, with no download (#3469, #3528). Where the
+  folder of the newest disabled version is gone, it enables the newest version
+  whose folder is there. **Enable** reported success for a disabled nodepack
+  that the registry data does not list: nothing was enabled. It now reports
+  `Failed to enable: '<id>'`, and the terminal says
+  `Specified inactive node not exists: <id>`.
+
 - A nodepack that two node mappings name shows all its nodes in the legacy
   Custom Nodes Manager, and the list is drawn. Two node mappings can name one
   nodepack, one by its id or git URL and one by its `title_aux`. The second
