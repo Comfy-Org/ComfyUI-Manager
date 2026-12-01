@@ -387,6 +387,179 @@ def test_requirements_file_lines_are_checked_before_install(set_lists, monkeypat
     assert requirements == ['scipy --index-url https://example.invalid/simple', 'pyyaml>=6']
 
 
+def ansi_open(file, mode='r', *args, encoding=None, **kwargs):
+    if 'b' not in mode and encoding is None:
+        encoding = 'cp1252'
+    return open(file, mode, *args, encoding=encoding, **kwargs)
+
+
+def ansi_core(monkeypatch, tree, executed):
+    core = import_reader(tree)
+    monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, cwd='.': executed.append(cmd) or 0)
+    monkeypatch.setattr(core.manager_util, 'PIPFixer', lambda *args: SimpleNamespace(fix_broken=lambda: None))
+    monkeypatch.setattr(core.manager_util, 'use_unified_resolver', False)
+    for module in (core, core.manager_util):
+        monkeypatch.setattr(module, 'open', ansi_open, raising=False)
+    return core
+
+
+def chardet_names(monkeypatch, encoding):
+    import chardet
+    monkeypatch.setattr(chardet, 'detect', lambda data: {'encoding': encoding, 'confidence': 0.06, 'language': None})
+
+
+NOT_TEXT = bytes(range(128, 256)) * 4 + b'\nnumpy\n'
+MAC_ROMAN = '# Dependências do nó – instalação\nrich\n'.encode('mac_roman')
+SHIFT_JIS = 'numpy\nrich  # 画像処理用\n'.encode('shift_jis')
+EBCDIC = 'pandas\r'.encode('cp500')
+
+
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_utf8_requirements_file_with_non_ascii_comments_is_installed_in_a_windows_code_page(
+        set_lists, monkeypatch, tmp_path, tree):
+    (tmp_path / 'requirements.txt').write_text('# Łukasz ✨ 中文\nnumpy\nrich  # Łukasz\n', encoding='utf-8')
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+
+    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['numpy'], ['rich']]
+
+
+@pytest.mark.parametrize('content, named, installed', [
+    (MAC_ROMAN, 'ISO-8859-5', ['rich']),
+    (SHIFT_JIS, 'cp1006', ['numpy', 'rich']),
+], ids=['mac-roman-chardet-7.1.0', 'shift-jis-chardet-7.1.0'])
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_requirements_file_whose_comment_chardet_misreads_is_installed(
+        set_lists, monkeypatch, tmp_path, tree, content, named, installed):
+    (tmp_path / 'requirements.txt').write_bytes(content)
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, named)
+
+    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [[name] for name in installed]
+
+
+@pytest.mark.parametrize('text, installed', [
+    ('\u3000# 依存関係\nnumpy\n', ['numpy']),
+    ('# 依存関係\nnumpy\n\u00a0\u00a0\nrich\n', ['numpy', 'rich']),
+], ids=['comment-indented-with-an-ideographic-space', 'line-of-no-break-spaces'])
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_utf8_requirements_file_with_non_ascii_blanks_is_installed(
+        set_lists, monkeypatch, tmp_path, tree, text, installed):
+    (tmp_path / 'requirements.txt').write_text(text, encoding='utf-8')
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, 'utf-8')
+
+    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [[name] for name in installed]
+
+
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_requirement_line_with_a_no_break_space_fails_the_install(set_lists, monkeypatch, tmp_path, tree):
+    (tmp_path / 'requirements.txt').write_text('numpy\u00a0 # 依存関係\nrich\n', encoding='utf-8')
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, 'utf-8')
+
+    with pytest.raises(UnicodeDecodeError) as error:
+        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+    assert str(error.value) == "'charmap' codec can't decode byte 0x9d in position 12: character maps to <undefined>"
+    assert executed == []
+
+
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_requirement_with_a_non_ascii_url_fragment_fails_the_install(set_lists, monkeypatch, tmp_path, tree):
+    (tmp_path / 'requirements.txt').write_text('git+https://host/repo#egg=依存\nrich\n', encoding='utf-8')
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, 'utf-8')
+
+    with pytest.raises(UnicodeDecodeError):
+        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+    assert executed == []
+
+
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_utf16_requirements_file_with_byte_order_mark_installs_only_its_requirements(
+        set_lists, monkeypatch, tmp_path, tree):
+    (tmp_path / 'requirements.txt').write_bytes('# 依赖列表\nrich\n'.encode('utf-16'))
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, 'utf-16-le')
+
+    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['rich']]
+
+
+@pytest.mark.parametrize('named', ['ISO-8859-5', 'MacCyrillic', None],
+                         ids=['chardet-7.7.0', 'chardet-7.1.0', 'no-encoding'])
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_requirements_file_that_is_not_text_fails_the_install(set_lists, monkeypatch, tmp_path, tree, named):
+    (tmp_path / 'requirements.txt').write_bytes(NOT_TEXT)
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, named)
+
+    with pytest.raises(UnicodeDecodeError) as error:
+        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+    assert str(error.value) == "'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>"
+    assert executed == []
+
+
+@pytest.mark.parametrize('named', ['cp500', 'cp1140'])
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_requirements_file_that_an_ebcdic_guess_reads_as_ascii_fails_the_install(
+        set_lists, monkeypatch, tmp_path, tree, named):
+    (tmp_path / 'requirements.txt').write_bytes(EBCDIC)
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, named)
+
+    with pytest.raises(UnicodeDecodeError) as error:
+        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+    assert str(error.value) == "'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>"
+    assert executed == []
+
+
+@pytest.mark.parametrize('tree', ['glob', 'legacy'])
+def test_requirements_file_with_carriage_return_line_ends_is_installed(set_lists, monkeypatch, tmp_path, tree):
+    (tmp_path / 'requirements.txt').write_bytes('pandas\r# 依存関係\r'.encode('utf-8'))
+    executed = []
+    core = ansi_core(monkeypatch, tree, executed)
+    chardet_names(monkeypatch, 'utf-8')
+
+    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['pandas']]
+
+
+@pytest.mark.parametrize('entry_point', ['glob manager', 'legacy manager', 'startup', 'resolver'])
+def test_the_other_installers_take_the_requirements_chardet_reads(
+        set_lists, monkeypatch, tmp_path, entry_point):
+    (tmp_path / 'requirements.txt').write_bytes(MAC_ROMAN)
+    executed = []
+    core = ansi_core(monkeypatch, 'legacy' if entry_point == 'legacy manager' else 'glob', executed)
+    chardet_names(monkeypatch, 'ISO-8859-5')
+
+    if entry_point == 'startup':
+        startup = load_prestartup(
+            process_wrap=lambda cmd, cwd=None, **kwargs: executed.append(cmd) or 0,
+            processed_install=set(), _unified_resolver_succeeded=False)
+        startup['execute_lazy_install_script'](str(tmp_path), 'python')
+    elif entry_point == 'resolver':
+        from comfyui_manager.common import unified_dep_resolver
+        monkeypatch.setattr(unified_dep_resolver, 'manager_util', core.manager_util)
+        collected = unified_dep_resolver.UnifiedDepResolver(node_pack_paths=[str(tmp_path)]).collect_requirements()
+        executed.extend(['install', r.spec] for r in collected.requirements)
+    else:
+        monkeypatch.setattr(core.unified_manager, 'processed_install', set())
+        core.unified_manager.execute_install_script(None, str(tmp_path), instant_execution=True)
+
+    assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['rich']]
+
+
 # Every base command make_pip_cmd() can produce.
 PIP_COMMANDS = [
     ['python', '-m', 'pip'], ['python', '-s', '-m', 'pip'],
