@@ -130,6 +130,7 @@ def test_enabled_version_of_the_registry_is_disabled_before_the_clone_of_a_snaps
     assert lines(f'''
 manager.repo_cnr_map['{URL}'] = {{'id': 'fixture'}}
 manager.get_custom_nodes.return_value = {{'fixture': {{'repository': '{URL}'}}}} if {in_node_list} else {{}}
+(nodes / 'fixture').mkdir()
 manager.active_nodes['fixture'] = ('1.0.0', str(nodes / 'fixture'))
 done = steps()
 result = summary(cnr_custom_nodes=None, **pinned('{URL}')) + [done]
@@ -166,6 +167,7 @@ result = summary(cnr_custom_nodes=saved['cnr_custom_nodes'], git_custom_nodes=sa
 def test_clone_that_is_enabled_is_left_to_the_install_of_the_version_that_the_snapshot_names():
     assert lines('''
 manager.repo_cnr_map[URL] = {'id': 'fixture'}
+(nodes / 'fixture').mkdir()
 manager.active_nodes['fixture'] = ('nightly', str(nodes / 'fixture'))
 done = steps()
 result = summary(cnr_custom_nodes={'fixture': '1.0.0'}, git_custom_nodes={URL: {'hash': HASH, 'disabled': True}}) + [done]
@@ -178,11 +180,12 @@ result = summary(cnr_custom_nodes={'fixture': '1.0.0'}, git_custom_nodes={URL: {
      [f'[  CHECKOUT ] fixture@{HASH}', '[  FAILED   ] fixture@1.0.0', ['disable fixture', 'enable fixture@nightly']]),
     ("manager.cnr_inactive_nodes['fixture'] = {'2.0.0': str(nodes / '.disabled/fixture@2_0_0')}; "
      "manager._cnr_switch_version = lambda name, version, *args: core.ManagedResult('switch-cnr').fail('the download failed')",
-     [f'[  CHECKOUT ] fixture@{HASH}', '[  FAILED   ] fixture@1.0.0', ['disable fixture', 'enable fixture@cnr', 'enable fixture@nightly']]),
+     [f'[  CHECKOUT ] fixture@{HASH}', '[  FAILED   ] fixture@1.0.0', ['enable fixture@cnr', 'disable fixture', 'enable fixture@nightly']]),
 ], ids=['the registry does not have it', 'its download fails', 'its download fails after another version was enabled'])
 def test_clone_of_the_snapshot_is_restored_when_the_version_that_the_snapshot_names_cannot_be_installed(failure, state):
     assert lines(f'''
 manager.repo_cnr_map[URL] = {{'id': 'fixture'}}
+(nodes / 'fixture').mkdir()
 manager.active_nodes['fixture'] = ('nightly', str(nodes / 'fixture'))
 done = steps()
 def disable(name, is_unknown):
@@ -192,6 +195,7 @@ def disable(name, is_unknown):
 def enable(name, version):
     done.append('enable %s@%s' % (name, version))
     if version == 'cnr':
+        disable(name, False)
         manager.active_nodes[name] = ('2.0.0', manager.cnr_inactive_nodes[name].pop('2.0.0'))
     return core.ManagedResult('enable').with_target(str(nodes / name))
 manager.unified_disable, manager.unified_enable = disable, enable
@@ -306,6 +310,44 @@ manager.unified_enable.return_value.target = str(nodes / 'fixture') if {enabled}
 core.repo_switch_commit = Mock(return_value=False)
 result = summary(**pinned('{URL}')) + [[x.args for x in core.repo_switch_commit.call_args_list] == ([(str(nodes / 'fixture'), HASH)] if {enabled} else [])]
 ''') == [line, True]
+
+
+LISTED_AS_DISABLED = {
+    'registry_git_pack': ("manager.active_nodes[name] = ('nightly', str(nodes / name)); manager.repo_cnr_map[url] = {'id': name}",
+                          ['[  DISABLED ] fixture', ['disable fixture']]),
+    'unknown_git_pack': ("manager.unknown_active_nodes[name] = git_pack(name, url)", ['[  DISABLED ] fixture', ['disable fixture']]),
+    'disabled_registry_git_pack': ("manager.nightly_inactive_nodes[name] = git_pack('.disabled/' + name, url)[1]; manager.repo_cnr_map[url] = {'id': name}", [[]]),
+    'disabled_unknown_git_pack': ("manager.unknown_inactive_nodes[name] = git_pack('.disabled/' + name, url)", [[]]),
+    'registry_git_pack_that_is_not_installed': ("manager.repo_cnr_map[url] = {'id': name}", [[]]),
+    'unknown_git_pack_that_is_not_installed': ("", [[]]),
+}
+
+
+@pytest.mark.parametrize('installed', LISTED_AS_DISABLED)
+def test_git_pack_that_the_snapshot_lists_as_disabled_is_restored_as_disabled(installed):
+    """Enabled, it is disabled; disabled, it is left as it is; not installed, it is not cloned."""
+    assert lines(f'''
+name, url = 'fixture', URL
+{LISTED_AS_DISABLED[installed][0]}
+done = steps()
+result = summary(git_custom_nodes={{URL: {{'hash': HASH, 'disabled': True}}}}) + [done]
+''') == LISTED_AS_DISABLED[installed][1]
+
+
+@pytest.mark.parametrize('folders', ['nodes, more', 'more, nodes'], ids=['enabled_clone_read_first', 'disabled_clone_read_first'])
+def test_snapshot_lists_a_repository_as_enabled_when_one_of_its_two_clones_is_enabled(folders):
+    """Both clones have the URL that names the entry: the enabled one is what a restore brings back."""
+    assert lines(f'''
+more = nodes.parent / 'more_nodes'
+enabled, disabled = nodes / 'fixture', more / '.disabled/fixture'
+repository(enabled)
+subprocess.run(['git', 'checkout', '-q', repository(disabled)[0]], cwd=disabled, check=True)
+for clone in (enabled, disabled):
+    subprocess.run(['git', 'remote', 'add', 'origin', URL], cwd=clone, check=True)
+core.get_custom_nodes_paths = lambda: [str(folder) for folder in ({folders})]
+saved = asyncio.run(core.get_current_snapshot(custom_nodes_only=True))['git_custom_nodes']
+result = [list(saved), saved[URL]['disabled'], saved[URL]['hash'] == head(enabled)]
+''') == [[URL], False, True]
 
 
 def test_installed_git_pack_the_registry_does_not_know_is_checked_out_at_the_pinned_commit():
@@ -511,7 +553,7 @@ def installs(*answers):
         return answers.pop(0)
 
     core.try_install_script = try_install_script
-    core.remap_pip_package = lambda package: package
+    core.cm_global.pip_overrides = {}
     manager_util.PIPFixer = Mock()
     manager_util.get_installed_packages = Mock(return_value={})
     return ran

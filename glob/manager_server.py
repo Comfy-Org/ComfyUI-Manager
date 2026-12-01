@@ -143,7 +143,7 @@ def is_allowed_security_level(level):
 
 async def get_risky_level(files, pip_packages):
     json_data1 = await core.get_data_by_mode('local', 'custom-node-list.json')
-    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url='https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main')
+    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url=core.DEFAULT_CHANNEL)
 
     all_urls = set()
     for x in json_data1['custom_nodes'] + json_data2['custom_nodes']:
@@ -207,7 +207,6 @@ core.comfy_path = os.path.dirname(folder_paths.__file__)
 core.js_path = os.path.join(core.comfy_path, "web", "extensions")
 
 local_db_model = os.path.join(manager_util.comfyui_manager_path, "model-list.json")
-local_db_alter = os.path.join(manager_util.comfyui_manager_path, "alter-list.json")
 local_db_custom_node_list = os.path.join(manager_util.comfyui_manager_path, "custom-node-list.json")
 local_db_extension_node_mappings = os.path.join(manager_util.comfyui_manager_path, "extension-node-map.json")
 
@@ -419,34 +418,6 @@ def get_model_path(data, show_log=False):
             return os.path.join(base_model, data['filename'])
 
 
-def check_state_of_git_node_pack(node_packs, do_fetch=False, do_update_check=True, do_update=False):
-    if do_fetch:
-        print("Start fetching...", end="")
-    elif do_update:
-        print("Start updating...", end="")
-    elif do_update_check:
-        print("Start update check...", end="")
-
-    def process_custom_node(item):
-        core.check_state_of_git_node_pack_single(item, do_fetch, do_update_check, do_update)
-
-    with concurrent.futures.ThreadPoolExecutor(4) as executor:
-        for k, v in node_packs.items():
-            if v.get('active_version') in ['unknown', 'nightly']:
-                executor.submit(process_custom_node, v)
-
-    if do_fetch:
-        print("\x1b[2K\rFetching done.")
-    elif do_update:
-        update_exists = any(item.get('updatable', False) for item in node_packs.values())
-        if update_exists:
-            print("\x1b[2K\rUpdate done.")
-        else:
-            print("\x1b[2K\rAll extensions are already up-to-date.")
-    elif do_update_check:
-        print("\x1b[2K\rUpdate check done.")
-
-
 def nickname_filter(json_obj):
     preemptions_map = {}
 
@@ -480,6 +451,11 @@ nodepack_result = {}
 model_result = {}
 tasks_in_progress = set()
 task_worker_lock = threading.Lock()
+update_check_done = threading.Event()
+update_check_done.set()
+update_check_lock = threading.Lock()
+update_check_paths = {}
+update_check_ui_ids = set()
 
 async def task_worker():
     global task_queue
@@ -621,9 +597,10 @@ async def task_worker():
         try:
             res = core.unified_manager.unified_disable(node_name, is_unknown)
 
-            if res:
+            if res.result:
                 return 'success'
 
+            logging.error(f"[ComfyUI-Manager] Failed to disable '{node_name}': {res.msg}")
         except Exception:
             traceback.print_exc()
 
@@ -698,6 +675,10 @@ async def task_worker():
         with task_worker_lock:
             kind, item = task_queue.get()
             tasks_in_progress.add((kind, item[0]))
+
+        # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
+        if kind not in ('install-model', 'update-comfyui'):
+            update_check_done.wait()
 
         try:
             if kind in ('install', 'reinstall'):
@@ -791,33 +772,84 @@ async def fetch_updates(request):
     if resp is not None:
         return resp
 
-    try:
-        json_data = await request.json()
-        mode = json_data.get("mode", "default")
-
-        if mode == "local":
-            channel = 'local'
-        else:
-            channel = core.get_config()['channel_url']
-
-        await core.unified_manager.reload(mode)
-        await core.unified_manager.get_custom_nodes(channel, mode)
-
-        res = core.unified_manager.fetch_or_pull_git_repo(is_pull=False)
-
-        for x in res['failed']:
-            logging.error(f"FETCH FAILED: {x}")
-
-        logging.info("\nDone.")
-
-        if len(res['updated']) > 0:
-            return web.Response(status=201)
-
-        return web.Response(status=200)
-    except:
-        traceback.print_exc()
-        return web.Response(status=400)
+    return web.json_response(
+        {
+            "error": "This endpoint has been deprecated",
+            "message": "Repository fetching is no longer supported. Please ask for a check with /customnode/check_update.",
+            "deprecated": True,
+        },
+        status=410,
+    )
     
+def collect_node_types_in_graph(graph, subgraph_definitions, node_set, workflow_file_path, visited_subgraph_ids):
+    """
+    collect the node type info of a single graph (the root workflow, or a subgraph definition)
+    into node_set, recursing into any subgraph that the graph instantiates
+    """
+    # a subgraph definition can carry its own nested definitions - register them before walking the nodes
+    nested_definitions = graph.get("definitions")
+    if isinstance(nested_definitions, dict):
+        nested_subgraphs = nested_definitions.get("subgraphs")
+        if isinstance(nested_subgraphs, list):
+            for subgraph in nested_subgraphs:
+                if isinstance(subgraph, dict) and "id" in subgraph:
+                    subgraph_definitions.setdefault(subgraph["id"], subgraph)
+
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, list):
+        logging.warning(f"{workflow_file_path} has a malformed 'nodes' value - skipping this graph")
+        return
+
+    for node in nodes:
+        # a malformed entry shouldn't take the whole workflow down with it
+        if not isinstance(node, dict):
+            logging.warning(f"Found a non-object node in {workflow_file_path} - skipping it")
+            continue
+        if "id" not in node:
+            logging.warning("Found a node with no ID - possibly corrupt/invalid workflow?")
+            continue
+        # if there's no type, throw a warning
+        if "type" not in node:
+            logging.warning(f"Node type not found in {workflow_file_path} for node ID {node['id']}")
+            # skip to next node
+            continue
+
+        node_type = node["type"]
+        # an unhashable type (list/dict) would blow up the subgraph lookup below, and any
+        # non-string is junk in the report either way
+        if not isinstance(node_type, str):
+            logging.warning(f"Node {node['id']} has a non-string type in {workflow_file_path} - skipping it")
+            continue
+
+        # a node whose type is a subgraph id is an instance of that subgraph, not a real node type:
+        # descend into the definition instead of reporting the (meaningless) subgraph uuid
+        if node_type in subgraph_definitions:
+            # guard against a subgraph that (directly or indirectly) instantiates itself
+            if node_type not in visited_subgraph_ids:
+                visited_subgraph_ids.add(node_type)
+                collect_node_types_in_graph(subgraph_definitions[node_type], subgraph_definitions, node_set,
+                                            workflow_file_path, visited_subgraph_ids)
+            continue
+
+        node_data_to_return = {"type": node_type}
+        properties = node.get("properties")
+        if not isinstance(properties, dict):
+            logging.warning(f"Node {node['id']} has no properties field - can't determine cnr_id")
+        else:
+            for property_key in ["cnr_id", "ver"]:
+                if property_key in properties:
+                    # a non-string cnr_id reaches findPackageByCnrId on the client, where
+                    # cnrId.toLowerCase() throws and takes the whole usage analysis with it
+                    if property_key == "cnr_id" and not isinstance(properties[property_key], str):
+                        logging.warning(f"Node {node['id']} has a non-string cnr_id in {workflow_file_path} - ignoring it")
+                        continue
+                    node_data_to_return[property_key] = properties[property_key]
+
+        # add it to the list for this workflow
+        if not node_data_to_return in node_set:
+            node_set.append(node_data_to_return)
+
+
 @routes.get("/customnode/get_node_types_in_workflows")
 async def get_node_types_in_workflows(request):
     try:
@@ -833,7 +865,7 @@ async def get_node_types_in_workflows(request):
         if not os.path.isdir(workflow_files_base_path):
             logging.debug("workflows base path doesn't exist - nothing to do...")
             return web.Response(status=204)
-        
+
         # get all JSON files under the workflow directory
         workflow_file_relative_paths: list[str] = glob.glob(pathname="**/*.json", root_dir=workflow_files_base_path, recursive=True)
 
@@ -849,7 +881,8 @@ async def get_node_types_in_workflows(request):
                 workflow_file_absolute_path = os.path.abspath(os.path.join(workflow_files_base_path, workflow_file_path))
                 logging.debug(f"starting work on {workflow_file_absolute_path}")
                 # load the JSON file
-                workflow_file_data = json.load(open(workflow_file_absolute_path, "r", encoding="utf-8-sig"))
+                with open(workflow_file_absolute_path, "r", encoding="utf-8-sig") as workflow_file:
+                    workflow_file_data = json.load(workflow_file)
 
                 # make sure there's a nodes key (otherwise this might not actually be a workflow file)
                 if "nodes" not in workflow_file_data:
@@ -862,38 +895,26 @@ async def get_node_types_in_workflows(request):
                 # we can't use an actual set, because you can't use dicts as set members
                 node_set = []
 
-                # iterate over each node in the workflow
-                for node in workflow_file_data["nodes"]:
-                    if "id" not in node:
-                        logging.warning("Found a node with no ID - possibly corrupt/invalid workflow?")
-                        continue
-                    # if there's no type, throw a warning
-                    if "type" not in node:
-                        logging.warning(f"Node type not found in {workflow_file_path} for node ID {node['id']}")
-                        # skip to next node
-                        continue
+                # subgraph definitions are stored flat at the root of the workflow, keyed by their uuid;
+                # nodes inside them never appear in the root "nodes" list, so they have to be walked separately
+                subgraph_definitions = {}
+                definitions = workflow_file_data.get("definitions")
+                if isinstance(definitions, dict):
+                    for subgraph in definitions.get("subgraphs", []):
+                        if isinstance(subgraph, dict) and "id" in subgraph:
+                            subgraph_definitions[subgraph["id"]] = subgraph
 
-                    node_data_to_return = {"type": node["type"]}
-                    if "properties" not in node:
-                        logging.warning(f"Node ${node['id']} has no properties field - can't determine cnr_id")
-                    else:
-                        for property_key in ["cnr_id", "ver"]:
-                            if property_key in node["properties"]:
-                                node_data_to_return[property_key] = node["properties"][property_key]                  
-                    
-                    # add it to the list for this workflow
-                    if not node_data_to_return in node_set:
-                        node_set.append(node_data_to_return)
+                collect_node_types_in_graph(workflow_file_data, subgraph_definitions, node_set,
+                                            workflow_file_path, set())
 
                 # annoyingly, Python can't serialize sets to JSON
                 new_mapping["node_types"] = list(node_set)
-                workflow_node_mappings.append(new_mapping)            
+                workflow_node_mappings.append(new_mapping)
 
             except Exception as e:
                 logging.warning(f"Couldn't open {workflow_file_path}: {e}")
 
         return web.json_response(workflow_node_mappings, content_type='application/json')
-    
     except:
         traceback.print_exc()
         return web.Response(status=500)
@@ -1031,16 +1052,79 @@ async def installed_list(request):
     return web.json_response(res, content_type='application/json')
 
 
+@routes.post("/customnode/check_update")
+async def check_update(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    json_data = await request.json()
+    mode = json_data["mode"]
+    ui_id = json_data["ui_id"]
+
+    if mode == "local":
+        channel = 'local'
+    else:
+        channel = core.get_config()['channel_url']
+
+    paths = {}
+    for k, v in (await core.get_unified_total_nodes(channel, mode, 'cache')).items():
+        if v.get('active_version') == 'unknown':
+            path = core.unified_manager.unknown_active_nodes[k][1]
+        elif v.get('active_version') == 'nightly':
+            path = core.unified_manager.active_nodes[k][1]
+        else:
+            continue
+
+        if path not in core.unified_manager.invalid_installations:
+            paths[k] = path
+
+    def check():
+        fetched = 0
+        updatable = []
+
+        def on_fetched(done_count):
+            PromptServer.instance.send_sync("cm-check-update",
+                                            {'status': 'in_progress', 'done_count': fetched + done_count, 'total_count': len(update_check_paths)})
+
+        while True:
+            with update_check_lock:
+                added = dict(list(update_check_paths.items())[fetched:])
+                if updatable is None or not added:
+                    # under the lock: a request is added to this check, or starts the next one
+                    ui_ids = list(update_check_ui_ids)
+                    update_check_done.set()
+                    break
+
+            try:
+                updatable += core.fetch_git_node_packs(added, on_fetched)
+                fetched += len(added)
+            except Exception:
+                # the pages that wait are told that the check failed
+                traceback.print_exc()
+                updatable = None
+
+        PromptServer.instance.send_sync("cm-check-update", {'status': 'done', 'updatable': updatable, 'ui_ids': ui_ids})
+
+    # a check that runs fetches these too, and its result names the requests that it answers
+    with update_check_lock:
+        if update_check_done.is_set():
+            threading.Thread(target=check).start()
+            update_check_done.clear()
+            update_check_paths.clear()
+            update_check_ui_ids.clear()
+
+        update_check_paths.update(paths)
+        update_check_ui_ids.add(ui_id)
+
+    return web.json_response({})
+
+
 @routes.get("/customnode/getlist")
 async def fetch_customnode_list(request):
     """
     provide unified custom node list
     """
-    if request.rel_url.query.get("skip_update", '').lower() == "true":
-        skip_update = True
-    else:
-        skip_update = False
-
     if request.rel_url.query["mode"] == "local":
         channel = 'local'
     else:
@@ -1052,8 +1136,6 @@ async def fetch_customnode_list(request):
 
     core.populate_github_stats(node_packs, await json_obj_github)
     core.populate_favorites(node_packs, await json_obj_extras)
-
-    check_state_of_git_node_pack(node_packs, not skip_update, do_update_check=not skip_update)
 
     for v in node_packs.values():
         populate_markdown(v)
@@ -1071,21 +1153,6 @@ async def fetch_customnode_list(request):
     result = dict(channel=channel, node_packs=node_packs.to_dict())
 
     return web.json_response(result, content_type='application/json')
-
-
-@routes.get("/customnode/alternatives")
-async def fetch_customnode_alternatives(request):
-    alter_json = await core.get_data_by_mode(request.rel_url.query["mode"], 'alter-list.json')
-
-    res = {}
-
-    for item in alter_json['items']:
-        populate_markdown(item)
-        res[item['id']] = item
-
-    res = core.map_to_unified_keys(res)
-
-    return web.json_response(res, content_type='application/json')
 
 
 def check_model_installed(json_obj):
@@ -1463,7 +1530,10 @@ async def _queue_node_install(request, operation):
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
         if skip_post_install:
             if cnr_id in core.unified_manager.nightly_inactive_nodes or cnr_id in core.unified_manager.cnr_inactive_nodes:
-                core.unified_manager.unified_enable(cnr_id)
+                res = core.unified_manager.unified_enable(cnr_id)
+                if not res.result:
+                    logging.error(f"[ComfyUI-Manager] Failed to enable '{cnr_id}': {res.msg}")
+                    return web.Response(status=400, text=res.msg)
                 # Mirror the pair of events (in_progress then done) that the async
                 # task_worker normally emits for queued operations. The in_progress
                 # event is what sets item.restart=true on the client row so the
@@ -2149,10 +2219,9 @@ async def default_cache_update():
         a = get_cache("custom-node-list.json")
         b = get_cache("extension-node-map.json")
         c = get_cache("model-list.json")
-        d = get_cache("alter-list.json")
-        e = get_cache("github-stats.json")
+        d = get_cache("github-stats.json")
 
-        await asyncio.gather(a, b, c, d, e)
+        await asyncio.gather(a, b, c, d)
 
         if core.get_config()['network_mode'] == 'private':
             logging.info("[ComfyUI-Manager] The private comfyregistry is not yet supported in `network_mode=private`.")

@@ -416,6 +416,14 @@ export const leven = (first, second) => {
 	return result;
 }
 
+export function generateUUID() {
+	return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+		const r = Math.random() * 16 | 0;
+		const v = c === 'x' ? r : (r & 0x3 | 0x8);
+		return v.toString(16);
+	});
+}
+
 export async function fetchData(route, options) {
 	let err;
 	const res = await api.fetchApi(route, options).catch(e => {
@@ -724,7 +732,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 	let errorMsg = "";
 	let target_items = [];
 
-	await api.fetchApi('/manager/queue/reset');
+	await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
 	for (const nodeItem of nodeList) {
 		target_items.push(nodeItem);
@@ -762,7 +770,18 @@ export async function uninstallNodes(nodeList, options = {}) {
 		show_message("[Uninstall Errors]\n" + errorMsg);
 		return { success: false, error: errorMsg, targets: target_items };
 	} else {
-		await api.fetchApi('/manager/queue/start');
+		// the queue endpoints are POST-only - a GET here silently fails to start the
+		// worker, leaving every queued uninstall sitting untouched in the queue
+		// 200 = worker started, 201 = a worker was already running and will pick up
+		// the items just queued - both mean the uninstall is under way
+		const startRes = await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		if (startRes.status !== 200 && startRes.status !== 201) {
+			errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\n`;
+			onError(errorMsg);
+			show_message("[Uninstall Errors]\n" + errorMsg);
+			return { success: false, error: errorMsg, targets: target_items };
+		}
+
 		onSuccess(target_items);
 		showTerminal();
 		return { success: true, targets: target_items };

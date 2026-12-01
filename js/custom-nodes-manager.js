@@ -8,7 +8,8 @@ import {
 	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
 	sanitizeHTML, sanitizeUrl, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
-	showPopover, hidePopover, getWorkflowNodeTypes, findPackageByCnrId, analyzeWorkflowUsage, createFlyover, leven
+	showPopover, hidePopover, getWorkflowNodeTypes, findPackageByCnrId, analyzeWorkflowUsage, createFlyover, leven,
+	generateUUID
 } from  "./common.js";
 
 // https://cenfun.github.io/turbogrid/api.html
@@ -42,7 +43,6 @@ const ShowMode = {
 	UPDATE: "Update",
 	MISSING: "Missing",
 	FAVORITES: "Favorites",
-	ALTERNATIVES: "Alternatives",
 	IN_WORKFLOW: "In Workflow",
 	USED_IN_ANY_WORKFLOW: "Used In Any Workflow",
 	NOT_USED_IN_ANY_WORKFLOW: "Installed and Unused",
@@ -75,6 +75,8 @@ export class CustomNodesManager {
 		this.init();
 
         api.addEventListener("cm-queue-status", this.onQueueStatus);
+        api.addEventListener("cm-check-update", this.onCheckUpdate);
+        api.addEventListener("reconnected", this.onReconnected);
 		api.getNodeDefs().then(objs => {
 			this.nodeMap = objs;
 		})
@@ -294,10 +296,6 @@ export class CustomNodesManager {
 		}, {
 			label: "Favorites",
 			value: ShowMode.FAVORITES,
-			hasData: false
-		}, {
-			label: "Alternatives of A1111",
-			value: ShowMode.ALTERNATIVES,
 			hasData: false
 		}];
 		this.filterList = filterList;
@@ -615,7 +613,7 @@ export class CustomNodesManager {
 			bindContainerResize: true,
 
 			cellResizeObserver: (rowItem, columnItem) => {
-				const autoHeightColumns = ['title', 'action', 'description', "alternatives"];
+				const autoHeightColumns = ['title', 'action', 'description'];
 				return autoHeightColumns.includes(columnItem.id)
 			},
 
@@ -633,9 +631,6 @@ export class CustomNodesManager {
 			rowFilter: (rowItem) => {
 
 				const searchableColumns = ["title", "author", "description"];
-				if (this.hasAlternatives()) {
-					searchableColumns.push("alternatives");
-				}
 
 				let shouldShown = grid.highlightKeywordsFilter(rowItem, searchableColumns, this.keywords);
 
@@ -748,10 +743,6 @@ export class CustomNodesManager {
 		distance += 1 - stars / 10000;
 		// score
 		return 1 / distance;
-	}
-
-	hasAlternatives() {
-		return this.filter === ShowMode.ALTERNATIVES
 	}
 
 	async handleImportFail(rowItem) {
@@ -910,13 +901,6 @@ export class CustomNodesManager {
 				return list.join("");
 			}
 		}, {
-			id: "alternatives",
-			name: "Alternatives",
-			width: 400,
-			maxWidth: 5000,
-			invisible: !this.hasAlternatives(),
-			classMap: 'cn-pack-desc'
-		}, {
 			id: 'description',
 			name: 'Description',
 			width: 400,
@@ -1001,11 +985,6 @@ export class CustomNodesManager {
 	updateGrid() {
 		if (this.grid) {
 			this.grid.update();
-			if (this.hasAlternatives()) {
-				this.grid.showColumn("alternatives");
-			} else {
-				this.grid.hideColumn("alternatives");
-			}
 		}
 	}
 
@@ -1640,6 +1619,62 @@ export class CustomNodesManager {
 		}
 	}
 
+	async checkUpdate(mode) {
+		infoToast('Fetching updated information. This may take some time if many custom nodes are installed.');
+		this.showStatus("Checking updates ...");
+
+		this.checkId = generateUUID();
+		const checked = new Promise(resolve => {
+			this.resumeLoad = resolve;
+		});
+		await this.askForCheck(mode);
+
+		const updatable = await checked;
+		if(!updatable) {
+			this.showError("Failed to check updates.");
+		}
+		return updatable;
+	}
+
+	async askForCheck(mode) {
+		const ui_id = this.checkId;
+		const { error } = await fetchData('/customnode/check_update', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ mode, ui_id })
+		});
+		// the answer to a request of an earlier check says nothing about the check that is waited for now
+		if(error && ui_id == this.checkId) {
+			this.resumeLoad?.();
+			this.resumeLoad = undefined;
+		}
+	}
+
+	onCheckUpdate(event) {
+		let self = CustomNodesManager.instance;
+		if(!self.resumeLoad) {
+			return;
+		}
+
+		const { status, done_count, total_count, updatable, ui_ids } = event.detail;
+		if(status == 'in_progress') {
+			self.showStatus(`Checking updates (${sanitizeHTML(String(done_count))}/${sanitizeHTML(String(total_count))}) ...`);
+		}
+		// a check that ended before the request of this page reached it does not name the request
+		else if(status == 'done' && ui_ids.includes(self.checkId)) {
+			self.resumeLoad(updatable);
+			self.resumeLoad = undefined;
+		}
+	}
+
+	onReconnected() {
+		let self = CustomNodesManager.instance;
+		if(self.resumeLoad) {
+			// the events of a check are not sent again once the connection was lost
+			self.askForCheck(manager_instance.datasrc_combo.value);
+		}
+	}
+
 	async onQueueStatus(event) {
 		let self = CustomNodesManager.instance;
 		if(event.detail.status == 'in_progress' && event.detail.ui_target == 'nodepack_manager') {
@@ -1792,6 +1827,21 @@ export class CustomNodesManager {
 		return allUsedNodes;
 	}
 
+	getNodepackByCnrId(cnr_id) {
+		let item = this.custom_nodes[cnr_id];
+		// comfy-core is ComfyUI itself, not a nodepack that is named so in another case
+		if(item || cnr_id == 'comfy-core') {
+			return item;
+		}
+
+		const normalized_id = String(cnr_id).toLowerCase();
+		for(let k in this.custom_nodes) {
+			if(k.toLowerCase() == normalized_id) {
+				return this.custom_nodes[k];
+			}
+		}
+	}
+
 	async getMissingNodes() {
 		let unresolved_missing_nodes = new Set();
 		let hashMap = {};
@@ -1816,7 +1866,7 @@ export class CustomNodesManager {
 						outdated_comfyui = true;
 					}
 
-					let item = this.custom_nodes[node.properties.cnr_id];
+					let item = this.getNodepackByCnrId(node.properties.cnr_id);
 					if(item) {
 						hashMap[item.hash] = true;
 					}
@@ -2002,41 +2052,6 @@ export class CustomNodesManager {
 		return hashMap;
 	}
 
-	async getAlternatives() {
-		const mode = manager_instance.datasrc_combo.value;
-		this.showStatus(`Loading alternatives (${mode}) ...`);
-		const res = await fetchData(`/customnode/alternatives?mode=${mode}`);
-		if (res.error) {
-			this.showError(`Failed to get alternatives: ${sanitizeHTML(String(res.error))}`);
-			return [];
-		}
-
-		const hashMap = {};
-		const items = res.data;
-
-		for(let i in items) {
-			let item = items[i];
-			let custom_node = this.custom_nodes[i];
-
-			if (!custom_node) {
-				console.log(`Not found custom node: ${item.id}`);
-				continue;
-			}
-
-			// tags (alter-list.json) is not server-transformed, so escape before innerHTML.
-			const tags = `${item.tags}`.split(",").map(tag => {
-				return `<div>${sanitizeHTML(tag.trim())}</div>`;
-			}).join("");
-
-			hashMap[custom_node.hash] = {
-				alternatives: `<div class="cn-tag-list">${tags}</div> ${item.description}`
-			}
-
-		}
-	
-		return hashMap;
-	}
-
 	async getUsedInAnyWorkflow() {
 		this.showStatus(`Loading workflow usage analysis ...`);
 		
@@ -2085,18 +2100,25 @@ export class CustomNodesManager {
 		this.show_mode = show_mode;
 		console.log("Show mode:", show_mode);
 
+		this.resumeLoad = undefined;
+
 		this.showLoading();
 
 		const mode = manager_instance.datasrc_combo.value;
-		this.showStatus(`Loading custom nodes (${mode}) ...`);
 
-		const skip_update = this.show_mode === ShowMode.UPDATE ? "" : "&skip_update=true";
-
-		if(this.show_mode === ShowMode.UPDATE) {
-			infoToast('Fetching updated information. This may take some time if many custom nodes are installed.');
+		let updatable = [];
+		if(show_mode === ShowMode.UPDATE) {
+			updatable = await this.checkUpdate(mode);
+			if(!updatable) {
+				this.hideLoading();
+				return;
+			}
 		}
 
-		const res = await fetchData(`/customnode/getlist?mode=${mode}${skip_update}`);
+		this.showStatus(`Loading custom nodes (${mode}) ...`);
+
+		// a server that was not restarted since its update still fetches every repository without skip_update
+		const res = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (res.error) {
 			this.showError("Failed to get custom node list.");
 			this.hideLoading();
@@ -2104,6 +2126,12 @@ export class CustomNodesManager {
 		}
 		
 		const { channel, node_packs } = res.data;
+
+		for(const k of updatable) {
+			if(node_packs[k]) {
+				node_packs[k]['update-state'] = "true";
+			}
+		}
 
 		if(isElectron) {
 			delete node_packs['comfyui-manager'];
@@ -2142,8 +2170,6 @@ export class CustomNodesManager {
 				}
 			} else if(this.show_mode == ShowMode.MISSING) {
 				hashMap = await this.getMissingNodes();
-			} else if(this.show_mode == ShowMode.ALTERNATIVES) {
-				hashMap = await this.getAlternatives();
 			} else if(this.show_mode == ShowMode.FAVORITES) {
 				hashMap = await this.getFavorites();
 			} else if(this.show_mode == ShowMode.IN_WORKFLOW) {
@@ -2193,9 +2219,6 @@ export class CustomNodesManager {
 						}
 						if (value === ShowMode.MISSING) {
 							nodeItem['missing-node'] = "true";
-						}
-						if (typeof hashData === "object") {
-							Object.assign(nodeItem, hashData);
 						}
 					}
 				} else {
