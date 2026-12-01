@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- ComfyRegistry is read in pages of 100 nodes, in about a minute instead of
+  three. At every start, the Manager reads the whole node list of
+  ComfyRegistry before it logs `All startup tasks have been completed.`, and
+  on a first start the legacy Custom Nodes Manager shows no registry data
+  until the read has ended. The read asked for 30 nodes per page and waited
+  0.5 s after each page, so a read of the whole registry took about three
+  minutes. It now asks for 100 nodes per page, the most the registry gives,
+  and takes about a minute (#3048). The same read runs for Update All in the
+  Local and Channel (remote) DB modes, for `cm-cli update-cache`, and for
+  `cm-cli` when it reads the registry.
+
+  On a link of about 2 to 5 KB/s to the registry, a page of 100 nodes takes
+  longer than the 30 s a request may take. The read then fails with
+  `Cannot connect to comfyregistry.` and the cache of the last read is kept.
+  On such a link the read used to end after half an hour or more.
+
 - The log file has no color codes of the console. The Manager writes what
   ComfyUI prints to the console and to the log file, `comfyui.log` in the
   user directory. The color codes of the console, such as `ESC[32m`, went
