@@ -64,11 +64,16 @@ def _cm_cli_path() -> str:
 
 
 def _ensure_cache():
-    """Run cm-cli update-cache (blocking) to populate Manager cache before tests."""
+    """Run cm-cli update-cache (blocking) to populate Manager cache before tests.
+
+    Timeout is generous (600s): update-cache downloads the full DB lists
+    over the network and routinely exceeds 120s on slow links, which used
+    to fail the whole module at setup.
+    """
     env = {**os.environ, "COMFYUI_PATH": COMFYUI_PATH}
     r = subprocess.run(
         [_cm_cli_path(), "update-cache"],
-        capture_output=True, text=True, timeout=120, env=env,
+        capture_output=True, text=True, timeout=600, env=env,
     )
     if r.returncode != 0:
         raise RuntimeError(f"update-cache failed:\n{r.stderr}")
@@ -148,7 +153,7 @@ def _queue_task(task: dict) -> None:
     """Queue a Manager task and start the worker."""
     resp = requests.post(f"{BASE_URL}/v2/manager/queue/task", json=task, timeout=10)
     resp.raise_for_status()
-    requests.post(f"{BASE_URL}/v2/manager/queue/start", timeout=10)
+    requests.post(f"{BASE_URL}/v2/manager/queue/start", headers={"Content-Type": "application/json"}, timeout=10)
 
 
 def _remove_pack(name: str) -> None:
@@ -343,3 +348,26 @@ class TestNightlyInstallCycle:
                     f"Installed entry {pkg_key!r} still references {PACK_TEST1!r} "
                     f"via cnr_id/aux_id: {pkg!r}"
                 )
+
+
+class TestGitBackendLine:
+    def test_server_log_has_the_line(self, comfyui):
+        with open(os.path.join(E2E_ROOT, "logs", "comfyui.log")) as f:
+            log = f.read()
+
+        assert "Using GitPython backend" in log or "Using pygit2 backend" in log
+
+    def test_cm_cli_does_not_write_the_line(self, comfyui):
+        r = subprocess.run([_cm_cli_path(), "--help"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "COMFYUI_PATH": COMFYUI_PATH})
+
+        assert r.returncode == 0, r.stderr
+        assert "Using GitPython backend" not in r.stdout + r.stderr
+        assert "Using pygit2 backend" not in r.stdout + r.stderr
+
+    def test_cm_cli_writes_no_empty_line_before_the_output_of_its_command(self, comfyui):
+        r = subprocess.run([_cm_cli_path(), "simple-show", "snapshot-list"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "COMFYUI_PATH": COMFYUI_PATH})
+
+        assert r.returncode == 0, r.stderr
+        assert not r.stdout.startswith("\n")
