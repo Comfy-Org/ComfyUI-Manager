@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The log file has no color codes of the console
+
+The Manager writes what ComfyUI prints to the console and to the log file,
+`comfyui.log` in the user directory. The color codes of the console, such as
+`ESC[32m`, went into the file as well, where an editor or `grep` shows them as
+text (#3315). They are now left out of the file, and the console keeps its
+colors. To keep them in the file as before, set
+`strip_ansi_file_logging = false` in `config.ini`.
+
 ### The Node Usage Analyzer counts the nodes inside subgraphs, and Uninstall Selected uninstalls
 
 The Node Usage Analyzer counted only the nodes at the top of a workflow, not
