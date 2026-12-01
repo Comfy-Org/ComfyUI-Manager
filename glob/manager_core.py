@@ -2351,11 +2351,10 @@ def execute_install_script(url, repo_path, lazy_mode=False, instant_execution=Fa
         if os.path.exists(requirements_path) and not no_deps:
             print("Install: pip packages")
             pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), comfy_path, manager_files_path if manager_migration.has_system_user_api() else None)
-            with open(requirements_path, "r") as requirements_file:
-                for line in requirements_file:
-                    install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
-                    if install_args:
-                        try_install_script(url, repo_path, manager_util.make_pip_cmd(["install", *install_args]), instant_execution=instant_execution)
+            for line in manager_util.read_requirements_lines(requirements_path):
+                install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+                if install_args:
+                    try_install_script(url, repo_path, manager_util.make_pip_cmd(["install", *install_args]), instant_execution=instant_execution)
             pip_fixer.fix_broken()
 
         if os.path.exists(install_script_path):
