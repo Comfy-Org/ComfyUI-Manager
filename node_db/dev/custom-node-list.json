@@ -806,16 +806,6 @@
             "description": "Audio duration analysis node. (Description by CC)\nNOTE: The files in the repo are not organized."
         },
         {
-            "author": "lunaaispace-eng",
-            "title": "LLM_Prompt [WIP]",
-            "reference": "https://github.com/lunaaispace-eng/LLM_Prompt",
-            "files": [
-                "https://github.com/lunaaispace-eng/LLM_Prompt"
-            ],
-            "install_type": "git-clone",
-            "description": "LLM prompt node for ComfyUI. (Description by CC)\nNOTE: The files in the repo are not organized."
-        },
-        {
             "author": "lyeeedar",
             "title": "Keep Largest Blob [WIP]",
             "reference": "https://github.com/Lyeeedar/comfyui-keep-largest-blob",
@@ -864,16 +854,6 @@
             ],
             "install_type": "git-clone",
             "description": "A ComfyUI custom node that routes detected face SEGS to separate outputs by matching each face crop to text prompts via CLIP image-text cosine similarity.\nNOTE: The files in the repo are not organized."
-        },
-        {
-            "author": "Agnuxo1",
-            "title": "silicon-comfyui-node [WIP]",
-            "reference": "https://github.com/Agnuxo1/silicon-comfyui-node",
-            "files": [
-                "https://github.com/Agnuxo1/silicon-comfyui-node"
-            ],
-            "install_type": "git-clone",
-            "description": "A ComfyUI custom node that embeds and verifies cryptographic watermarks in images using SiliconSignature technology.\nNOTE: The files in the repo are not organized."
         },
         {
             "author": "Bigornh2o",
@@ -2537,16 +2517,6 @@
             ],
             "install_type": "git-clone",
             "description": "ComfyUI custom node for sending generated videos to Telegram, enabling direct output sharing to messaging platforms. (Description by CC)[w/This nodepack contains a node that has a vulnerability allowing write to arbitrary file paths.]"
-        },
-        {
-            "author": "Laolilzp",
-            "title": "Laoli3D [UNSAFE]",
-            "reference": "https://github.com/Laolilzp/Laoli3D",
-            "files": [
-                "https://github.com/Laolilzp/Laoli3D"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI 3D pose editor enabling visual character manipulation and ControlNet image generation for precise AI figure control without prompt description. (Description by CC)[w/This nodepack contains a node that has a vulnerability allowing write to arbitrary file paths.]"
         },
         {
             "author": "Goldlionren",
@@ -7154,16 +7124,6 @@
             ],
             "install_type": "git-clone",
             "description": "A collection of utility nodes for handling condition tensors in ComfyUI."
-        },
-        {
-            "author": "gordon123",
-            "title": "ComfyUI_DreamBoard [WIP]",
-            "reference": "https://github.com/gordon123/ComfyUI_DreamBoard",
-            "files": [
-                "https://github.com/gordon123/ComfyUI_DreamBoard"
-            ],
-            "install_type": "git-clone",
-            "description": "for making storyboard UNDERCONSTRUCTION!"
         },
         {
             "author": "erosDiffusion",

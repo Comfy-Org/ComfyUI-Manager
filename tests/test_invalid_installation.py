@@ -109,6 +109,23 @@ def registry_api(status='NodeVersionStatusActive', download=archive_of_foo):
     core.manager_funcs.is_flagged_install_allowed = lambda *args: False
     core.manager_downloader.download_url = Mock(side_effect=download)
 
+def registry_with_every_version():
+    def version(url, **kwargs):
+        asked = url.split('version=')[1]
+        return SimpleNamespace(status_code=200, json=lambda: {
+            'id': 'version-id', 'node_id': 'comfyui-foo', 'version': asked, 'status': 'NodeVersionStatusActive',
+            'downloadUrl': f'https://example.invalid/comfyui-foo-{asked}.zip'})
+
+    def archive(url, directory, name):
+        asked = url.rsplit('-', 1)[1][:-len('.zip')]
+        with zipfile.ZipFile(pathlib.Path(directory) / name, 'w') as archive:
+            archive.writestr('__init__.py', 'NODE_CLASS_MAPPINGS = {}\\n')
+            archive.writestr('pyproject.toml', f'[project]\\nname = "comfyui-foo"\\nversion = "{asked}"\\n')
+
+    cnr_utils.requests.get = version
+    core.manager_funcs.is_flagged_install_allowed = lambda *args: False
+    core.manager_downloader.download_url = archive
+
 def files(path):
     return {x.relative_to(path).as_posix(): x.read_text() for x in sorted(pathlib.Path(path).rglob('*')) if x.is_file()}
 
@@ -182,11 +199,12 @@ def cm_cli_function(name, namespace, class_name=None):
     return namespace[name]
 
 def cm_cli_reinstall_node(out=None):
-    import io, rich.console, rich.markup
-    console = rich.console.Console(file=out if out is not None else io.StringIO(), width=1000, color_system=None)
+    import io
+    out = out if out is not None else io.StringIO()
     return cm_cli_function('reinstall_node', {
-        'asyncio': asyncio, 'os': os, 'core': core, 'unified_manager': manager, 'print': console.print,
-        'escape': rich.markup.escape, 'cmd_ctx': SimpleNamespace(channel='default', mode='cache', no_deps=False)})
+        'asyncio': asyncio, 'os': os, 'core': core, 'unified_manager': manager,
+        'print': lambda *objects, **kwargs: core.print(*objects, file=out, **kwargs),
+        'cmd_ctx': SimpleNamespace(channel='default', mode='cache', no_deps=False)})
 
 def notice():
     import contextlib, io
@@ -1391,6 +1409,119 @@ emit({{'out': [x.strip() for x in out.getvalue().splitlines()], 'left': left, 'i
     assert f"[REINSTALLED] {'comfyui-foo':50}[1.0.1]" in data['out']
     assert data['left'] == ['comfyui-foo']
     assert data['installed'] == {'comfyui-foo': {'ver': '1.0.1', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True}}
+
+
+INSTALLED_BEFORE_A_REINSTALL = {
+    'a_version': "pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)",
+    'the_nightly_clone': "pack('comfyui-foo', git_url=FOO_URL)",
+    'a_disabled_version': "pack('.disabled/comfyui-foo@1_0_0', 'comfyui-foo', version='1.0.0', tracking=True)",
+    'a_disabled_nightly_clone': "pack('.disabled/comfyui-foo@nightly', git_url=FOO_URL)",
+    'a_version_and_a_disabled_nightly_clone': "pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)\n"
+                                              "pack('.disabled/comfyui-foo@nightly', git_url=FOO_URL)",
+    'nothing': '',
+}
+
+
+def cm_cli_reinstall(installed, spec):
+    data = run(f'''
+import io
+{INSTALLED_BEFORE_A_REINSTALL[installed]}
+registry_with_every_version()
+clone_stand_in()
+reload()
+out = io.StringIO()
+cm_cli_reinstall_node(out)({spec!r})
+emit({{'out': out.getvalue().split(), 'left': listing(), 'files': files(nodes / 'comfyui-foo')}})
+''')
+    assert data['left'] == ['comfyui-foo']
+    assert data['out'][:2] == ['[REINSTALLED]', 'comfyui-foo']
+    project = data['files'].get('pyproject.toml', '')
+    return data['out'][2], 'the clone' if '.git/config' in data['files'] else project.split('version = ')[1].strip().strip('"')
+
+
+@pytest.mark.parametrize('installed', ['a_version', 'a_disabled_version', 'a_version_and_a_disabled_nightly_clone'])
+@pytest.mark.parametrize('spec', ['comfyui-foo', 'https://github.com/example/ComfyUI-Foo'], ids=['by-id', 'by-url'])
+def test_cm_cli_reinstall_without_a_version_installs_the_version_that_is_installed(spec, installed):
+    assert cm_cli_reinstall(installed, spec) == ('[1.0.0]', '1.0.0')
+
+
+@pytest.mark.parametrize('installed', ['the_nightly_clone', 'a_disabled_nightly_clone'])
+@pytest.mark.parametrize('spec', ['comfyui-foo', 'https://github.com/example/ComfyUI-Foo'], ids=['by-id', 'by-url'])
+def test_cm_cli_reinstall_without_a_version_clones_the_nightly_that_is_installed(spec, installed):
+    assert cm_cli_reinstall(installed, spec) == ('[NIGHTLY]', 'the clone')
+
+
+@pytest.mark.parametrize('installed', ['the_nightly_clone', 'a_disabled_nightly_clone'])
+@pytest.mark.parametrize('spec', ['comfyui-foo', 'https://github.com/example/ComfyUI-Foo'], ids=['by-id', 'by-url'])
+def test_cm_cli_reinstall_without_a_version_keeps_a_nightly_clone_that_the_node_list_lacks(spec, installed):
+    data = run(f'''
+import io
+NODE_LIST[:] = [x for x in NODE_LIST if x['reference'] != FOO_URL]
+{INSTALLED_BEFORE_A_REINSTALL[installed]}
+registry_with_every_version()
+clone_stand_in()
+reload()
+before = files(nodes)
+out = io.StringIO()
+cm_cli_reinstall_node(out)({spec!r})
+emit({{'out': out.getvalue(), 'same': before == files(nodes)}})
+''')
+    assert "Node 'comfyui-foo@nightly' not found" in data['out']
+    assert data['same']
+
+
+def test_cm_cli_reinstall_without_a_version_keeps_a_version_that_the_registry_no_longer_has():
+    data = run('''
+import io
+pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)
+before = files(nodes)
+registry_with_every_version()
+every_version = cnr_utils.requests.get
+cnr_utils.requests.get = lambda url, **kwargs: SimpleNamespace(status_code=404) if url.endswith('version=1.0.0') else every_version(url, **kwargs)
+reload()
+out = io.StringIO()
+cm_cli_reinstall_node(out)('comfyui-foo')
+emit({'out': out.getvalue(), 'same': before == files(nodes)})
+''')
+    assert 'not available node: comfyui-foo@1.0.0' in data['out']
+    assert data['same']
+
+
+@pytest.mark.parametrize('installed, spec, version', [
+    ('nothing', 'comfyui-foo', '1.0.1'),
+    ('a_version', 'comfyui-foo@latest', '1.0.1'),
+    ('the_nightly_clone', 'comfyui-foo@latest', '1.0.1'),
+    ('a_version', 'comfyui-foo@1.0.1', '1.0.1'),
+    ('the_nightly_clone', 'comfyui-foo@1.0.0', '1.0.0'),
+    ('the_nightly_clone', 'https://github.com/example/ComfyUI-Foo@1.0.0', '1.0.0'),
+], ids=['not-installed', 'latest-over-a-version', 'latest-over-the-nightly-clone', 'another-version', 'a-version-over-the-nightly-clone',
+        'a-version-by-url-over-the-nightly-clone'])
+def test_cm_cli_reinstall_installs_the_version_it_is_given_and_the_latest_of_a_nodepack_that_is_not_installed(installed, spec, version):
+    assert cm_cli_reinstall(installed, spec) == (f'[{version}]', version)
+
+
+@pytest.mark.parametrize('spec', ['comfyui-foo@nightly', 'https://github.com/example/ComfyUI-Foo@nightly'], ids=['by-id', 'by-url'])
+def test_cm_cli_reinstall_at_nightly_clones_over_an_installed_version(spec):
+    assert cm_cli_reinstall('a_version', spec) == ('[NIGHTLY]', 'the clone')
+
+
+@pytest.mark.parametrize('folder', ['foo-fork', '.disabled/foo-fork'])
+def test_cm_cli_reinstall_without_a_version_archives_a_clone_of_a_fork_and_installs_the_latest(folder):
+    data = run(f'''
+import io
+fork = pack({folder!r}, git_url='https://github.com/someone/comfyui-foo')
+before = files(fork)
+registry_with_every_version()
+clone_stand_in()
+reload()
+out = io.StringIO()
+cm_cli_reinstall_node(out)('comfyui-foo')
+archived = list((nodes / '.disabled/.archived').glob('*/foo-fork'))
+emit({{'out': out.getvalue().split(), 'files': files(nodes / 'comfyui-foo'), 'kept': [before == files(x) for x in archived]}})
+''')
+    assert data['out'][:3] == ['[REINSTALLED]', 'comfyui-foo', '[1.0.1]']
+    assert data['files']['pyproject.toml'] == '[project]\nname = "comfyui-foo"\nversion = "1.0.1"\n'
+    assert data['kept'] == [True]
 
 
 @pytest.mark.parametrize('url', ['https://github.com/example/ComfyUI.Dot', 'https://github.com/example/ComfyUI.Dot.git'])

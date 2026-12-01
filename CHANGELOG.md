@@ -15,6 +15,136 @@ for a file that is not text or a requirement with a non-ASCII path, it fails
 with the same error as before. Such a failure no longer installs the lines in
 front of the byte it fails on.
 
+### A nodepack that only the registry lists shows Update when the registry has a newer version
+
+A nodepack that is in the registry and not in the node list never showed
+**Update** in the Custom Nodes Manager, and the Update filter did not list it,
+even when the registry had a newer version (#3220, #3261). The row showed
+**Try update**, which did update it, but nothing said that an update was
+there. The row of an enabled nodepack of this kind now shows **Update**, and
+the Update filter lists it. A nodepack installed as nightly gets no **Update**
+this way, as for a nodepack of the node list. When such a nodepack failed to
+import and has a newer version, its row shows **Update** in place of
+`IMPORT FAILED ↗` and **Try fix**, as the row of a nodepack of the node list
+already did. The Import Failed filter still lists it.
+
+### The log file has no color codes of the console
+
+The Manager writes what ComfyUI prints to the console and to the log file,
+`comfyui.log` in the user directory. The color codes of the console, such as
+`ESC[32m`, went into the file as well, where an editor or `grep` shows them as
+text (#3315). They are now left out of the file, and the console keeps its
+colors. To keep them in the file as before, set
+`strip_ansi_file_logging = false` in `config.ini`.
+
+### The Node Usage Analyzer counts the nodes inside subgraphs, and Uninstall Selected uninstalls
+
+The Node Usage Analyzer counted only the nodes at the top of a workflow, not
+those inside a subgraph, and left out a workflow that had a `null` node. A
+nodepack that was used only there showed 0 workflows and was offered for
+uninstall. The nodes of every subgraph are now counted, and a workflow with
+a malformed node is counted without that node (#3285). A node whose `cnr_id`
+is not text stopped the whole count with
+`TypeError: cnrId.toLowerCase is not a function`. Such a `cnr_id` is now left
+out.
+
+**Uninstall Selected** uninstalled nothing. The page said to restart ComfyUI,
+and the uninstalls ran at the next Update All, where a nodepack that only the
+registry lists failed with `An error occurred while uninstalling 'None'.` The
+uninstalls now run at once. When the queue cannot be started, the page says
+`Couldn't start the uninstall queue (HTTP <status>). Nothing was
+uninstalled.`, and the uninstalls still run at the next Update All, as
+before.
+
+### The PyTorch restore after a nodepack installs the builds that were installed before
+
+When a nodepack changed torch or torchvision and the torch from before had
+no local label, Manager installed the newest releases, and through uv
+nothing. For a torch with a label it installed the versions of a table that
+ends at 2.7.0, or the newest nightly build. A nodepack that removed torch,
+or removed torchvision and left torch as it was, ended the restore with
+`Failed to restore PyTorch`.
+
+Now Manager installs each of torch, torchvision and torchaudio that is not
+the build it was before as that build, such as `torch===2.14.0+cu130` from
+`https://download.pytorch.org/whl/cu130`. A torchvision or torchaudio whose
+build cannot be had is replaced by one that fits that torch. A package that
+this torch requires is installed again with it when another package wrote
+over one of its files, as a torch of another CUDA version does with the
+CUDA libraries. A last command resolves torch with torchvision and
+torchaudio: what fits that torch stays, what does not is replaced, and a
+dependency that the nodepack removed comes back.
+
+Then Manager checks in a separate process that torch, torchvision and
+torchaudio work. For a torch that does not, the packages it requires that
+lack a file are installed again. A torchvision or torchaudio that does not
+is installed again from torch's index. What still does not work is named in
+an ERROR line. When the torch from before cannot be had, Manager restores
+by its version table as before; the table now goes up to 2.15.0. With uv,
+the command that installs torch, or a changed torchvision or torchaudio, at
+its build is sent only in a form that a dry run resolved, and once more
+when it fails while it installs. For safety the restore does not start when
+the disk has less free space than it can take: twice the size of what it
+installs again with pip, one and a half times with uv. pip runs without its
+cache during the restore, so that it holds each wheel once.
+
+### cm-cli reinstall keeps the version that is installed
+
+`cm-cli reinstall <nodepack>` without a version removed the nodepack and
+installed the latest version of the registry, whatever was installed: 1.0.1
+became 1.0.2, and a nightly clone became a registry version. It now installs
+the version that is installed, enabled or disabled, and a nightly clone is
+cloned again. A registry nodepack named by its URL is reinstalled as one named
+by its id, also with `@<version>` or `@nightly`; the version that a URL named
+was dropped before, and the latest one installed. A nodepack that is not
+installed gets the latest version, and `<nodepack>@latest` or
+`<nodepack>@<version>` installs what it names, as before. When the registry no
+longer has the version that is installed, the reinstall fails with `not
+available node: <nodepack>@<version>` and the nodepack stays as it is;
+`<nodepack>@latest` installs the latest one. A nightly clone of a nodepack that
+the node list of the channel lacks is not cloned again: the reinstall says
+`Node '<nodepack>@nightly' not found` and leaves the clone as it is.
+
+### cm-cli prints a value in square brackets, and a line for each nodepack it counts
+
+cm-cli printed every line through rich, which reads a lowercase word in square
+brackets as markup and drops it, and typer shows a help text the same way.
+`cm-cli fix` named no version for a git nodepack (`[unknown]`, `[nightly]`),
+and an install of an id that no list has ended with `not found in` and nothing
+after it. The name of a nodepack, a reason, a title or an author of the node
+list, a changelog line, a path or the name of a snapshot lost a part in square
+brackets that starts with a lowercase letter, and a path lost a backslash
+before a bracket. cm-cli now writes every line as it is, as the Manager writes
+its own, a coloured line in its colour. A line longer than the console is wide
+is no longer broken in two, which was at 80 columns where no terminal is
+attached, as in a script, and a code such as `:bug:` in a value is no longer
+turned into an emoji. `--help` showed no text for `--mode` and for the argument
+of `show`, `simple-show`, `update`, `enable`, `disable`, `fix` and
+`cli-only-mode`. These texts are now written without their brackets, as
+`remote|local|cache`, and read the same with and without rich. `cm-cli
+simple-show` refused a word that is no list with the tags of a colour around
+the line: `[bold red]Invalid command: ...[/bold red]`. The reason of a failed
+`cm-cli fix` had an `f` before it. `cm-cli disable all` printed no line for the
+Manager and `cm-cli fix all` none for a disabled nodepack, so each skipped a
+number; both print a line now, as `update all` does. `cm-cli
+restore-dependencies` counted `__pycache__` as a nodepack. `cm-cli install`
+printed a line of its own before each nodepack: `install_node exit on
+fail:False...`.
+
+### A git nodepack that a snapshot lists as disabled is restored as disabled
+
+A snapshot lists each git nodepack with whether it was disabled when the
+snapshot was saved, and a restore did not read that, with `cm-cli
+restore-snapshot` and from the Snapshot Manager alike. A nodepack saved as
+disabled was enabled when it was disabled, left enabled when it was enabled,
+and cloned when it was not installed. It is now left disabled, disabled, and
+not cloned. A nodepack saved at a version of the registry keeps its git clone
+disabled: that clone is restored when the version could not be, as before,
+where the node list of the machine that restores knows the URL of the clone.
+Where a URL has an enabled and a disabled clone installed, a snapshot lists it
+as enabled, with the commit of the enabled clone; it listed the clone it read
+last.
+
 ### A disable or an enable does not move a nodepack into a folder that exists
 
 Disabling a nodepack moves its folder into `custom_nodes/.disabled`, and
