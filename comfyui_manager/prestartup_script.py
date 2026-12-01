@@ -100,6 +100,20 @@ def read_unified_resolver_mode():
     if 'use_unified_resolver' in default_conf:
         manager_util.use_unified_resolver = default_conf['use_unified_resolver'].lower() == 'true'
 
+
+def read_dependency_management_mode():
+    # Config: [default] dependency_management = on|off (default on).
+    # Env override: COMFYUI_MANAGER_DEPENDENCY_MANAGEMENT=on|off wins over config.
+    # `off` opts out of automatic Python-package mutation Manager performs at
+    # startup (PIPFixer auto-heal, unified resolver batch).
+    # Intended for distro-packaged / externally-managed Python environments
+    # where the interpreter is read-only (Nix, Guix, system packages, etc.).
+    manager_util.apply_dependency_management_setting(default_conf.get('dependency_management'))
+
+    if not manager_util.dependency_management_enabled:
+        logging.info("[ComfyUI-Manager] dependency management disabled; auto-install/upgrade/uninstall paths will be skipped.")
+
+
 def check_file_logging():
     global enable_file_logging
     if 'file_logging' in default_conf and default_conf['file_logging'].lower() == 'false':
@@ -124,6 +138,7 @@ from .common import git_compat  # noqa: E402
 print(git_compat.BACKEND_LINE, file=sys.stderr)
 read_uv_mode()
 read_unified_resolver_mode()
+read_dependency_management_mode()
 security_check.security_check()
 check_file_logging()
 check_strip_ansi_file_logging()
@@ -826,7 +841,10 @@ def execute_startup_script():
 
 # --- Unified dependency resolver: batch resolution at startup ---
 # Runs unconditionally when enabled, independent of install-scripts.txt existence.
-if manager_util.use_unified_resolver:
+if manager_util.use_unified_resolver and not manager_util.dependency_management_enabled:
+    logging.info("[ComfyUI-Manager] dependency management disabled; skipping unified dependency resolver, installs use per-node pip")
+    manager_util.use_unified_resolver = False
+elif manager_util.use_unified_resolver:
     try:
         from .common.unified_dep_resolver import (
             UnifiedDepResolver,
