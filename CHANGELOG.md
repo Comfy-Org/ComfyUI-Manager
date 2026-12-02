@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A nodepack that two node mappings name shows all its nodes, and the list is drawn
+
+Two node mappings can name one nodepack, one by its id or git URL and one by
+its `title_aux`. In the Custom Nodes Manager the second mapping replaced the
+nodes of the first. When another nodepack had a node of the first mapping,
+the page failed with `TypeError: Cannot read properties of undefined (reading
+'conflicts')` and drew no list (#2502). A node that both mappings name showed
+a conflict with no other nodepack, or each other nodepack twice. The Nodes
+column and the node list of such a nodepack now have the nodes of both
+mappings, and each conflict names each other nodepack once. A row can
+therefore list more nodes than before.
+
 ### The Model Manager finds a model in a subfolder of an extra model path
 
 A model whose folder in the list has a subfolder, such as `checkpoints/SD1.5`,
