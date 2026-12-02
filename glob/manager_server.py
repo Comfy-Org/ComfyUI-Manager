@@ -11,6 +11,8 @@ import threading
 import re
 import shutil
 import git
+import glob
+import json
 from datetime import datetime
 
 from server import PromptServer
@@ -31,10 +33,13 @@ logging.info("[ComfyUI-Manager] network_mode: " + core.get_config()['network_mod
 comfy_ui_hash = "-"
 comfyui_tag = None
 
-SECURITY_MESSAGE_MIDDLE_OR_BELOW = "ERROR: To use this action, a security_level of `middle or below` is required. Please contact the administrator.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
-SECURITY_MESSAGE_NORMAL_MINUS = "ERROR: To use this feature, you must either set '--listen' to a local IP and set the security level to 'normal-' or lower, or set the security level to 'middle' or 'weak'. Please contact the administrator.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
+SECURITY_MESSAGE_MIDDLE_OR_BELOW = "ERROR: To use this action, security_level must be any value other than 'strong' (allowed: normal, normal-, weak). security_level is read once at ComfyUI startup, so changing it needs a restart, done with the server down: STOP ComfyUI, edit config.ini, then start it again. Please contact the administrator.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
+SECURITY_MESSAGE_NORMAL_MINUS = "ERROR: To use this feature, you must either set '--listen' to a local IP and set the security level to 'normal-' or lower, or set the security level to 'weak'. Please contact the administrator.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
 SECURITY_MESSAGE_GENERAL = "ERROR: This installation is not allowed in this security_level. Please contact the administrator.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
-SECURITY_MESSAGE_NORMAL_MINUS_MODEL = "ERROR: Downloading models that are not in '.safetensors' format is only allowed for models registered in the 'default' channel at this security level. If you want to download this model, set the security level to 'normal-' or lower."
+SECURITY_MESSAGE_NORMAL_MINUS_MODEL = "ERROR: Downloading models not in '.safetensors' format is only allowed for models registered in the 'default' channel at this security level. To download this model, set security_level to 'weak' - or to 'normal-' if ComfyUI is listening on a loopback address (--listen 127.0.0.1 or ::1). Both security_level and the listen address are read once at ComfyUI startup, so changing either needs a restart, done with the server down: stop ComfyUI, edit config.ini, then start it again."
+SECURITY_MESSAGE_FLAG_GIT_URL = "ERROR: This action requires BOTH: (1) 'allow_git_url_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1) - currently listening on {listen}. BOTH values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: STOP ComfyUI, change the setting, then start it again. Both are independent of security_level. Reference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
+SECURITY_MESSAGE_FLAG_PIP = "ERROR: This action requires BOTH: (1) 'allow_pip_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1) - currently listening on {listen}. BOTH values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: STOP ComfyUI, change the setting, then start it again. Both are independent of security_level. Reference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
+SECURITY_MESSAGE_BLOCKED_RISK = "ERROR: This node pack is classified as blocked-risk and cannot be installed at any security_level. This is not a configuration problem - contact the administrator if you believe the classification is wrong.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
 
 routes = PromptServer.instance.routes
 
@@ -82,6 +87,19 @@ def is_loopback(address):
     except ValueError:
         return False
 
+
+def is_dedicated_install_allowed(flag_value: bool, listen_address: str) -> bool:
+    """P-direct predicate (adopter-degraded form): flag AND loopback.
+
+    Pure helper for the dedicated install flags
+    (allow_git_url_install / allow_pip_install) — callers pass the
+    flag value from their own config read and the listener address
+    from the CLI arguments (request-time evaluation; the import-time
+    snapshot above is NOT consulted).
+    """
+    return bool(flag_value) and is_loopback(listen_address)
+
+
 is_local_mode = is_loopback(args.listen)
 
 
@@ -107,6 +125,9 @@ model_dir_name_map = {
 
 
 def is_allowed_security_level(level):
+    if not manager_migration.has_system_user_api():
+        return False
+
     if level == 'block':
         return False
     elif level == 'high':
@@ -122,7 +143,7 @@ def is_allowed_security_level(level):
 
 async def get_risky_level(files, pip_packages):
     json_data1 = await core.get_data_by_mode('local', 'custom-node-list.json')
-    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url='https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main')
+    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url=core.DEFAULT_CHANNEL)
 
     all_urls = set()
     for x in json_data1['custom_nodes'] + json_data2['custom_nodes']:
@@ -144,6 +165,9 @@ async def get_risky_level(files, pip_packages):
 
 
 class ManagerFuncsInComfyUI(core.ManagerFuncs):
+    def is_flagged_install_allowed(self):
+        return core.get_config()['allow_flagged_nodepack_install'] or manager_util.is_loopback_listener(args.listen)
+
     def get_current_preview_method(self):
         if args.preview_method == latent_preview.LatentPreviewMethod.Auto:
             return "auto"
@@ -183,7 +207,6 @@ core.comfy_path = os.path.dirname(folder_paths.__file__)
 core.js_path = os.path.join(core.comfy_path, "web", "extensions")
 
 local_db_model = os.path.join(manager_util.comfyui_manager_path, "model-list.json")
-local_db_alter = os.path.join(manager_util.comfyui_manager_path, "alter-list.json")
 local_db_custom_node_list = os.path.join(manager_util.comfyui_manager_path, "custom-node-list.json")
 local_db_extension_node_mappings = os.path.join(manager_util.comfyui_manager_path, "extension-node-map.json")
 
@@ -216,13 +239,24 @@ else:
     )
 
 
+ALLOWED_COMPONENT_POLICIES = ('workflow', 'higher', 'mine')
+ALLOWED_UPDATE_POLICIES = ('stable-comfyui', 'nightly-comfyui')
+ALLOWED_DB_MODES = ('cache', 'local', 'remote')
+
+
 def set_component_policy(mode):
+    if mode not in ALLOWED_COMPONENT_POLICIES:
+        raise ValueError(f"Invalid component_policy {mode!r}; must be one of {ALLOWED_COMPONENT_POLICIES}")
     core.get_config()['component_policy'] = mode
 
 def set_update_policy(mode):
+    if mode not in ALLOWED_UPDATE_POLICIES:
+        raise ValueError(f"Invalid update_policy {mode!r}; must be one of {ALLOWED_UPDATE_POLICIES}")
     core.get_config()['update_policy'] = mode
 
 def set_db_mode(mode):
+    if mode not in ALLOWED_DB_MODES:
+        raise ValueError(f"Invalid db_mode {mode!r}; must be one of {ALLOWED_DB_MODES}")
     core.get_config()['db_mode'] = mode
 
 def print_comfyui_version():
@@ -282,83 +316,42 @@ def print_comfyui_version():
             logging.info("### ComfyUI Revision: UNKNOWN (The currently installed ComfyUI is not a Git repository)")
 
 
+core.setup_git_executable()
 print_comfyui_version()
-core.check_invalid_nodes()
-
-
-
-def setup_environment():
-    git_exe = core.get_config()['git_exe']
-
-    if git_exe != '':
-        git.Git().update_environment(GIT_PYTHON_GIT_EXECUTABLE=git_exe)
-
-
-setup_environment()
 
 # Expand Server api
 
 from aiohttp import web
 import aiohttp
-import json
 import zipfile
 import urllib.request
 
 
-def security_403_response():
-    """Return appropriate 403 response based on ComfyUI version."""
+def security_403_response(flag_token=None):
+    """Return appropriate 403 response based on ComfyUI version.
+
+    When `flag_token` is given (dedicated install flag denials), the
+    body names the responsible flag instead of "security_level". The
+    `comfyui_outdated` branch stays the FIRST check regardless, and
+    no-arg callers keep today's body byte-identical.
+    """
     if not manager_migration.has_system_user_api():
         return web.json_response({"error": "comfyui_outdated"}, status=403)
+    if flag_token is not None:
+        return web.json_response({"error": flag_token}, status=403)
     return web.json_response({"error": "security_level"}, status=403)
 
 
-# CORS "simple request" Content-Type set per Fetch spec §3.2.3. Browsers send
-# <form method=POST> submissions with one of these three MIME types and do NOT
-# trigger a CORS preflight, so a malicious cross-origin page can silently POST
-# into state-changing endpoints if we only gate on HTTP method. Blocking these
-# three Content-Types on no-body mutation endpoints forces any non-same-origin
-# POST to use a non-simple Content-Type (e.g. application/json), which triggers
-# a preflight that this server rejects by not advertising an Access-Control-
-# Allow-Origin response.
-_SIMPLE_FORM_CONTENT_TYPES = frozenset({
-    'application/x-www-form-urlencoded',
-    'multipart/form-data',
-    'text/plain',
-})
-
-
-def _reject_simple_form_content_type(request):
-    """Reject Content-Types that enable preflight-less <form method=POST> CSRF.
-
-    Applied ONLY to POST handlers that do not consume a request body (e.g.,
-    /snapshot/save, /manager/queue/{reset,start,update_comfyui},
-    /manager/reboot). These are vulnerable to cross-origin <form method=POST>
-    attacks because the handler accepts the request without parsing any body —
-    the attacker needs no ability to forge a valid payload, only to point a
-    hidden form at the URL.
-
-    Handlers that already read a body via ``await request.json()`` are NOT
-    gated here: a cross-origin <form method=POST> cannot forge a valid JSON
-    body because the browser refuses to send ``application/json`` without a
-    CORS preflight, which this server does not answer.
-
-    DO NOT add this gate to body-reading handlers — redundant and UX-breaking.
-    DO NOT remove this gate from no-body handlers — this is the bypass vector.
-
-    aiohttp's ``request.content_type`` normalizes the header (lower-cases,
-    strips parameters), so ``multipart/form-data; boundary=----X`` is compared
-    as ``multipart/form-data``.
-
-    Returns:
-        web.Response(status=400) when the request has a simple-form
-        Content-Type that must be rejected. None when the request is allowed
-        to proceed (no Content-Type, application/json, or any non-simple
-        Content-Type).
+def _reject_non_json_content_type(request):
+    """A page of another origin can make a browser send a POST without a CORS
+    preflight: as a form, or with no Content-Type at all, with or without a body.
+    ``request.json()`` parses a body whatever its Content-Type. The page cannot
+    send application/json without a preflight.
     """
-    if request.content_type in _SIMPLE_FORM_CONTENT_TYPES:
+    if request.content_type != 'application/json':
         return web.Response(
             status=400,
-            text='Invalid Content-Type for this endpoint. Use application/json or omit body.',
+            text='Invalid Content-Type for this endpoint. Use application/json.',
         )
     return None
 
@@ -425,34 +418,6 @@ def get_model_path(data, show_log=False):
             return os.path.join(base_model, data['filename'])
 
 
-def check_state_of_git_node_pack(node_packs, do_fetch=False, do_update_check=True, do_update=False):
-    if do_fetch:
-        print("Start fetching...", end="")
-    elif do_update:
-        print("Start updating...", end="")
-    elif do_update_check:
-        print("Start update check...", end="")
-
-    def process_custom_node(item):
-        core.check_state_of_git_node_pack_single(item, do_fetch, do_update_check, do_update)
-
-    with concurrent.futures.ThreadPoolExecutor(4) as executor:
-        for k, v in node_packs.items():
-            if v.get('active_version') in ['unknown', 'nightly']:
-                executor.submit(process_custom_node, v)
-
-    if do_fetch:
-        print("\x1b[2K\rFetching done.")
-    elif do_update:
-        update_exists = any(item.get('updatable', False) for item in node_packs.values())
-        if update_exists:
-            print("\x1b[2K\rUpdate done.")
-        else:
-            print("\x1b[2K\rAll extensions are already up-to-date.")
-    elif do_update_check:
-        print("\x1b[2K\rUpdate check done.")
-
-
 def nickname_filter(json_obj):
     preemptions_map = {}
 
@@ -486,6 +451,11 @@ nodepack_result = {}
 model_result = {}
 tasks_in_progress = set()
 task_worker_lock = threading.Lock()
+update_check_done = threading.Event()
+update_check_done.set()
+update_check_lock = threading.Lock()
+update_check_paths = {}
+update_check_ui_ids = set()
 
 async def task_worker():
     global task_queue
@@ -493,7 +463,7 @@ async def task_worker():
     global model_result
     global tasks_in_progress
 
-    async def do_install(item) -> str:
+    async def do_install(item, operation) -> str:
         ui_id, node_spec_str, channel, mode, skip_post_install = item
 
         try:
@@ -503,7 +473,10 @@ async def task_worker():
                 return f"Cannot resolve install target: '{node_spec_str}'"
 
             node_name, version_spec, is_specified = node_spec
-            res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install)
+            if operation == 'reinstall':
+                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode)
+            else:
+                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install)
             # discard post install if skip_post_install mode
 
             if res.action not in ['skip', 'enable', 'install-git', 'install-cnr', 'switch-cnr']:
@@ -526,7 +499,7 @@ async def task_worker():
             res = core.unified_manager.unified_update(node_name, node_ver)
 
             if res.ver == 'unknown':
-                url = core.unified_manager.unknown_active_nodes[node_name][0]
+                url = core.unified_manager.unknown_active_nodes.get(node_name, (None,))[0]
                 try:
                     title = os.path.basename(url)
                 except Exception:
@@ -550,8 +523,8 @@ async def task_worker():
                     base_res['msg'] = 'success'
                     return base_res
 
-            base_res['msg'] = f"An error occurred while updating '{node_name}'."
-            logging.error(f"\nERROR: An error occurred while updating '{node_name}'. (res.result={res.result}, res.action={res.action})")
+            base_res['msg'] = res.msg or f"An error occurred while updating '{node_name}'."
+            logging.error(f"\nERROR: An error occurred while updating '{node_name}': {res.msg} (res.result={res.result}, res.action={res.action})")
             return base_res
         except Exception:
             traceback.print_exc()
@@ -624,9 +597,10 @@ async def task_worker():
         try:
             res = core.unified_manager.unified_disable(node_name, is_unknown)
 
-            if res:
+            if res.result:
                 return 'success'
 
+            logging.error(f"[ComfyUI-Manager] Failed to disable '{node_name}': {res.msg}")
         except Exception:
             traceback.print_exc()
 
@@ -702,9 +676,13 @@ async def task_worker():
             kind, item = task_queue.get()
             tasks_in_progress.add((kind, item[0]))
 
+        # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
+        if kind not in ('install-model', 'update-comfyui'):
+            update_check_done.wait()
+
         try:
-            if kind == 'install':
-                msg = await do_install(item)
+            if kind in ('install', 'reinstall'):
+                msg = await do_install(item, kind)
             elif kind == 'install-model':
                 msg = await do_install_model(item)
             elif kind == 'update':
@@ -790,36 +768,163 @@ async def fetch_customnode_mappings(request):
 
 @routes.post("/customnode/fetch_updates")
 async def fetch_updates(request):
-    try:
-        json_data = await request.json()
-        mode = json_data.get("mode", "default")
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
 
-        if mode == "local":
-            channel = 'local'
+    return web.json_response(
+        {
+            "error": "This endpoint has been deprecated",
+            "message": "Repository fetching is no longer supported. Please ask for a check with /customnode/check_update.",
+            "deprecated": True,
+        },
+        status=410,
+    )
+    
+def collect_node_types_in_graph(graph, subgraph_definitions, node_set, workflow_file_path, visited_subgraph_ids):
+    """
+    collect the node type info of a single graph (the root workflow, or a subgraph definition)
+    into node_set, recursing into any subgraph that the graph instantiates
+    """
+    # a subgraph definition can carry its own nested definitions - register them before walking the nodes
+    nested_definitions = graph.get("definitions")
+    if isinstance(nested_definitions, dict):
+        nested_subgraphs = nested_definitions.get("subgraphs")
+        if isinstance(nested_subgraphs, list):
+            for subgraph in nested_subgraphs:
+                if isinstance(subgraph, dict) and "id" in subgraph:
+                    subgraph_definitions.setdefault(subgraph["id"], subgraph)
+
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, list):
+        logging.warning(f"{workflow_file_path} has a malformed 'nodes' value - skipping this graph")
+        return
+
+    for node in nodes:
+        # a malformed entry shouldn't take the whole workflow down with it
+        if not isinstance(node, dict):
+            logging.warning(f"Found a non-object node in {workflow_file_path} - skipping it")
+            continue
+        if "id" not in node:
+            logging.warning("Found a node with no ID - possibly corrupt/invalid workflow?")
+            continue
+        # if there's no type, throw a warning
+        if "type" not in node:
+            logging.warning(f"Node type not found in {workflow_file_path} for node ID {node['id']}")
+            # skip to next node
+            continue
+
+        node_type = node["type"]
+        # an unhashable type (list/dict) would blow up the subgraph lookup below, and any
+        # non-string is junk in the report either way
+        if not isinstance(node_type, str):
+            logging.warning(f"Node {node['id']} has a non-string type in {workflow_file_path} - skipping it")
+            continue
+
+        # a node whose type is a subgraph id is an instance of that subgraph, not a real node type:
+        # descend into the definition instead of reporting the (meaningless) subgraph uuid
+        if node_type in subgraph_definitions:
+            # guard against a subgraph that (directly or indirectly) instantiates itself
+            if node_type not in visited_subgraph_ids:
+                visited_subgraph_ids.add(node_type)
+                collect_node_types_in_graph(subgraph_definitions[node_type], subgraph_definitions, node_set,
+                                            workflow_file_path, visited_subgraph_ids)
+            continue
+
+        node_data_to_return = {"type": node_type}
+        properties = node.get("properties")
+        if not isinstance(properties, dict):
+            logging.warning(f"Node {node['id']} has no properties field - can't determine cnr_id")
         else:
-            channel = core.get_config()['channel_url']
+            for property_key in ["cnr_id", "ver"]:
+                if property_key in properties:
+                    # a non-string cnr_id reaches findPackageByCnrId on the client, where
+                    # cnrId.toLowerCase() throws and takes the whole usage analysis with it
+                    if property_key == "cnr_id" and not isinstance(properties[property_key], str):
+                        logging.warning(f"Node {node['id']} has a non-string cnr_id in {workflow_file_path} - ignoring it")
+                        continue
+                    node_data_to_return[property_key] = properties[property_key]
 
-        await core.unified_manager.reload(mode)
-        await core.unified_manager.get_custom_nodes(channel, mode)
+        # add it to the list for this workflow
+        if not node_data_to_return in node_set:
+            node_set.append(node_data_to_return)
 
-        res = core.unified_manager.fetch_or_pull_git_repo(is_pull=False)
 
-        for x in res['failed']:
-            logging.error(f"FETCH FAILED: {x}")
+@routes.get("/customnode/get_node_types_in_workflows")
+async def get_node_types_in_workflows(request):
+    try:
+        # get our username from the request header
+        user_id = PromptServer.instance.user_manager.get_request_user_id(request)
 
-        logging.info("\nDone.")
+        # get the base workflow directory (TODO: figure out if non-standard directories are possible, and how to find them)
+        workflow_files_base_path = os.path.abspath(os.path.join(folder_paths.get_user_directory(), user_id, "workflows"))
 
-        if len(res['updated']) > 0:
-            return web.Response(status=201)
+        logging.debug(f"workflows base path: {workflow_files_base_path}")
 
-        return web.Response(status=200)
+        # workflow directory doesn't actually exist, return 204 (No Content)
+        if not os.path.isdir(workflow_files_base_path):
+            logging.debug("workflows base path doesn't exist - nothing to do...")
+            return web.Response(status=204)
+
+        # get all JSON files under the workflow directory
+        workflow_file_relative_paths: list[str] = glob.glob(pathname="**/*.json", root_dir=workflow_files_base_path, recursive=True)
+
+        logging.debug(f"found the following workflows: {workflow_file_relative_paths}")
+
+        # set up our list of workflow/node-lists
+        workflow_node_mappings: list[dict[str, str | list[str]]] = []
+
+        # iterate over each found JSON file
+        for workflow_file_path in workflow_file_relative_paths:
+
+            try:
+                workflow_file_absolute_path = os.path.abspath(os.path.join(workflow_files_base_path, workflow_file_path))
+                logging.debug(f"starting work on {workflow_file_absolute_path}")
+                # load the JSON file
+                with open(workflow_file_absolute_path, "r", encoding="utf-8-sig") as workflow_file:
+                    workflow_file_data = json.load(workflow_file)
+
+                # make sure there's a nodes key (otherwise this might not actually be a workflow file)
+                if "nodes" not in workflow_file_data:
+                    logging.warning(f"{workflow_file_path} has no 'nodes' key (possibly invalid?) - skipping...")
+                    # skip to next file
+                    continue
+
+                # now this looks like a valid file, so let's get to work
+                new_mapping = {"workflow_file_name": workflow_file_path}
+                # we can't use an actual set, because you can't use dicts as set members
+                node_set = []
+
+                # subgraph definitions are stored flat at the root of the workflow, keyed by their uuid;
+                # nodes inside them never appear in the root "nodes" list, so they have to be walked separately
+                subgraph_definitions = {}
+                definitions = workflow_file_data.get("definitions")
+                if isinstance(definitions, dict):
+                    for subgraph in definitions.get("subgraphs", []):
+                        if isinstance(subgraph, dict) and "id" in subgraph:
+                            subgraph_definitions[subgraph["id"]] = subgraph
+
+                collect_node_types_in_graph(workflow_file_data, subgraph_definitions, node_set,
+                                            workflow_file_path, set())
+
+                # annoyingly, Python can't serialize sets to JSON
+                new_mapping["node_types"] = list(node_set)
+                workflow_node_mappings.append(new_mapping)
+
+            except Exception as e:
+                logging.warning(f"Couldn't open {workflow_file_path}: {e}")
+
+        return web.json_response(workflow_node_mappings, content_type='application/json')
     except:
         traceback.print_exc()
-        return web.Response(status=400)
+        return web.Response(status=500)
 
 
 @routes.post("/manager/queue/update_all")
 async def update_all(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
         return security_403_response()
@@ -857,6 +962,9 @@ async def update_all(request):
             if os.environ.get('__COMFYUI_DESKTOP_VERSION__'):
                 continue
 
+        if v[1] in core.unified_manager.invalid_installations:
+            continue
+
         update_item = k, k, 'unknown'
         task_queue.put(("update-main", update_item))
 
@@ -864,14 +972,22 @@ async def update_all(request):
 
 
 def convert_markdown_to_html(input_text):
+    """Parse source markdown, escaping text and URLs at their HTML boundaries."""
     pattern_a = re.compile(r'\[a/([^]]+)]\(([^)]+)\)')
     pattern_w = re.compile(r'\[w/([^]]+)]')
     pattern_i = re.compile(r'\[i/([^]]+)]')
     pattern_bold = re.compile(r'\*\*([^*]+)\*\*')
     pattern_white = re.compile(r'%%([^*]+)%%')
 
+    # Format link labels separately from URLs; escape URLs when inserted.
+    hrefs = []
+
     def replace_a(match):
-        return f"<a href='{match.group(2)}' target='blank'>{match.group(1)}</a>"
+        # Entities written in the source URL (e.g. &amp;) retain their meaning.
+        url = manager_util.unescape_html_entities(match.group(2))
+        hrefs.append(manager_util.sanitize_url(url))
+        text = manager_util.escape_html_text(match.group(1))
+        return f"<a href='\x00H{len(hrefs) - 1}\x00' target='_blank' rel='noopener noreferrer'>{text}</a>"
 
     def replace_w(match):
         return f"<p class='cm-warn-note'>{match.group(1)}</p>"
@@ -885,20 +1001,35 @@ def convert_markdown_to_html(input_text):
     def replace_white(match):
         return f"<font color='white'>{match.group(1)}</font>"
 
-    input_text = input_text.replace('\\[', '&#91;').replace('\\]', '&#93;').replace('<', '&lt;').replace('>', '&gt;')
+    # NUL dropped first so the input cannot forge the href placeholders.
+    input_text = input_text.replace('\x00', '')
+    input_text = input_text.replace('\\[', '&#91;').replace('\\]', '&#93;')
 
-    result_text = re.sub(pattern_a, replace_a, input_text)
+    # Parse links before escaping prose, so generated text entities never enter URLs.
+    parts = []
+    start = 0
+    for match in pattern_a.finditer(input_text):
+        parts.append(manager_util.sanitize_tag(input_text[start:match.start()]))
+        parts.append(replace_a(match))
+        start = match.end()
+    parts.append(manager_util.sanitize_tag(input_text[start:]))
+    result_text = ''.join(parts)
     result_text = re.sub(pattern_w, replace_w, result_text)
     result_text = re.sub(pattern_i, replace_i, result_text)
     result_text = re.sub(pattern_bold, replace_bold, result_text)
     result_text = re.sub(pattern_white, replace_white, result_text)
+    result_text = result_text.replace("\n", "<BR>")
 
-    return result_text.replace("\n", "<BR>")
+    return re.sub(
+        r'\x00H(\d+)\x00',
+        lambda m: manager_util.escape_html_attribute(hrefs[int(m.group(1))]),
+        result_text,
+    )
 
 
 def populate_markdown(x):
     if 'description' in x:
-        x['description'] = convert_markdown_to_html(manager_util.sanitize_tag(x['description']))
+        x['description'] = convert_markdown_to_html(x['description'])
 
     if 'name' in x:
         x['name'] = manager_util.sanitize_tag(x['name'])
@@ -921,16 +1052,79 @@ async def installed_list(request):
     return web.json_response(res, content_type='application/json')
 
 
+@routes.post("/customnode/check_update")
+async def check_update(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    json_data = await request.json()
+    mode = json_data["mode"]
+    ui_id = json_data["ui_id"]
+
+    if mode == "local":
+        channel = 'local'
+    else:
+        channel = core.get_config()['channel_url']
+
+    paths = {}
+    for k, v in (await core.get_unified_total_nodes(channel, mode, 'cache')).items():
+        if v.get('active_version') == 'unknown':
+            path = core.unified_manager.unknown_active_nodes[k][1]
+        elif v.get('active_version') == 'nightly':
+            path = core.unified_manager.active_nodes[k][1]
+        else:
+            continue
+
+        if path not in core.unified_manager.invalid_installations:
+            paths[k] = path
+
+    def check():
+        fetched = 0
+        updatable = []
+
+        def on_fetched(done_count):
+            PromptServer.instance.send_sync("cm-check-update",
+                                            {'status': 'in_progress', 'done_count': fetched + done_count, 'total_count': len(update_check_paths)})
+
+        while True:
+            with update_check_lock:
+                added = dict(list(update_check_paths.items())[fetched:])
+                if updatable is None or not added:
+                    # under the lock: a request is added to this check, or starts the next one
+                    ui_ids = list(update_check_ui_ids)
+                    update_check_done.set()
+                    break
+
+            try:
+                updatable += core.fetch_git_node_packs(added, on_fetched)
+                fetched += len(added)
+            except Exception:
+                # the pages that wait are told that the check failed
+                traceback.print_exc()
+                updatable = None
+
+        PromptServer.instance.send_sync("cm-check-update", {'status': 'done', 'updatable': updatable, 'ui_ids': ui_ids})
+
+    # a check that runs fetches these too, and its result names the requests that it answers
+    with update_check_lock:
+        if update_check_done.is_set():
+            threading.Thread(target=check).start()
+            update_check_done.clear()
+            update_check_paths.clear()
+            update_check_ui_ids.clear()
+
+        update_check_paths.update(paths)
+        update_check_ui_ids.add(ui_id)
+
+    return web.json_response({})
+
+
 @routes.get("/customnode/getlist")
 async def fetch_customnode_list(request):
     """
     provide unified custom node list
     """
-    if request.rel_url.query.get("skip_update", '').lower() == "true":
-        skip_update = True
-    else:
-        skip_update = False
-
     if request.rel_url.query["mode"] == "local":
         channel = 'local'
     else:
@@ -942,8 +1136,6 @@ async def fetch_customnode_list(request):
 
     core.populate_github_stats(node_packs, await json_obj_github)
     core.populate_favorites(node_packs, await json_obj_extras)
-
-    check_state_of_git_node_pack(node_packs, not skip_update, do_update_check=not skip_update)
 
     for v in node_packs.values():
         populate_markdown(v)
@@ -961,21 +1153,6 @@ async def fetch_customnode_list(request):
     result = dict(channel=channel, node_packs=node_packs.to_dict())
 
     return web.json_response(result, content_type='application/json')
-
-
-@routes.get("/customnode/alternatives")
-async def fetch_customnode_alternatives(request):
-    alter_json = await core.get_data_by_mode(request.rel_url.query["mode"], 'alter-list.json')
-
-    res = {}
-
-    for item in alter_json['items']:
-        populate_markdown(item)
-        res[item['id']] = item
-
-    res = core.map_to_unified_keys(res)
-
-    return web.json_response(res, content_type='application/json')
 
 
 def check_model_installed(json_obj):
@@ -1026,8 +1203,10 @@ def check_model_installed(json_obj):
                     filename = item['filename']
 
                 fullpath = os.path.join(folder_paths.models_dir, item['save_path'], filename)
+                subpath = os.path.join(item['save_path'].partition('/')[2], filename)
+                found = os.path.exists(fullpath) or folder_paths.get_full_path(model_dir_name, subpath)
 
-                item['installed'] = 'True' if os.path.exists(fullpath) else 'False'
+                item['installed'] = 'True' if found else 'False'
 
     with concurrent.futures.ThreadPoolExecutor(8) as executor:
         for item in json_obj['models']:
@@ -1065,6 +1244,10 @@ def get_safe_snapshot_path(target):
 
 @routes.post("/snapshot/remove")
 async def remove_snapshot(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
         return security_403_response()
@@ -1088,8 +1271,12 @@ async def remove_snapshot(request):
 
 @routes.post("/snapshot/restore")
 async def restore_snapshot(request):
-    if not is_allowed_security_level('middle'):
-        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    if not is_allowed_security_level('high'):
+        logging.error(SECURITY_MESSAGE_NORMAL_MINUS)
         return security_403_response()
 
     try:
@@ -1127,7 +1314,7 @@ async def get_current_snapshot_api(request):
 
 @routes.post("/snapshot/save")
 async def save_snapshot(request):
-    resp = _reject_simple_form_content_type(request)
+    resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
     try:
@@ -1158,7 +1345,7 @@ def unzip_install(files):
 
             os.remove(temp_filename)
         except Exception as e:
-            logging.error(f"Install(unzip) error: {url} / {e}", file=sys.stderr)
+            logging.error(f"Install(unzip) error: {url} / {e}")
             return False
 
     logging.info("Installation was successful.")
@@ -1180,7 +1367,7 @@ def copy_install(files, js_path_name=None):
                 download_url(url, path, filename)
 
         except Exception as e:
-            logging.error(f"Install(copy) error: {url} / {e}", file=sys.stderr)
+            logging.error(f"Install(copy) error: {url} / {e}")
             return False
 
     logging.info("Installation was successful.")
@@ -1201,7 +1388,7 @@ def copy_uninstall(files, js_path_name='.'):
             elif os.path.exists(file_path + ".disabled"):
                 os.remove(file_path + ".disabled")
         except Exception as e:
-            logging.error(f"Uninstall(copy) error: {url} / {e}", file=sys.stderr)
+            logging.error(f"Uninstall(copy) error: {url} / {e}")
             return False
 
     logging.info("Uninstallation was successful.")
@@ -1232,7 +1419,7 @@ def copy_set_active(files, is_disable, js_path_name='.'):
             os.rename(current_name, new_name)
 
         except Exception as e:
-            logging.error(f"{action_name}(copy) error: {url} / {e}", file=sys.stderr)
+            logging.error(f"{action_name}(copy) error: {url} / {e}")
 
             return False
 
@@ -1269,6 +1456,10 @@ async def get_disabled_versions(request):
 
 @routes.post("/customnode/import_fail_info")
 async def import_fail_info(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
 
     if 'cnr_id' in json_data:
@@ -1286,13 +1477,12 @@ async def import_fail_info(request):
 
 @routes.post("/manager/queue/reinstall")
 async def reinstall_custom_node(request):
-    await uninstall_custom_node(request)
-    await install_custom_node(request)
+    return await _queue_node_install(request, "reinstall")
 
 
 @routes.post("/manager/queue/reset")
 async def reset_queue(request):
-    resp = _reject_simple_form_content_type(request)
+    resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
     global task_queue
@@ -1317,16 +1507,24 @@ async def queue_count(request):
 
 @routes.post("/manager/queue/install")
 async def install_custom_node(request):
+    return await _queue_node_install(request, "install")
+
+
+async def _queue_node_install(request, operation):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
         return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
 
     json_data = await request.json()
 
-    # non-nightly cnr is safe
+    # CNR version status is checked by the worker before installation.
     risky_level = None
     cnr_id = json_data.get('id')
-    skip_post_install = json_data.get('skip_post_install')
+    skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
     git_url = None
 
@@ -1334,7 +1532,10 @@ async def install_custom_node(request):
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
         if skip_post_install:
             if cnr_id in core.unified_manager.nightly_inactive_nodes or cnr_id in core.unified_manager.cnr_inactive_nodes:
-                core.unified_manager.unified_enable(cnr_id)
+                res = core.unified_manager.unified_enable(cnr_id)
+                if not res.result:
+                    logging.error(f"[ComfyUI-Manager] Failed to enable '{cnr_id}': {res.msg}")
+                    return web.Response(status=400, text=res.msg)
                 # Mirror the pair of events (in_progress then done) that the async
                 # task_worker normally emits for queued operations. The in_progress
                 # event is what sets item.restart=true on the client row so the
@@ -1384,12 +1585,22 @@ async def install_custom_node(request):
         else:
             return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
 
-    if not is_allowed_security_level(risky_level):
-        logging.error(SECURITY_MESSAGE_GENERAL)
+    if risky_level == 'high':
+        # unknown-URL arm: governed by the dedicated flag predicate
+        # (flag AND loopback, evaluated at request time). The loopback
+        # term is load-bearing here — the 'middle' entry gate above has
+        # no network-position term.
+        if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen):
+            logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(listen=args.listen))
+            return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+    elif not is_allowed_security_level(risky_level):
+        # 'block' arm stays an unconditional deny (is_allowed_security_level
+        # returns False for 'block'); 'middle'/'low' arms unchanged.
+        logging.error(SECURITY_MESSAGE_BLOCKED_RISK)
         return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
     install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install
-    task_queue.put(("install", install_item))
+    task_queue.put((operation, install_item))
 
     return web.Response(status=200)
 
@@ -1398,7 +1609,7 @@ task_worker_thread:threading.Thread = None
 
 @routes.post("/manager/queue/start")
 async def queue_start(request):
-    resp = _reject_simple_form_content_type(request)
+    resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
     global nodepack_result
@@ -1419,6 +1630,10 @@ async def queue_start(request):
 
 @routes.post("/manager/queue/fix")
 async def fix_custom_node(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_GENERAL)
         return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
@@ -1441,11 +1656,23 @@ async def fix_custom_node(request):
 
 @routes.post("/customnode/install/git_url")
 async def install_custom_node_git_url(request):
-    if not is_allowed_security_level('high'):
-        logging.error(SECURITY_MESSAGE_NORMAL_MINUS)
-        return security_403_response()
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
 
-    url = await request.text()
+    if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen):
+        logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(listen=args.listen))
+        return security_403_response(flag_token='allow_git_url_install')
+
+    # A malformed body, a missing 'url' or one that is not a string is a client
+    # error (400), not a 500: don't let it bubble up as a server fault.
+    try:
+        json_data = await request.json()
+        url = json_data['url']
+    except (KeyError, TypeError, ValueError):
+        url = None
+    if not isinstance(url, str):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with a 'url' field")
     res = await core.gitclone_install(url)
 
     if res.action == 'skip':
@@ -1461,11 +1688,21 @@ async def install_custom_node_git_url(request):
 
 @routes.post("/customnode/install/pip")
 async def install_custom_node_pip(request):
-    if not is_allowed_security_level('high'):
-        logging.error(SECURITY_MESSAGE_NORMAL_MINUS)
-        return security_403_response()
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
 
-    packages = await request.text()
+    if not is_dedicated_install_allowed(core.get_config()['allow_pip_install'], args.listen):
+        logging.error(SECURITY_MESSAGE_FLAG_PIP.format(listen=args.listen))
+        return security_403_response(flag_token='allow_pip_install')
+
+    try:
+        json_data = await request.json()
+        packages = json_data['packages']
+    except (KeyError, TypeError, ValueError):
+        packages = None
+    if not isinstance(packages, str):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with a 'packages' field")
     core.pip_install(packages.split(' '))
 
     return web.Response(status=200)
@@ -1473,6 +1710,10 @@ async def install_custom_node_pip(request):
 
 @routes.post("/manager/queue/uninstall")
 async def uninstall_custom_node(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
         return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
@@ -1496,6 +1737,10 @@ async def uninstall_custom_node(request):
 
 @routes.post("/manager/queue/update")
 async def update_custom_node(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
         return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
@@ -1517,7 +1762,7 @@ async def update_custom_node(request):
 
 @routes.post("/manager/queue/update_comfyui")
 async def update_comfyui(request):
-    resp = _reject_simple_form_content_type(request)
+    resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
     is_stable = core.get_config()['update_policy'] != 'nightly-comfyui'
@@ -1531,27 +1776,39 @@ async def comfyui_versions(request):
         res, current, latest = core.get_comfyui_versions()
         return web.json_response({'versions': res, 'current': current}, status=200, content_type='application/json')
     except Exception as e:
-        logging.error(f"ComfyUI update fail: {e}", file=sys.stderr)
+        logging.error(f"ComfyUI update fail: {e}")
 
     return web.Response(status=400)
 
 
 @routes.post("/comfyui_manager/comfyui_switch_version")
 async def comfyui_switch_version(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     try:
         json_data = await request.json()
         if "ver" in json_data:
+            if core.is_comfyui_downgrade(json_data['ver']) and not is_allowed_security_level('high'):
+                logging.error(SECURITY_MESSAGE_NORMAL_MINUS)
+                return security_403_response()
+
             core.switch_comfyui(json_data['ver'])
 
         return web.Response(status=200)
     except Exception as e:
-        logging.error(f"ComfyUI update fail: {e}", file=sys.stderr)
+        logging.error(f"ComfyUI update fail: {e}")
 
     return web.Response(status=400)
 
 
 @routes.post("/manager/queue/disable")
 async def disable_node(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
 
     node_id = json_data.get('id')
@@ -1573,13 +1830,13 @@ async def check_whitelist_for_model(item):
     json_obj = await core.get_data_by_mode('cache', 'model-list.json')
 
     for x in json_obj.get('models', []):
-        if x['save_path'] == item['save_path'] and x['base'] == item['base'] and x['filename'] == item['filename']:
+        if x['save_path'] == item['save_path'] and x['base'] == item['base'] and x['filename'] == item['filename'] and x.get('url') == item.get('url'):
             return True
 
     json_obj = await core.get_data_by_mode('local', 'model-list.json')
 
     for x in json_obj.get('models', []):
-        if x['save_path'] == item['save_path'] and x['base'] == item['base'] and x['filename'] == item['filename']:
+        if x['save_path'] == item['save_path'] and x['base'] == item['base'] and x['filename'] == item['filename'] and x.get('url') == item.get('url'):
             return True
         
     return False
@@ -1587,6 +1844,10 @@ async def check_whitelist_for_model(item):
 
 @routes.post("/manager/queue/install_model")
 async def install_model(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
 
     if not is_allowed_security_level('middle'):
@@ -1626,6 +1887,10 @@ async def get_preview_method(request):
 
 @routes.post("/manager/preview_method")
 async def set_preview_method_handler(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     if COMFYUI_HAS_PER_QUEUE_PREVIEW:
         return web.Response(text="DISABLED", status=403)
 
@@ -1642,11 +1907,19 @@ async def get_db_mode(request):
 
 @routes.post("/manager/db_mode")
 async def set_db_mode_handler(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
-    set_db_mode(json_data['value'])
+    try:
+        set_db_mode(json_data['value'])
+    except (KeyError, TypeError):
+        return web.Response(status=400, text='Invalid request')
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
     core.write_config()
     return web.Response(status=200)
-
 
 
 @routes.get("/manager/policy/component")
@@ -1656,8 +1929,17 @@ async def get_component_policy(request):
 
 @routes.post("/manager/policy/component")
 async def set_component_policy_handler(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
-    set_component_policy(json_data['value'])
+    try:
+        set_component_policy(json_data['value'])
+    except (KeyError, TypeError):
+        return web.Response(status=400, text='Invalid request')
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
     core.write_config()
     return web.Response(status=200)
 
@@ -1669,8 +1951,17 @@ async def get_update_policy(request):
 
 @routes.post("/manager/policy/update")
 async def set_update_policy_handler(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
-    set_update_policy(json_data['value'])
+    try:
+        set_update_policy(json_data['value'])
+    except (KeyError, TypeError):
+        return web.Response(status=400, text='Invalid request')
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
     core.write_config()
     return web.Response(status=200)
 
@@ -1693,6 +1984,10 @@ async def get_channel_url_list(request):
 
 @routes.post("/manager/channel_url_list")
 async def set_channel_url_list(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     json_data = await request.json()
     channels = core.get_channel_dict()
     channel_url = channels.get(json_data['value'])
@@ -1702,74 +1997,64 @@ async def set_channel_url_list(request):
     return web.Response(status=200)
 
 
-def add_target_blank(html_text):
-    pattern = r'(<a\s+href="[^"]*"\s*[^>]*)(>)'
-
-    def add_target(match):
-        if 'target=' not in match.group(1):
-            return match.group(1) + ' target="_blank"' + match.group(2)
-        return match.group(0)
-
-    modified_html = re.sub(pattern, add_target, html_text)
-
-    return modified_html
-
-
 @routes.get("/manager/notice")
 async def get_notice(request):
     url = "github.com"
     path = "/ltdrdata/ltdrdata.github.io/wiki/News"
 
-    async with aiohttp.ClientSession(trust_env=True, connector=aiohttp.TCPConnector(verify_ssl=False)) as session:
-        async with session.get(f"https://{url}{path}") as response:
-            if response.status == 200:
-                # html_content = response.read().decode('utf-8')
-                html_content = await response.text()
+    try:
+        async with aiohttp.ClientSession(trust_env=True, connector=manager_util.aiohttp_connector()) as session:
+            async with session.get(f"https://{url}{path}") as response:
+                if response.status == 200:
+                    # html_content = response.read().decode('utf-8')
+                    html_content = await response.text()
 
-                pattern = re.compile(r'<div class="markdown-body">([\s\S]*?)</div>')
-                match = pattern.search(html_content)
+                    pattern = re.compile(r'<div class="markdown-body">([\s\S]*?)</div>')
+                    match = pattern.search(html_content)
 
-                if match:
-                    markdown_content = match.group(1)
-                    version_tag = os.environ.get('__COMFYUI_DESKTOP_VERSION__')
-                    if version_tag is not None:
-                        markdown_content += f"<HR>ComfyUI: {version_tag} [Desktop]"
+                    if match:
+                        # Sanitize remote HTML before appending Manager's version text.
+                        markdown_content = manager_util.sanitize_html_fragment(match.group(1))
+                        version_tag = os.environ.get('__COMFYUI_DESKTOP_VERSION__')
+                        if version_tag is not None:
+                            markdown_content += f"<HR>ComfyUI: {version_tag} [Desktop]"
+                        else:
+                            version_tag = core.get_comfyui_tag()
+                            if version_tag is None:
+                                markdown_content += f"<HR>ComfyUI: {core.comfy_ui_revision}[{comfy_ui_hash[:6]}]({core.comfy_ui_commit_datetime.date()})"
+                            else:
+                                markdown_content += (f"<HR>ComfyUI: {version_tag}<BR>"
+                                                     f"&nbsp; &nbsp; &nbsp; &nbsp; &nbsp;({core.comfy_ui_commit_datetime.date()})")
+                        # markdown_content += f"<BR>&nbsp; &nbsp; &nbsp; &nbsp; &nbsp;()"
+                        markdown_content += f"<BR>Manager: {core.version_str}"
+
+                        try:
+                            if '__COMFYUI_DESKTOP_VERSION__' not in os.environ:
+                                if core.comfy_ui_commit_datetime == datetime(1900, 1, 1, 0, 0, 0):
+                                    markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI isn\'t git repo.</P>' + markdown_content
+                                elif core.comfy_ui_required_commit_datetime.date() > core.comfy_ui_commit_datetime.date():
+                                    markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI is too OUTDATED!!!</P>' + markdown_content
+                        except:
+                            pass
+
+                        # Prepend startup notices from manager_migration
+                        for message, level in reversed(manager_migration.startup_notices):
+                            if level == 'error':
+                                style = 'color:red; background-color:white; font-weight:bold'
+                            elif level == 'warning':
+                                style = 'color:orange; background-color:white; font-weight:bold'
+                            else:
+                                style = 'color:blue; background-color:white'
+                            markdown_content = f'<P style="{style}">{message}</P>' + markdown_content
+
+                        return web.Response(text=markdown_content, status=200)
                     else:
-                        version_tag = core.get_comfyui_tag()
-                        if version_tag is None:
-                            markdown_content += f"<HR>ComfyUI: {core.comfy_ui_revision}[{comfy_ui_hash[:6]}]({core.comfy_ui_commit_datetime.date()})"
-                        else:
-                            markdown_content += (f"<HR>ComfyUI: {version_tag}<BR>"
-                                                 f"&nbsp; &nbsp; &nbsp; &nbsp; &nbsp;({core.comfy_ui_commit_datetime.date()})")
-                    # markdown_content += f"<BR>&nbsp; &nbsp; &nbsp; &nbsp; &nbsp;()"
-                    markdown_content += f"<BR>Manager: {core.version_str}"
-
-                    markdown_content = add_target_blank(markdown_content)
-
-                    try:
-                        if '__COMFYUI_DESKTOP_VERSION__' not in os.environ:
-                            if core.comfy_ui_commit_datetime == datetime(1900, 1, 1, 0, 0, 0):
-                                markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI isn\'t git repo.</P>' + markdown_content
-                            elif core.comfy_ui_required_commit_datetime.date() > core.comfy_ui_commit_datetime.date():
-                                markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI is too OUTDATED!!!</P>' + markdown_content
-                    except:
-                        pass
-
-                    # Prepend startup notices from manager_migration
-                    for message, level in reversed(manager_migration.startup_notices):
-                        if level == 'error':
-                            style = 'color:red; background-color:white; font-weight:bold'
-                        elif level == 'warning':
-                            style = 'color:orange; background-color:white; font-weight:bold'
-                        else:
-                            style = 'color:blue; background-color:white'
-                        markdown_content = f'<P style="{style}">{message}</P>' + markdown_content
-
-                    return web.Response(text=markdown_content, status=200)
+                        return web.Response(text="Unable to retrieve Notice", status=200)
                 else:
                     return web.Response(text="Unable to retrieve Notice", status=200)
-            else:
-                return web.Response(text="Unable to retrieve Notice", status=200)
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        logging.warning(f"[ComfyUI-Manager] Unable to retrieve Notice: {type(e).__name__}: {e}")
+        return web.Response(text="Unable to retrieve Notice", status=200)
 
 
 @routes.get("/manager/startup_alerts")
@@ -1798,7 +2083,7 @@ async def get_startup_alerts(request):
 
 @routes.post("/manager/reboot")
 def restart(self):
-    resp = _reject_simple_form_content_type(self)
+    resp = _reject_non_json_content_type(self)
     if resp is not None:
         return resp
     if not is_allowed_security_level('middle'):
@@ -1819,17 +2104,7 @@ def restart(self):
 
     print("\nRestarting... [Legacy Mode]\n\n")  # This printing should not be logging - that will be ugly
 
-    sys_argv = sys.argv.copy()
-    if '--windows-standalone-build' in sys_argv:
-        sys_argv.remove('--windows-standalone-build')
-
-    if sys_argv[0].endswith("__main__.py"):  # this is a python module
-        module_name = os.path.basename(os.path.dirname(sys_argv[0]))
-        cmds = [sys.executable, '-m', module_name] + sys_argv[1:]
-    elif sys.platform.startswith('win32'):
-        cmds = ['"' + sys.executable + '"', '"' + sys_argv[0] + '"'] + sys_argv[1:]
-    else:
-        cmds = [sys.executable] + sys_argv
+    cmds = manager_util.build_restart_command(sys.argv, drop_args=('--windows-standalone-build',))
 
     print(f"Command: {cmds}", flush=True)
 
@@ -1838,6 +2113,10 @@ def restart(self):
 
 @routes.post("/manager/component/save")
 async def save_component(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
     try:
         data = await request.json()
         name = data['name']
@@ -1932,10 +2211,8 @@ async def default_cache_update():
 
             json_obj = await manager_util.get_data(uri, True)
 
-            with manager_util.cache_lock:
-                with open(cache_uri, "w", encoding='utf-8') as file:
-                    json.dump(json_obj, file, indent=4, sort_keys=True)
-                    logging.info(f"[ComfyUI-Manager] default cache updated: {uri}")
+            if manager_util.write_cache_file(cache_uri, json_obj):
+                logging.info(f"[ComfyUI-Manager] default cache updated: {uri}")
         except Exception as e:
             logging.error(f"[ComfyUI-Manager] Failed to perform initial fetching '{filename}': {e}")
             traceback.print_exc()
@@ -1944,22 +2221,40 @@ async def default_cache_update():
         a = get_cache("custom-node-list.json")
         b = get_cache("extension-node-map.json")
         c = get_cache("model-list.json")
-        d = get_cache("alter-list.json")
-        e = get_cache("github-stats.json")
+        d = get_cache("github-stats.json")
 
-        await asyncio.gather(a, b, c, d, e)
+        await asyncio.gather(a, b, c, d)
 
         if core.get_config()['network_mode'] == 'private':
             logging.info("[ComfyUI-Manager] The private comfyregistry is not yet supported in `network_mode=private`.")
+            await core.unified_manager.reload('remote', dont_wait=False, update_cnr_map=False)
         else:
             # load at least once
             await core.unified_manager.reload('remote', dont_wait=False)
             await core.unified_manager.get_custom_nodes(channel_url, 'remote')
+    else:
+        await core.unified_manager.reload('remote', dont_wait=False, update_cnr_map=False)
 
+    core.check_invalid_nodes()
     logging.info("[ComfyUI-Manager] All startup tasks have been completed.")
 
 
-threading.Thread(target=lambda: asyncio.run(default_cache_update())).start()
+COMFYUI_UPDATE_HANDLERS = {update_comfyui, queue_start, reset_queue, queue_count, get_version, get_notice, get_startup_alerts}
+
+
+@web.middleware
+async def serve_only_comfyui_update(request, handler):
+    matched = request.match_info.handler
+    if matched.__module__ in ('manager_server', 'share_3rdparty') and matched not in COMFYUI_UPDATE_HANDLERS:
+        return security_403_response()
+
+    return await handler(request)
+
+
+if manager_migration.has_system_user_api():
+    threading.Thread(target=lambda: asyncio.run(default_cache_update())).start()
+else:
+    PromptServer.instance.app.middlewares.append(serve_only_comfyui_update)
 
 if not os.path.exists(core.manager_config_path):
     core.get_config()

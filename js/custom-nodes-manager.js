@@ -6,17 +6,20 @@ import { buildGuiFrameCustomHeader,  createSettingsCombo } from "./comfyui-gui-b
 import {
 	manager_instance, rebootAPI, install_via_git_url,
 	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
-	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
+	sanitizeHTML, sanitizeUrl, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
-	showPopover, hidePopover, handle403Response
+	showPopover, hidePopover, getWorkflowNodeTypes, findPackageByCnrId, analyzeWorkflowUsage, createFlyover, leven,
+	generateUUID
 } from  "./common.js";
 
 // https://cenfun.github.io/turbogrid/api.html
-import TG from "./turbogrid.esm.js";
+import ManagerGrid from "./manager-grid.js";
 
 loadCss("./custom-nodes-manager.css");
 
 const gridId = "node";
+
+const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder and installs the nodepack again.";
 
 const pageHtml = `
 <div class="cn-manager cn-manager-dark">
@@ -24,13 +27,13 @@ const pageHtml = `
 	<div class="cn-manager-selection"></div>
 	<div class="cn-manager-message"></div>
 	<div class="cn-manager-footer">
-		<button class="cn-manager-restart p-button p-component">Restart</button>
-		<button class="cn-manager-stop p-button p-component">Stop</button>
+		<button class="cn-manager-restart cm-ui-button">Restart</button>
+		<button class="cn-manager-stop cm-ui-button">Stop</button>
 		<div class="cn-flex-auto"></div>
-		<button class="cn-manager-used-in-workflow p-button p-component">Used In Workflow</button>
-		<button class="cn-manager-check-update p-button p-component">Check Update</button>
-		<button class="cn-manager-check-missing p-button p-component">Check Missing</button>
-		<button class="cn-manager-install-url p-button p-component">Install via Git URL</button>
+		<button class="cn-manager-used-in-workflow cm-ui-button">Used In Workflow</button>
+		<button class="cn-manager-check-update cm-ui-button">Check Update</button>
+		<button class="cn-manager-check-missing cm-ui-button">Check Missing</button>
+		<button class="cn-manager-install-url cm-ui-button">Install via Git URL</button>
 	</div>
 </div>
 `;
@@ -40,8 +43,9 @@ const ShowMode = {
 	UPDATE: "Update",
 	MISSING: "Missing",
 	FAVORITES: "Favorites",
-	ALTERNATIVES: "Alternatives",
 	IN_WORKFLOW: "In Workflow",
+	USED_IN_ANY_WORKFLOW: "Used In Any Workflow",
+	NOT_USED_IN_ANY_WORKFLOW: "Installed and Unused",
 };
 
 export class CustomNodesManager {
@@ -71,6 +75,8 @@ export class CustomNodesManager {
 		this.init();
 
         api.addEventListener("cm-queue-status", this.onQueueStatus);
+        api.addEventListener("cm-check-update", this.onCheckUpdate);
+        api.addEventListener("reconnected", this.onReconnected);
 		api.getNodeDefs().then(objs => {
 			this.nodeMap = objs;
 		})
@@ -83,7 +89,7 @@ export class CustomNodesManager {
 			// 	$el("select.cn-manager-filter")
 			// ]),
 			createSettingsCombo("Filter", $el("select.cn-manager-filter")),
-			$el("input.cn-manager-keywords.p-inputtext.p-component", { type: "search", placeholder: "Search" }),
+			$el("input.cn-manager-keywords.cm-ui-input", { type: "search", placeholder: "Search" }),
 			$el("div.cn-manager-status"),
 			$el("div.cn-flex-auto"),
 			$el("div.cn-manager-channel")
@@ -252,6 +258,10 @@ export class CustomNodesManager {
 			value: "import-fail",
 			hasData: true
 		}, {
+			label: "Invalid Installation",
+			value: "invalid-installation",
+			hasData: true
+		}, {
 			label: "Not Installed",
 			value: "not-installed",
 			hasData: true
@@ -272,16 +282,20 @@ export class CustomNodesManager {
 			value: ShowMode.IN_WORKFLOW,
 			hasData: false
 		}, {
+			label: "Used In Any Workflow",
+			value: ShowMode.USED_IN_ANY_WORKFLOW,
+			hasData: false
+		}, {
+			label: "Installed and Unused",
+			value: ShowMode.NOT_USED_IN_ANY_WORKFLOW,
+			hasData: false
+		}, {
 			label: "Missing",
 			value: ShowMode.MISSING,
 			hasData: false
 		}, {
 			label: "Favorites",
 			value: ShowMode.FAVORITES,
-			hasData: false
-		}, {
-			label: "Alternatives of A1111",
-			value: ShowMode.ALTERNATIVES,
 			hasData: false
 		}];
 		this.filterList = filterList;
@@ -321,7 +335,8 @@ export class CustomNodesManager {
 
 			"reinstall": {
 				label: "Reinstall",
-				mode: "reinstall"
+				mode: "reinstall",
+				title: INVALID_INSTALLATION_GUIDANCE
 			},
 
 			"install": {
@@ -364,18 +379,18 @@ export class CustomNodesManager {
 		}
 
 		let list = installGroups[action];
+		if (!Array.isArray(list)) {
+			return "";
+		}
 
 		if(is_selected_button || rowItem?.version === "unknown") {
 			list = list.filter(it => it !== "switch");
 		}
 
-		if (!list) {
-			return "";
-		}
-
 		return list.map(id => {
 			const bt = buttons[id];
-			return `<button class="cn-btn-${id} p-button p-component" group="${action}" mode="${bt.mode}">${bt.label}</button>`;
+			const tooltip = bt.title ? ` title="${sanitizeHTML(bt.title)}"` : "";
+			return `<button class="cn-btn-${id} cm-ui-button" group="${sanitizeHTML(String(action))}" mode="${bt.mode}"${tooltip}>${bt.label}</button>`;
 		}).join("");
 	}
 
@@ -421,11 +436,7 @@ export class CustomNodesManager {
 
 			".cn-manager-keywords": {
 				input: (e) => {
-					const keywords = `${e.target.value}`.trim();
-					if (keywords !== this.keywords) {
-						this.keywords = keywords;
-						this.updateGrid();
-					}
+					this.onKeywordsChange(e);
 				},
 				focus: (e) => e.target.select()
 			},
@@ -462,7 +473,7 @@ export class CustomNodesManager {
 
 			".cn-manager-stop": {
 				click: () => {
-					api.fetchApi('/manager/queue/reset', { method: 'POST' });
+					api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 					infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
 				}
 			},
@@ -518,10 +529,14 @@ export class CustomNodesManager {
 
 	initGrid() {
 		const container = this.element.querySelector(".cn-manager-grid");
-		const grid = new TG.Grid(container);
+		const grid = new ManagerGrid(container);
 		this.grid = grid;
 
-		this.flyover = this.createFlyover(container);
+		this.flyover = createFlyover(container, {
+			enableHover: true,
+			hoverHandler: this.handleFlyoverHover.bind(this),
+			context: this
+		});
 		
 		let prevViewRowsLength = -1;
 		grid.bind('onUpdated', (e, d) => {
@@ -542,7 +557,7 @@ export class CustomNodesManager {
 
 			this.addHighlight(d.rowItem);
 
-			if (d.columnItem.id === "nodes") {
+			if (d.columnItem && d.columnItem.id === "nodes") {
 				this.showNodes(d);
 				return;
 			}
@@ -579,6 +594,9 @@ export class CustomNodesManager {
 
 
 		grid.setOption({
+			highlightKeywords: {
+				textGenerator: (row, column) => column === 'author' ? sanitizeHTML(String(row[column] ?? '')) : row[column]
+			},
 			theme: 'dark',
 			selectVisible: true,
 			selectMultiple: true,
@@ -595,17 +613,24 @@ export class CustomNodesManager {
 			bindContainerResize: true,
 
 			cellResizeObserver: (rowItem, columnItem) => {
-				const autoHeightColumns = ['title', 'action', 'description', "alternatives"];
+				const autoHeightColumns = ['title', 'action', 'description'];
 				return autoHeightColumns.includes(columnItem.id)
+			},
+
+			rowFilteredSort: () => {
+				if (this.keywords) {
+					return {
+						id: 'sort_score',
+						// rows with the same score stay in the listed order, whatever was searched before
+						comparer: (a, b) => ((b.sort_score ?? 0) - (a.sort_score ?? 0)) || (a.id - b.id)
+					};
+				}
 			},
 
 			// updateGrid handler for filter and keywords
 			rowFilter: (rowItem) => {
 
 				const searchableColumns = ["title", "author", "description"];
-				if (this.hasAlternatives()) {
-					searchableColumns.push("alternatives");
-				}
 
 				let shouldShown = grid.highlightKeywordsFilter(rowItem, searchableColumns, this.keywords);
 
@@ -615,14 +640,109 @@ export class CustomNodesManager {
 					}
 				}
 
+				// calculate sort score
+				if (shouldShown && this.keywords) {
+					rowItem.sort_score = this.calculateSortScore(rowItem, searchableColumns);
+				}
+
 				return shouldShown;
 			}
 		});
 
 	}
 
-	hasAlternatives() {
-		return this.filter === ShowMode.ALTERNATIVES
+	onKeywordsChange(e) {
+		this.grid.showLoading();
+		// debounce for performance
+		clearTimeout(this.timeKeywords);
+		this.timeKeywords = setTimeout(() => {
+			if (!this.loading) {
+				this.grid.hideLoading();
+			}
+			const keywords = `${e.target.value}`.trim();
+			if (keywords !== this.keywords) {
+				this.keywords = keywords;
+				if (keywords) {
+					this.grid.removeSortColumn();
+				} else if (!this.grid.sortColumn) {
+					this.grid.sortRows("id", {
+						sortAsc: true
+					});
+				}
+				this.updateGrid();
+			}
+		}, 300);
+	}
+
+	calculateSortScore(rowItem, searchableColumns) {
+		const keywords = this.keywords.split(/\s+/g).filter((s) => s);
+		const lowerKeywords = keywords.map(k => k.toLowerCase());
+		const matchedList = searchableColumns.map(id => {
+			const { highlightKey, textKey } = this.grid.options.highlightKeywords;
+			const highlight = rowItem[`${highlightKey}${id}`];
+			if (!highlight) {
+				return;
+			}
+			const text = `${rowItem[`${textKey}${id}`] || rowItem[id]}`;
+			const lowerText = text.toLowerCase();
+			const matchedItems = keywords.map((key, i) => {
+				// multiple matched
+				const lowerKey = lowerKeywords[i];
+				const len = lowerKey.length;
+				const matches  = [];
+				let index = lowerText.indexOf(lowerKey);
+				while (index !== -1) {
+					matches.push(index);
+					index = lowerText.indexOf(lowerKey, index + len);
+				}
+				if (!matches.length) {
+					return
+				}
+				const distances = matches.map(start => {
+					const end = start + len
+					const str = text.slice(start, end);
+					// the case of all keywords together weighs less than one penalty below, so whole words in another case stay above a match inside a word
+					let distance = 0.4 * leven(key, str) / len / keywords.length;
+					const prev = text.slice(start - 1, start);
+					if (prev) {
+						if (/[A-Za-z]/.test(prev)) {
+							distance += 1;
+						} else if (/[0-9]/.test(prev)) {
+							distance += 0.8;
+						} 
+					}
+					const next = text.slice(end, end + 1);
+					if (next) {
+						if (/[A-Za-z]/.test(next)) {
+							distance += 0.8;
+						} else if (/[0-9]/.test(next)) {
+							distance += 0.5;
+						} 
+					}
+					return distance;
+				});
+				return {
+					// min
+					distance: Math.min.apply(null, distances)
+				}
+			}).filter(it => it);
+			if (matchedItems.length < keywords.length) {
+				return;
+			}
+			return {
+				// avg
+				distance: matchedItems.map(it => it.distance).reduce((p, v) => p + v, 0) / matchedItems.length
+			}
+		}).filter(it => it);
+		// by distance
+		let distance = Math.min.apply(null, matchedList.map(it => it.distance));
+		// by matched count
+		distance += 1 - matchedList.length / searchableColumns.length;
+		// by stars, up to the top of the scale
+		const stars = Math.min(Number(rowItem.stars) || 0, 10000);
+		distance += 1 - stars / 10000;
+		// score
+		return 1 / distance;
 	}
 
 	async handleImportFail(rowItem) {
@@ -684,7 +804,8 @@ export class CustomNodesManager {
 			id: 'id',
 			name: 'ID',
 			width: 50,
-			align: 'center'
+			align: 'center',
+			formatter: (value) => (value === null || value === undefined) ? value : sanitizeHTML(String(value))
 		}, {
 			id: 'title',
 			name: 'Title',
@@ -696,10 +817,13 @@ export class CustomNodesManager {
 				const container = document.createElement('div');
 
 				if (rowItem.action === 'invalid-installation') {
-					const invalidTag = document.createElement('span');
-					invalidTag.style.color = 'red';
-					invalidTag.innerHTML = '<b>(INVALID)</b>';
-					container.appendChild(invalidTag);
+					const button = document.createElement('button');
+					button.className = 'cn-btn-invalid-installation';
+					button.innerText = 'INVALID INSTALLATION ↗';
+					button.title = INVALID_INSTALLATION_GUIDANCE;
+					button.onclick = () => show_message(`<span style="color: var(--fg-color)"><B>The '${title}' nodepack is an invalid installation.</B><BR><HR><BR>${INVALID_INSTALLATION_GUIDANCE}<BR><BR>To fix it, click <B>Reinstall</B> in the Action column of its row.</span>`);
+					container.appendChild(button);
+					container.appendChild(document.createElement('br'));
 				} else if (rowItem.action === 'import-fail') {
 					const button = document.createElement('button');
 					button.className = 'cn-btn-import-failed';
@@ -710,11 +834,13 @@ export class CustomNodesManager {
 				}
 
 				const link = document.createElement('a');
+				// DOM href takes a validated raw URL, without HTML attribute escaping.
 				if(rowItem.originalData.repository)
-					link.href = rowItem.originalData.repository;
+					link.href = sanitizeUrl(rowItem.originalData.repository);
 				else
-					link.href = rowItem.reference;
+					link.href = sanitizeUrl(rowItem.reference);
 				link.target = '_blank';
+				link.rel = 'noopener noreferrer';
 				link.innerHTML = `<b>${title}</b>`;
 				link.title = rowItem.originalData.id;
 				container.appendChild(link);
@@ -732,13 +858,15 @@ export class CustomNodesManager {
 				if(!version) {
 					return;
 				}
+				const safeVersion = sanitizeHTML(String(version));
 				if(rowItem.cnr_latest && version != rowItem.cnr_latest) {
+					const safeLatest = sanitizeHTML(String(rowItem.cnr_latest));
 					if(version == 'nightly') {
-						return `<div>${version}</div><div>[${rowItem.cnr_latest}]</div>`;
+						return `<div>${safeVersion}</div><div>[${safeLatest}]</div>`;
 					}
-					return `<div>${version}</div><div>[↑${rowItem.cnr_latest}]</div>`;
+					return `<div>${safeVersion}</div><div>[↑${safeLatest}]</div>`;
 				}
-				return version;
+				return safeVersion;
 			}
 		}, {
 			id: 'action',
@@ -759,6 +887,7 @@ export class CustomNodesManager {
 			id: "nodes",
 			name: "Nodes",
 			width: 100,
+			sortAsc: false,
 			formatter: (v, rowItem, columnItem) => {
 				if (!rowItem.nodes) {
 					return '';
@@ -768,16 +897,12 @@ export class CustomNodesManager {
 				if (rowItem.conflicts) {
 					list.push(`<div class="cn-pack-conflicts">${rowItem.conflicts} conflict${(rowItem.conflicts>1?'s':'')}</div>`);
 				}
+				if (rowItem.potentialConflicts) {
+					list.push(`<div class="cn-pack-conflicts">${rowItem.potentialConflicts} potential conflict${(rowItem.potentialConflicts>1?'s':'')}</div>`);
+				}
 				list.push('</div>');
 				return list.join("");
 			}
-		}, {
-			id: "alternatives",
-			name: "Alternatives",
-			width: 400,
-			maxWidth: 5000,
-			invisible: !this.hasAlternatives(),
-			classMap: 'cn-pack-desc'
 		}, {
 			id: 'description',
 			name: 'Description',
@@ -790,15 +915,17 @@ export class CustomNodesManager {
 			width: 120,
 			classMap: "cn-pack-author", 
 			formatter: (author, rowItem, columnItem) => {
+				const safeAuthor = sanitizeHTML(String(author ?? ''));
 				if (rowItem.trust) {
-					return `<span tooltip="This author has been active for more than six months in GitHub">✅ ${author}</span>`;
+					return `<span title="This author has been active for more than six months in GitHub">✅ ${safeAuthor}</span>`;
 				}
-				return author;
+				return safeAuthor;
 			}
 		}, {
 			id: 'stars',
 			name: '★',
 			align: 'center',
+			sortAsc: false,
 			classMap: "cn-pack-stars",
 			formatter: (stars) => {
 				if (stars < 0) {
@@ -807,13 +934,14 @@ export class CustomNodesManager {
 				if (typeof stars === 'number') {
 					return stars.toLocaleString();
 				}
-				return stars;
+				return (stars === null || stars === undefined) ? stars : sanitizeHTML(String(stars));
 			}
 		}, {
 			id: 'last_update',
 			name: 'Last Update',
 			align: 'center',
 			type: 'date',
+			sortAsc: false,
 			width: 100,
 			classMap: "cn-pack-last-update",
 			formatter: (last_update) => {
@@ -821,8 +949,8 @@ export class CustomNodesManager {
 					return 'N/A';
 				}
 				const ago = getTimeAgo(last_update);
-				const short = `${last_update}`.split(' ')[0];
-				return `<span tooltip="${ago}">${short}</span>`;
+				const short = sanitizeHTML(String(last_update).split(' ')[0]);
+				return `<span title="${ago}">${short}</span>`;
 			}
 		}];
 
@@ -860,11 +988,6 @@ export class CustomNodesManager {
 	updateGrid() {
 		if (this.grid) {
 			this.grid.update();
-			if (this.hasAlternatives()) {
-				this.grid.showColumn("alternatives");
-			} else {
-				this.grid.hideColumn("alternatives");
-			}
 		}
 	}
 
@@ -902,7 +1025,7 @@ export class CustomNodesManager {
 		// console.log(nodeItem);
 		const list = [`<div class="cn-preview-header">
 			<div class="cn-preview-dot"></div>
-			<div class="cn-preview-name">${nodeItem.name}</div>
+			<div class="cn-preview-name">${sanitizeHTML(String(nodeItem.name ?? ""))}</div>
 			<div class="cn-pack-badge">Preview</div>
 		</div>`];
 
@@ -983,7 +1106,7 @@ export class CustomNodesManager {
 			const optional = it.optional ? " cn-preview-optional" : ""
 			return `<div class="cn-preview-input">
 				<div class="cn-preview-dot${optional}" style="background-color:${color}"></div>
-				${it.name}
+				${sanitizeHTML(String(it.name ?? ""))}
 			</div>`;
 		}).join("");
 
@@ -991,7 +1114,7 @@ export class CustomNodesManager {
 			const color = colorMap[it.type] || "gray";
 			const grid = it.list ? " cn-preview-grid" : "";
 			return `<div class="cn-preview-output">
-				${it.name}
+				${sanitizeHTML(String(it.name ?? ""))}
 				<div class="cn-preview-dot${grid}" style="background-color:${color}"></div>
 			</div>`;
 		}).join("");
@@ -1023,22 +1146,23 @@ export class CustomNodesManager {
 					|| it.type === "MARKDOWN"
 				) {
 					if (value) {
-						value = value.replace(/\r?\n/g, "<br>")
+						// escape first, then allow the <br> this branch adds
+						value = sanitizeHTML(String(value)).replace(/\r?\n/g, "<br>")
 					}
-					list.push(`<div class="cn-preview-string">${value || it.name}</div>`);
+					list.push(`<div class="cn-preview-string">${value || sanitizeHTML(String(it.name ?? ""))}</div>`);
 					return;
 				}
 
 				list.push(`<div class="cn-preview-switch">
-					<div>${it.name}</div>
-					<div class="cn-preview-value">${value}</div>	
+					<div>${sanitizeHTML(String(it.name ?? ""))}</div>
+					<div class="cn-preview-value">${sanitizeHTML(String(value))}</div>
 				</div>`);
 			});
 			list.push(`</div>`);
 		}
 
 		if (nodeItem.description) {
-			list.push(`<div class="cn-preview-description">${nodeItem.description}</div>`)
+			list.push(`<div class="cn-preview-description">${sanitizeHTML(String(nodeItem.description))}</div>`)
 		}
 
 		return list.join("");
@@ -1063,143 +1187,63 @@ export class CustomNodesManager {
 		hidePopover();
 	}
 
-	createFlyover(container) {
-		const $flyover = document.createElement("div");
-		$flyover.className = "cn-flyover";
-		$flyover.innerHTML = `<div class="cn-flyover-header">
-			<div class="cn-flyover-close">${icons.arrowRight}</div>
-			<div class="cn-flyover-title"></div>
-			<div class="cn-flyover-close">${icons.close}</div>
-			</div>
-			<div class="cn-flyover-body"></div>`
-		container.appendChild($flyover);
-
-		const $flyoverTitle = $flyover.querySelector(".cn-flyover-title");
-		const $flyoverBody = $flyover.querySelector(".cn-flyover-body");
-		
-		let width = '50%';
-		let visible = false;
-
-		let timeHide;
-		const closeHandler = (e) => {
-            if ($flyover === e.target || $flyover.contains(e.target)) {
-                return;
-            }
-			clearTimeout(timeHide);
-			timeHide = setTimeout(() => {
-				flyover.hide();
-			}, 100);
-		}
-
-		const hoverHandler = (e) => {
-			if(e.type === "mouseenter") {
-				if(e.target.classList.contains("cn-nodes-name")) {
-					this.showNodePreview(e.target);
-				}
-				return;
-			}
-			this.hideNodePreview();
-		}
-
-		const displayHandler = () => {
-			if (visible) {
-				$flyover.classList.remove("cn-slide-in-right");
-			} else {
-				$flyover.classList.remove("cn-slide-out-right");
-				$flyover.style.width = '0px';
-				$flyover.style.display = "none";
-			}
-		}
-
-		const flyover = {
-			show: (titleHtml, bodyHtml) => {
-				clearTimeout(timeHide);
-				this.element.removeEventListener("click", closeHandler);
-				$flyoverTitle.innerHTML = titleHtml;
-				$flyoverBody.innerHTML = bodyHtml;
-				$flyover.style.display = "block";
-				$flyover.style.width = width;
-				if(!visible) {
-					$flyover.classList.add("cn-slide-in-right");
-				}
-				visible = true;
-				setTimeout(() => {
-					this.element.addEventListener("click", closeHandler);
-				}, 100);
-			},
-			hide: (now) => {
-				visible = false;
-				this.element.removeEventListener("click", closeHandler);
-				if(now) {
-					displayHandler();
-					return;
-				}
-				$flyover.classList.add("cn-slide-out-right");
-			}
-		}
-
-		$flyover.addEventListener("animationend", (e) => {
-			displayHandler();
-		});
-
-		$flyover.addEventListener("mouseenter", hoverHandler, true);
-		$flyover.addEventListener("mouseleave", hoverHandler, true);
-
-		$flyover.addEventListener("click", (e) => {
-
+	handleFlyoverHover(e) {
+		if(e.type === "mouseenter") {
 			if(e.target.classList.contains("cn-nodes-name")) {
-				const nodeName = e.target.innerText;
-				const nodeItem = this.nodeMap[nodeName];
-				if (!nodeItem) {
-					copyText(nodeName).then((res) => {
-						if (res) {
-							e.target.setAttribute("action", "Copied");
-							e.target.classList.add("action");
-							setTimeout(() => {
-								e.target.classList.remove("action");
-								e.target.removeAttribute("action");
-							}, 1000);
-						}
-					});
-					return;
-				}
+				this.showNodePreview(e.target);
+			}
+			return;
+		}
+		this.hideNodePreview();
+	}
 
-				const [x, y, w, h] = app.canvas.ds.visible_area;
-				const dpi = Math.max(window.devicePixelRatio ?? 1, 1);
-				const node = window.LiteGraph?.createNode(
-					nodeItem.name,
-					nodeItem.display_name,
-					{
-						pos: [x + (w-300) / dpi / 2, y]
+	handleFlyoverClick(e) {
+		if(e.target.classList.contains("cn-nodes-name")) {
+			const nodeName = e.target.innerText;
+			const nodeItem = this.nodeMap[nodeName];
+			if (!nodeItem) {
+				copyText(nodeName).then((res) => {
+					if (res) {
+						e.target.setAttribute("action", "Copied");
+						e.target.classList.add("action");
+						setTimeout(() => {
+							e.target.classList.remove("action");
+							e.target.removeAttribute("action");
+						}, 1000);
 					}
-				);
-				if (node) {
-					app.graph.add(node);
-					e.target.setAttribute("action", "Added to Workflow");
-					e.target.classList.add("action");
-					setTimeout(() => {
-						e.target.classList.remove("action");
-						e.target.removeAttribute("action");
-					}, 1000);
-				}
-				
+				});
 				return;
 			}
-			if(e.target.classList.contains("cn-nodes-pack")) {
-				const hash = e.target.getAttribute("hash");
-				const rowItem = this.grid.getRowItemBy("hash", hash);
-				//console.log(rowItem);
-				this.grid.scrollToRow(rowItem);
-				this.addHighlight(rowItem);
-				return;
-			}
-			if(e.target.classList.contains("cn-flyover-close")) {
-				flyover.hide();
-				return;
-			}
-		});
 
-		return flyover;
+			const [x, y, w, h] = app.canvas.ds.visible_area;
+			const dpi = Math.max(window.devicePixelRatio ?? 1, 1);
+			const node = window.LiteGraph?.createNode(
+				nodeItem.name,
+				nodeItem.display_name,
+				{
+					pos: [x + (w-300) / dpi / 2, y]
+				}
+			);
+			if (node) {
+				app.graph.add(node);
+				e.target.setAttribute("action", "Added to Workflow");
+				e.target.classList.add("action");
+				setTimeout(() => {
+					e.target.classList.remove("action");
+					e.target.removeAttribute("action");
+				}, 1000);
+			}
+			
+			return;
+		}
+		if(e.target.classList.contains("cn-nodes-pack")) {
+			const hash = e.target.getAttribute("hash");
+			const rowItem = this.grid.getRowItemBy("hash", hash);
+				//console.log(rowItem);
+			this.grid.scrollToRow(rowItem);
+			this.addHighlight(rowItem);
+			return;
+		}
 	}
 
 	showNodes(d) {
@@ -1211,6 +1255,7 @@ export class CustomNodesManager {
 		const rowItem = d.rowItem;
 		const isNotInstalled = rowItem.action == "not-installed";
 
+		// Pack titles are already escaped by the server.
 		let titleHtml = `<div class="cn-nodes-pack" hash="${rowItem.hash}">${rowItem.title}</div>`;
 		if (isNotInstalled) {
 			titleHtml += '<div class="cn-pack-badge">Not Installed</div>'
@@ -1220,17 +1265,20 @@ export class CustomNodesManager {
 		list.push(`<div class="cn-nodes-list">`);
 	
 		nodesList.forEach((it, i) => {
+			const conflicts = it.conflicts || it.potentialConflicts;
 			let rowClass = 'cn-nodes-row'
-			if (it.conflicts) {
+			if (conflicts) {
 				rowClass += ' cn-nodes-conflict';
 			}
 
 			list.push(`<div class="${rowClass}">`);
 			list.push(`<div class="cn-nodes-sn">${i+1}</div>`);
-			list.push(`<div class="cn-nodes-name">${it.name}</div>`);
+			// extName via /customnode/getmappings, no server sanitize: escaped at the sink.
+			list.push(`<div class="cn-nodes-name">${sanitizeHTML(String(it.name))}</div>`);
 
-			if (it.conflicts) {
-				list.push(`<div class="cn-conflicts-list"><div class="cn-nodes-conflict cn-icon">${icons.conflicts}</div><b>Conflict with</b>${it.conflicts.map(c => {
+			if (conflicts) {
+				const label = it.conflicts ? 'Conflict with enabled packs' : 'Potential conflict if installed/enabled with';
+				list.push(`<div class="cn-conflicts-list"><div class="cn-nodes-conflict cn-icon">${icons.conflicts}</div><b>${label}</b>${conflicts.map(c => {
 					return `<div class="cn-nodes-pack" hash="${c.hash}">${c.title}</div>`;
 				}).join("<b>,</b>")}</div>`);
 			}
@@ -1273,6 +1321,7 @@ export class CustomNodesManager {
 		}
 
 		const conflictsMap = {};
+		const nodesMapByPack = new Map();
 
 		// add nodes data
 		Object.keys(data).forEach(k => {
@@ -1285,9 +1334,12 @@ export class CustomNodesManager {
 					// deduped
 					const eList = Array.from(new Set(nodes));
 
-					nodeItem.nodes = eList.length;
-					const nodesMap = {};
+					const nodesMap = nodesMapByPack.get(nodeItem) || {};
+					nodesMapByPack.set(nodeItem, nodesMap);
 					eList.forEach(extName => {
+						if (nodesMap[extName]) {
+							return;
+						}
 						nodesMap[extName] = {
 							name: extName
 						};
@@ -1299,6 +1351,7 @@ export class CustomNodesManager {
 						cList.push(nodeItem.key);
 					});
 					nodeItem.nodesMap = nodesMap;
+					nodeItem.nodes = Object.keys(nodesMap).length;
 				} else {
 					// should be removed
 					// console.log("not found", k, title, nodes)
@@ -1315,13 +1368,17 @@ export class CustomNodesManager {
 			cList.forEach(key => {
 				const nodeItem = node_packs[key];
 				const extItem = nodeItem.nodesMap[extName];
-				if(!extItem.conflicts) {
-					extItem.conflicts = []
+				// Catalog entries are not necessarily installed or enabled. Only
+				// enabled peers can conflict; inactive packs get a separate preview.
+				const conflictsList = cList.filter(k => k !== key && node_packs[k].state === 'enabled');
+				if (!conflictsList.length) {
+					return;
 				}
-				const conflictsList = cList.filter(k => k !== key);
+				const field = nodeItem.state === 'enabled' ? 'conflicts' : 'potentialConflicts';
+				extItem[field] = [];
 				conflictsList.forEach(k => {
 					const nItem = node_packs[k];
-					extItem.conflicts.push({
+					extItem[field].push({
 						key: k,
 						title: nItem.title, 
 						hash: nItem.hash
@@ -1335,6 +1392,7 @@ export class CustomNodesManager {
 			if (nodeItem.nodesMap) {
 				nodeItem.nodesList = Object.values(nodeItem.nodesMap);
 				nodeItem.conflicts = nodeItem.nodesList.filter(it => it.conflicts).length;
+				nodeItem.potentialConflicts = nodeItem.nodesList.filter(it => it.potentialConflicts).length;
 			}
 		})
 	
@@ -1349,7 +1407,7 @@ export class CustomNodesManager {
 			return;
 		}
 
-		const selectedMap = {};
+		const selectedMap = Object.create(null);
 		selectedList.forEach(item => {
 			let type = item.action;
 			if (item.restart) {
@@ -1368,7 +1426,7 @@ export class CustomNodesManager {
 		Object.keys(selectedMap).forEach(v => {
 			const filterItem = this.getFilterItem(v);
 			list.push(`<div class="cn-selected-buttons">
-				<span>Selected <b>${selectedMap[v].length}</b> ${filterItem ? filterItem.label : v}</span>
+				<span>Selected <b>${selectedMap[v].length}</b> ${sanitizeHTML(String(filterItem ? filterItem.label : v))}</span>
 				${this.grid.hasMask ? "" : this.getActionButtons(v, null, true)}
 			</div>`);
 		});
@@ -1397,11 +1455,13 @@ export class CustomNodesManager {
 
 		this.showLoading();
 		let res;
+		// defensive: only CNR ids reach here ('unknown' version packs never open this dialog)
+		const encoded_node_id = encodeURIComponent(node_id);
 		if(is_enable) {
-			res = await api.fetchApi(`/customnode/disabled_versions/${node_id}`, { cache: "no-store" });
+			res = await api.fetchApi(`/customnode/disabled_versions/${encoded_node_id}`, { cache: "no-store" });
 		}
 		else {
-			res = await api.fetchApi(`/customnode/versions/${node_id}`, { cache: "no-store" });
+			res = await api.fetchApi(`/customnode/versions/${encoded_node_id}`, { cache: "no-store" });
 		}
 		this.hideLoading();
 
@@ -1464,7 +1524,8 @@ export class CustomNodesManager {
 		if(mode === "reinstall") {
 			title = title || `${list.length} custom nodes`;
 
-			const confirmed = await customConfirm(`Are you sure reinstall ${title}?`);
+			const what = list.length > 1 ? "their folders and installs the nodepacks" : "its folder and installs the nodepack";
+			const confirmed = await customConfirm(`Reinstall ${title}? This deletes ${what} again.`);
 			if (!confirmed) {
 				return;
 			}
@@ -1476,7 +1537,7 @@ export class CustomNodesManager {
 		let needRestart = false;
 		let errorMsg = "";
 
-		await api.fetchApi('/manager/queue/reset', { method: 'POST' });
+		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
 		// Set install_context BEFORE per-item queue enqueue calls so that any
 		// server-side synchronous completion (e.g., sync enable of an inactive
@@ -1529,10 +1590,12 @@ export class CustomNodesManager {
 
 			const res = await api.fetchApi(`/manager/queue/${api_mode}`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(data)
 			});
 
 			if (res.status != 200) {
+				// The title is already escaped by populate_markdown.
 				errorMsg = `'${item.title}': `;
 
 				if(res.status == 403) {
@@ -1546,10 +1609,8 @@ export class CustomNodesManager {
 					} catch {
 						errorMsg += `This action is not allowed with this security level configuration.\n`;
 					}
-				} else if(res.status == 404) {
-					errorMsg += `With the current security level configuration, only custom nodes from the <B>"default channel"</B> can be installed.\n`;
 				} else {
-					errorMsg += await res.text() + '\n';
+					errorMsg += sanitizeHTML(await res.text()) + '\n';
 				}
 
 				break;
@@ -1567,9 +1628,65 @@ export class CustomNodesManager {
 			}
 		}
 		else {
-			await api.fetchApi('/manager/queue/start', { method: 'POST' });
+			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 			this.showStop();
 			showTerminal();
+		}
+	}
+
+	async checkUpdate(mode) {
+		infoToast('Fetching updated information. This may take some time if many custom nodes are installed.');
+		this.showStatus("Checking updates ...");
+
+		this.checkId = generateUUID();
+		const checked = new Promise(resolve => {
+			this.resumeLoad = resolve;
+		});
+		await this.askForCheck(mode);
+
+		const updatable = await checked;
+		if(!updatable) {
+			this.showError("Failed to check updates.");
+		}
+		return updatable;
+	}
+
+	async askForCheck(mode) {
+		const ui_id = this.checkId;
+		const { error } = await fetchData('/customnode/check_update', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ mode, ui_id })
+		});
+		// the answer to a request of an earlier check says nothing about the check that is waited for now
+		if(error && ui_id == this.checkId) {
+			this.resumeLoad?.();
+			this.resumeLoad = undefined;
+		}
+	}
+
+	onCheckUpdate(event) {
+		let self = CustomNodesManager.instance;
+		if(!self.resumeLoad) {
+			return;
+		}
+
+		const { status, done_count, total_count, updatable, ui_ids } = event.detail;
+		if(status == 'in_progress') {
+			self.showStatus(`Checking updates (${sanitizeHTML(String(done_count))}/${sanitizeHTML(String(total_count))}) ...`);
+		}
+		// a check that ended before the request of this page reached it does not name the request
+		else if(status == 'done' && ui_ids.includes(self.checkId)) {
+			self.resumeLoad(updatable);
+			self.resumeLoad = undefined;
+		}
+	}
+
+	onReconnected() {
+		let self = CustomNodesManager.instance;
+		if(self.resumeLoad) {
+			// the events of a check are not sent again once the connection was lost
+			self.askForCheck(manager_instance.datasrc_combo.value);
 		}
 	}
 
@@ -1629,7 +1746,8 @@ export class CustomNodesManager {
 		for (let hash in result) {
 			let v = result[hash];
 			if (v != 'success' && v != 'skip') {
-				errorMsg += v + '\n';
+				// Escape raw task errors for both HTML message destinations.
+				errorMsg += sanitizeHTML(String(v)) + '\n';
 			}
 		}
 
@@ -1724,6 +1842,21 @@ export class CustomNodesManager {
 		return allUsedNodes;
 	}
 
+	getNodepackByCnrId(cnr_id) {
+		let item = this.custom_nodes[cnr_id];
+		// comfy-core is ComfyUI itself, not a nodepack that is named so in another case
+		if(item || cnr_id == 'comfy-core') {
+			return item;
+		}
+
+		const normalized_id = String(cnr_id).toLowerCase();
+		for(let k in this.custom_nodes) {
+			if(k.toLowerCase() == normalized_id) {
+				return this.custom_nodes[k];
+			}
+		}
+	}
+
 	async getMissingNodes() {
 		let unresolved_missing_nodes = new Set();
 		let hashMap = {};
@@ -1748,7 +1881,7 @@ export class CustomNodesManager {
 						outdated_comfyui = true;
 					}
 
-					let item = this.custom_nodes[node.properties.cnr_id];
+					let item = this.getNodepackByCnrId(node.properties.cnr_id);
 					if(item) {
 						hashMap[item.hash] = true;
 					}
@@ -1821,7 +1954,7 @@ export class CustomNodesManager {
 		this.showStatus(`Loading missing nodes (${mode}) ...`);
 		const res = await fetchData(`/customnode/getmappings?mode=${mode}`);
 		if (res.error) {
-			this.showError(`Failed to get custom node mappings: ${res.error}`);
+			this.showError(`Failed to get custom node mappings: ${sanitizeHTML(String(res.error))}`);
 			return;
 		}
 
@@ -1918,7 +2051,10 @@ export class CustomNodesManager {
 		for(let k in allUsedNodes) {
 			var item;
 			if(allUsedNodes[k].properties.cnr_id) {
-				item = this.custom_nodes[allUsedNodes[k].properties.cnr_id];
+				const foundPackage = findPackageByCnrId(allUsedNodes[k].properties.cnr_id, this.custom_nodes, false);
+				if (foundPackage) {
+					item = foundPackage.pack;
+				}
 			}
 			else if(allUsedNodes[k].properties.aux_id) {
 				item = aux_id_to_pack[allUsedNodes[k].properties.aux_id];
@@ -1931,38 +2067,46 @@ export class CustomNodesManager {
 		return hashMap;
 	}
 
-	async getAlternatives() {
-		const mode = manager_instance.datasrc_combo.value;
-		this.showStatus(`Loading alternatives (${mode}) ...`);
-		const res = await fetchData(`/customnode/alternatives?mode=${mode}`);
-		if (res.error) {
-			this.showError(`Failed to get alternatives: ${res.error}`);
-			return [];
+	async getUsedInAnyWorkflow() {
+		this.showStatus(`Loading workflow usage analysis ...`);
+		
+		const result = await analyzeWorkflowUsage(this.custom_nodes);
+		
+		if (!result.success) {
+			this.showError(`Failed to get workflow data: ${sanitizeHTML(String(result.error))}`);
+			return {};
 		}
-
+		
 		const hashMap = {};
-		const items = res.data;
-
-		for(let i in items) {
-			let item = items[i];
-			let custom_node = this.custom_nodes[i];
-
-			if (!custom_node) {
-				console.log(`Not found custom node: ${item.id}`);
-				continue;
+		
+		// Convert usage map keys to hash map
+		result.usageMap.forEach((count, packageKey) => {
+			const pack = this.custom_nodes[packageKey];
+			if (pack && pack.hash) {
+				hashMap[pack.hash] = true;
 			}
-
-			const tags = `${item.tags}`.split(",").map(tag => {
-				return `<div>${tag.trim()}</div>`;
-			}).join("");
-
-			hashMap[custom_node.hash] = {
-				alternatives: `<div class="cn-tag-list">${tags}</div> ${item.description}`
-			}
-
-		}
-	
+		});
+		
 		return hashMap;
+	}
+
+	async getNotUsedInAnyWorkflow() {
+		this.showStatus(`Loading workflow usage analysis ...`);
+		
+		// Get the used packages first using common utility
+		const usedHashMap = await this.getUsedInAnyWorkflow();
+		const notUsedHashMap = {};
+		
+		// Find all installed packages that are NOT in the used list
+		for(let k in this.custom_nodes) {
+			let nodepack = this.custom_nodes[k];
+			// Only consider installed packages
+			if (nodepack.state !== "not-installed" && !usedHashMap[nodepack.hash]) {
+				notUsedHashMap[nodepack.hash] = true;
+			}
+		}
+		
+		return notUsedHashMap;
 	}
 
 	async loadData(show_mode = ShowMode.NORMAL) {
@@ -1971,18 +2115,25 @@ export class CustomNodesManager {
 		this.show_mode = show_mode;
 		console.log("Show mode:", show_mode);
 
+		this.resumeLoad = undefined;
+
 		this.showLoading();
 
 		const mode = manager_instance.datasrc_combo.value;
-		this.showStatus(`Loading custom nodes (${mode}) ...`);
 
-		const skip_update = this.show_mode === ShowMode.UPDATE ? "" : "&skip_update=true";
-
-		if(this.show_mode === ShowMode.UPDATE) {
-			infoToast('Fetching updated information. This may take some time if many custom nodes are installed.');
+		let updatable = [];
+		if(show_mode === ShowMode.UPDATE) {
+			updatable = await this.checkUpdate(mode);
+			if(!updatable) {
+				this.hideLoading();
+				return;
+			}
 		}
 
-		const res = await fetchData(`/customnode/getlist?mode=${mode}${skip_update}`);
+		this.showStatus(`Loading custom nodes (${mode}) ...`);
+
+		// a server that was not restarted since its update still fetches every repository without skip_update
+		const res = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (res.error) {
 			this.showError("Failed to get custom node list.");
 			this.hideLoading();
@@ -1990,6 +2141,12 @@ export class CustomNodesManager {
 		}
 		
 		const { channel, node_packs } = res.data;
+
+		for(const k of updatable) {
+			if(node_packs[k]) {
+				node_packs[k]['update-state'] = "true";
+			}
+		}
 
 		if(isElectron) {
 			delete node_packs['comfyui-manager'];
@@ -2000,7 +2157,7 @@ export class CustomNodesManager {
 		this.custom_nodes = node_packs;
 
 		if(this.channel !== 'default') {
-			this.element.querySelector(".cn-manager-channel").innerHTML = `Channel: ${this.channel} (Incomplete list)`;
+			this.element.querySelector(".cn-manager-channel").innerHTML = `Channel: ${sanitizeHTML(String(this.channel))} (Incomplete list)`;
 		}
 
 		for (const k in node_packs) {
@@ -2028,12 +2185,14 @@ export class CustomNodesManager {
 				}
 			} else if(this.show_mode == ShowMode.MISSING) {
 				hashMap = await this.getMissingNodes();
-			} else if(this.show_mode == ShowMode.ALTERNATIVES) {
-				hashMap = await this.getAlternatives();
 			} else if(this.show_mode == ShowMode.FAVORITES) {
 				hashMap = await this.getFavorites();
 			} else if(this.show_mode == ShowMode.IN_WORKFLOW) {
 				hashMap = await this.getNodepackInWorkflow();
+			} else if(this.show_mode == ShowMode.USED_IN_ANY_WORKFLOW) {
+				hashMap = await this.getUsedInAnyWorkflow();
+			} else if(this.show_mode == ShowMode.NOT_USED_IN_ANY_WORKFLOW) {
+				hashMap = await this.getNotUsedInAnyWorkflow();
 			}
 			filterItem.hashMap = hashMap;
 
@@ -2075,9 +2234,6 @@ export class CustomNodesManager {
 						}
 						if (value === ShowMode.MISSING) {
 							nodeItem['missing-node'] = "true";
-						}
-						if (typeof hashData === "object") {
-							Object.assign(nodeItem, hashData);
 						}
 					}
 				} else {
@@ -2128,6 +2284,7 @@ export class CustomNodesManager {
 
 	// ===========================================================================================
 
+	// Messages accept HTML; see createUIStateManager in common.js.
 	showSelection(msg) {
 		this.element.querySelector(".cn-manager-selection").innerHTML = msg;
 	}
@@ -2151,6 +2308,7 @@ export class CustomNodesManager {
 	}
 
 	showLoading() {
+		this.loading = true;
 		this.setDisabled(true);
 		if (this.grid) {
 			this.grid.showLoading();
@@ -2161,6 +2319,7 @@ export class CustomNodesManager {
 	}
 
 	hideLoading() {
+		this.loading = false;
 		this.setDisabled(false);
 		if (this.grid) {
 			this.grid.hideLoading();
