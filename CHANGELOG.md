@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- `--mode remote` reads the channel when the Manager is installed as a pip
+  package. On such an install every mode read the cached list, or the list
+  that comes with the package, so a nodepack that was added to the channel
+  after the package was built did not show (#3590). Remote mode now reads the
+  list from the channel and caches it, in `cm-cli` and in the server. When
+  the channel cannot be read, a message says so and the list is the one from
+  before: the cached list, else the list of the package. The other modes and
+  `network_mode = offline` are unchanged.
+
 - The legacy Model Manager finds a model in a subfolder of an extra model path.
   A model whose folder in the list has a subfolder, such as `checkpoints/SD1.5`,
   was shown as not installed when its file was in that subfolder of a folder
