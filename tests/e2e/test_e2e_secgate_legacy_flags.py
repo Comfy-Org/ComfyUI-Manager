@@ -59,6 +59,7 @@ otherwise (harness precedent: tests/e2e/test_e2e_secgate_default.py).
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import shutil
 import subprocess
@@ -203,13 +204,13 @@ comfyui_flags_h = _make_flags_server_fixture(
 
 def _post_git_url(url: str) -> requests.Response:
     return requests.post(
-        f"{BASE_URL}/v2/customnode/install/git_url", data=url, timeout=120,
+        f"{BASE_URL}/v2/customnode/install/git_url", json={"url": url}, timeout=120,
     )
 
 
 def _post_pip(packages: str) -> requests.Response:
     return requests.post(
-        f"{BASE_URL}/v2/customnode/install/pip", data=packages, timeout=60,
+        f"{BASE_URL}/v2/customnode/install/pip", json={"packages": packages}, timeout=60,
     )
 
 
@@ -507,6 +508,94 @@ class TestFlagsOffWeakLevel:
 
 
 # ===========================================================================
+# The 403 denial reason code
+#
+# A denied install returns 403 with a JSON body naming the flag that denied it
+# — `{"reason": "allow_git_url_install"}` or `{"reason": "allow_pip_install"}`
+# — so the browser can tell the user WHICH setting to change instead of
+# guessing from the endpoint it happened to call. The full
+# SECURITY_MESSAGE_FLAG_* text still goes to the terminal via `logging.error`;
+# only the flag name goes on the wire.
+#
+# Every other assertion on these endpoints tests `status_code` alone, so
+# nothing else in this file can see the body at all — these rows are the only
+# coverage the wire contract has.
+#
+# Reuses CFG-D (git=F, pip=F, sl=weak) — the config that already produces a 403
+# on both arms, so these rows add no new server boot.
+# ===========================================================================
+
+class TestDenialReasonCode:
+    """The 403 body must name WHICH flag denied — and nothing more."""
+
+    def _denial_body(self, resp):
+        """Parse the 403 body as the wire contract, with the failure message
+        carrying what was actually received."""
+        assert resp.status_code == 403, (
+            f"precondition: expected 403, got {resp.status_code}"
+        )
+        try:
+            return json.loads(resp.text)
+        except json.JSONDecodeError as exc:
+            pytest.fail(
+                "the 403 body is not JSON. Expected a JSON object carrying "
+                "the denial reason code; "
+                f"observed {resp.text!r} (len={len(resp.text)}). "
+                f"JSONDecodeError: {exc}. A 403 emitted with no `text=` leaves "
+                "the body EMPTY, and the client then has nothing to derive its "
+                "message from."
+            )
+
+    def test_t9_pip_denial_body_names_the_flag(self, comfyui_flags_d):
+        """The pip 403 body carries the reason code.
+
+        Expected: a JSON OBJECT whose `reason` is the string
+        `allow_pip_install`.
+        """
+        resp = _post_pip("text-unidecode")
+        body = self._denial_body(resp)
+
+        assert isinstance(body, dict), (
+            "the 403 body must be a JSON OBJECT (the client's guard is "
+            "`typeof data === 'object' && data !== null && typeof data.reason "
+            f"=== 'string'`); observed {type(body).__name__} {body!r}"
+        )
+        assert body.get("reason") == "allow_pip_install", (
+            "expected the pip 403 body to carry "
+            "{'reason': 'allow_pip_install'} so the client can name the "
+            f"condition the SERVER actually failed on; observed {body!r}"
+        )
+
+    def test_t9_git_url_denial_body_names_the_flag(self, comfyui_flags_d):
+        """The git_url 403 body carries its own code.
+
+        A separate node from the pip arm on purpose: the two emissions are
+        separate `return` statements, so one can be changed while the other is
+        missed.
+        """
+        resp = _post_git_url(UNKNOWN_GIT_URL)
+        body = self._denial_body(resp)
+
+        assert isinstance(body, dict), (
+            "the 403 body must be a JSON OBJECT; observed "
+            f"{type(body).__name__} {body!r}"
+        )
+        assert body.get("reason") == "allow_git_url_install", (
+            "expected the git_url 403 body to carry "
+            f"{{'reason': 'allow_git_url_install'}}; observed {body!r}"
+        )
+
+    def test_t9b_denial_body_discloses_nothing_further(self, comfyui_flags_d):
+        """Denied requests expose only the failed flag name."""
+        responses = {
+            "allow_pip_install": _post_pip("text-unidecode"),
+            "allow_git_url_install": _post_git_url(UNKNOWN_GIT_URL),
+        }
+        for reason, response in responses.items():
+            assert self._denial_body(response) == {"reason": reason}
+
+
+# ===========================================================================
 # CFG-E: git=T, pip=T, sl=weak, nm=public — Q1 guard
 # ===========================================================================
 
@@ -537,7 +626,7 @@ class TestUnknownPipStaysBlocked:
 # ===========================================================================
 
 def _batch_op_item(ui_id: str) -> dict:
-    """Item for middle-gated batch ops (fix/uninstall/update). The GATE
+    """Item for middle-gated batch ops (uninstall/update). The GATE
     check precedes node resolution, so a placeholder spec is sufficient:
     the queue worker's later failure on the nonexistent node is irrelevant
     to the synchronous gate observable (the response's failed list)."""
@@ -557,10 +646,9 @@ class _LegacyGuardRows:
     flags_label = ""
 
     def _assert_sc25a(self):
-        """SC-25A: legacy middle-gated ops (fix/uninstall/update) stay
+        """SC-25A: legacy middle-gated ops (uninstall/update) stay
         allowed at sl=normal local for this flag combination."""
         payload = {
-            "fix": [_batch_op_item(f"sc25a-fix-{self.flags_label}")],
             "uninstall": [_batch_op_item(f"sc25a-unin-{self.flags_label}")],
             "update": [_batch_op_item(f"sc25a-upd-{self.flags_label}")],
         }
