@@ -36,6 +36,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The legacy Model Manager finds a model in a subfolder of an extra model path.
+  A model whose folder in the list has a subfolder, such as `checkpoints/SD1.5`,
+  was shown as not installed when its file was in that subfolder of a folder
+  that `extra_model_paths.yaml` adds (#1844). The Model Manager now also asks
+  ComfyUI where the file is. ComfyUI looks in every folder it has for the first
+  part of the path, the extra ones included, so the model is shown as
+  installed. A model that was shown as installed before still is.
+
 - A download through aria2 works again, and one that fails is reported as
   failed. With `COMFYUI_MANAGER_ARIA2_SERVER` set, the install of a registry
   nodepack or of a model failed with `No module named 'manager_core'` (#3064,
