@@ -44,6 +44,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- aria2 does not download a file that is already there. With aria2 as the
+  downloader, an install of a model whose file was already in its folder
+  downloaded the model once more. aria2 saved the download next to the file
+  under another name (`<name>.1.<ext>`), and the install was reported as
+  done. Nothing is downloaded now and the file that is there is kept, as with
+  an install without aria2. A part of a file that aria2 keeps a control file
+  for (`<name>.aria2`) is still continued.
+
 - `--mode remote` reads the channel when the Manager is installed as a pip
   package. On such an install every mode read the cached list, or the list
   that comes with the package, so a nodepack that was added to the channel
