@@ -66,10 +66,13 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   nodepack or of a model failed with `No module named 'manager_core'` (#3064,
   #3246). The download goes through aria2 again. The install waits for a
   download that aria2 has queued, and fails with the error of aria2 when
-  aria2 fails the download. It also fails when the file is not where ComfyUI
-  reads it, as when aria2 does not see the ComfyUI folder as `/`
+  aria2 fails the download, or when the download is paused or removed in
+  aria2 before it is complete. It also fails when the file is not where
+  ComfyUI reads it, as when aria2 does not see the ComfyUI folder as `/`
   (`docs/en/use_aria2.md`): the terminal names the folder that aria2 wrote
-  to.
+  to. When the download of the archive of a registry nodepack fails, the
+  part that was downloaded and the control file of aria2 no longer stay in
+  `custom_nodes`.
 
 - A conflict in the legacy Custom Nodes Manager counts only enabled
   nodepacks. The Nodes column counted a conflict for every node name that

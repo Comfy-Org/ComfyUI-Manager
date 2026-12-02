@@ -2,10 +2,12 @@
 file is at <model_dir>/<filename> on this machine, and raises otherwise."""
 import os
 import time
+import types
 
 import pytest
 
 from _install_flags_testutil import import_context
+from test_snapshot_restore_pins import core  # noqa: F401
 
 posix_folder = pytest.mark.skipif(os.name == 'nt', reason='the folder that aria2 gets is a POSIX path')
 
@@ -78,6 +80,13 @@ def test_a_download_that_aria2_fails_raises_with_its_message(md, tmp_path, monke
         install(md, tmp_path, monkeypatch, fake)
 
 
+@pytest.mark.parametrize('status', ['paused', 'removed'])
+def test_a_download_that_was_stopped_with_a_part_of_the_file_there_raises(md, tmp_path, monkeypatch, status):
+    os.makedirs(os.path.dirname(local(tmp_path))); open(local(tmp_path), 'wb').close()
+    with pytest.raises(Exception, match=status):
+        install(md, tmp_path, monkeypatch, FakeAria2(FakeDownload(['active', status])))
+
+
 def test_a_file_that_aria2_saved_elsewhere_raises(md, tmp_path, monkeypatch):
     fake = FakeAria2(FakeDownload(['complete']))          # complete, but not through a mount of this models folder
     with pytest.raises(Exception, match='y.safetensors'):
@@ -108,6 +117,30 @@ def test_a_finished_earlier_download_whose_file_is_there_is_reused(md, tmp_path,
     fake = FakeAria2(FakeDownload(['complete']), existing=[old])
     install(md, tmp_path, monkeypatch, fake)
     assert fake.added == []
+
+
+@posix_folder
+def test_an_earlier_download_that_is_still_queued_is_waited_for(md, tmp_path, monkeypatch):
+    old = FakeDownload(['waiting', 'active', 'complete'], local_file=local(tmp_path), target='/models/checkpoints/y.safetensors')
+    fake = FakeAria2(FakeDownload(['complete']), existing=[old])
+    install(md, tmp_path, monkeypatch, fake)
+    assert fake.added == [] and os.path.exists(local(tmp_path))
+
+
+def test_a_nodepack_archive_whose_download_fails_leaves_no_file(core, md, tmp_path, monkeypatch):  # noqa: F811
+    class Aria2ThatFailsHalfway(FakeAria2):
+        def add(self, url, options):
+            for name in (options['out'], options['out'] + '.aria2'):
+                (tmp_path / name).touch()
+            return super().add(url, options)
+
+    monkeypatch.setattr(md, 'aria2', Aria2ThatFailsHalfway(FakeDownload(['error'], error_message='the speed was too low')))
+    version = types.SimpleNamespace(version='1.0.0', download_url='https://example.invalid/fixture.zip')
+
+    with pytest.raises(Exception, match='the speed was too low'):
+        core.UnifiedManager()._cnr_install('fixture', version)
+
+    assert os.listdir(tmp_path) == []
 
 
 def dir_given_to_aria2(md, monkeypatch, model_dir):
