@@ -218,6 +218,7 @@
 
 .cn-manager-grid .cn-pack-conflicts {
 	color: orange;
+	white-space: normal;
 }
 
 .cn-popover {
