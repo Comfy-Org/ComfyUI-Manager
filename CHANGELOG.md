@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The Model Manager finds a model in a subfolder of an extra model path
+
+A model whose folder in the list has a subfolder, such as `checkpoints/SD1.5`,
+was shown as not installed when its file was in that subfolder of a folder
+that `extra_model_paths.yaml` adds (#1844). The Model Manager now also asks
+ComfyUI where the file is. ComfyUI looks in every folder it has for the first
+part of the path, the extra ones included, so the model is shown as installed.
+A model that was shown as installed before still is.
+
 ### A conflict in the Custom Nodes Manager counts only enabled nodepacks
 
 The Nodes column of the Custom Nodes Manager counted a conflict for every
