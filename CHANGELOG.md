@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The log file keeps the traceback of `logging.exception`
+
+A record logged with its exception, by `logging.exception` or
+`exc_info=True`, reached the log file, `comfyui.log` in the user directory,
+as its message alone: `Failed to prepare ...: [Errno 13] Permission denied`,
+with no traceback and no file or line that raised it, while the console
+showed the traceback. The log file now has the traceback after the message,
+and the stack of a record logged with `stack_info=True`, as a `Formatter`
+writes them.
+
 ### A download through aria2 that fails is reported as failed
 
 With `COMFYUI_MANAGER_ARIA2_SERVER` set, the Manager did not look at what
