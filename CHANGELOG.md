@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### A conflict in the Custom Nodes Manager counts only enabled nodepacks
+
+The Nodes column of the Custom Nodes Manager counted a conflict for every
+node name that another nodepack in the list also has, whether that nodepack
+is installed or not. An enabled nodepack showed `N conflicts` for nodepacks
+that are disabled or not installed, which ComfyUI does not load (#3092,
+#3273). A conflict now counts only another enabled nodepack. An enabled
+nodepack shows `N conflicts`, and its node list says
+`Conflict with enabled packs`. A disabled or not installed nodepack shows
+`N potential conflicts` for the enabled nodepacks it would conflict with, and
+its node list says `Potential conflict if installed/enabled with`. In the
+Nodes column `N potential conflicts` takes two lines. Two nodepacks that are
+both not enabled show nothing for each other.
+
 ### An install without a version enables a disabled registry nodepack, and an enable request fails for one the registry data does not list
 
 An install without a version did not see a registry nodepack that was
