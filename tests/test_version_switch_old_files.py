@@ -1,4 +1,5 @@
 import ast
+import importlib.util
 import json
 import logging
 import os
@@ -415,6 +416,27 @@ def test_reserved_switch_that_fails_leaves_no_archive(switch, tmp_path):
         switch('fixture', 'https://example.invalid/fixture.zip', str(old), str(new), False, str(custom_nodes), 'NodeVersionStatusActive')
 
     assert archives(custom_nodes) == []
+
+
+def test_reserved_switch_whose_download_fails_leaves_no_archive(monkeypatch, tmp_path):
+    custom_nodes = tmp_path / 'custom_nodes'
+    old, new = old_version(custom_nodes, 'fixture@1_0_0'), custom_nodes / 'fixture@2_0_0'
+
+    def download(url, directory, name):
+        for part in (name, name + '.aria2'):
+            (custom_nodes / part).write_text('a part of the archive')
+        raise Exception('the download failed')
+
+    spec = importlib.util.spec_from_file_location('_manager_downloader_under_test', GLOB_DIR / 'manager_downloader.py')
+    downloader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(downloader)
+    downloader.download_url = download
+    switch = startup_functions(lambda name, module: monkeypatch.setitem(sys.modules, name, module), manager_downloader=downloader)['execute_lazy_cnr_switch']
+
+    with pytest.raises(Exception, match='the download failed'):
+        switch('fixture', 'https://example.invalid/fixture.zip', str(old), str(new), False, str(custom_nodes), 'NodeVersionStatusActive')
+
+    assert sorted(os.listdir(custom_nodes)) == ['fixture@1_0_0', 'removed.py']
 
 
 def test_switch_at_once_that_fails_leaves_no_archive(tmp_path):

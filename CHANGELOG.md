@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A download through aria2 that fails is reported as failed
+
+With `COMFYUI_MANAGER_ARIA2_SERVER` set, the Manager did not look at what
+aria2 did with a download. A model was reported as installed when aria2 had
+failed the download, or had saved the file in a folder that ComfyUI does not
+read. A download that aria2 had queued behind others was not waited for: a
+model was reported as installed before its file was there, and the install of
+a registry nodepack failed with `Failed to extract archive`. An install now
+waits for a download that aria2 has queued, and fails with the error of aria2
+when aria2 fails the download, or when the download is paused or removed in
+aria2 before it is complete. It also fails when the file is not where
+ComfyUI reads it, as when aria2 does not see the ComfyUI folder as `/`
+(`docs/en/use_aria2.md`): the terminal names the folder that aria2 wrote to.
+When the download of the archive of a registry nodepack fails, the part that
+was downloaded and the control file of aria2 no longer stay in `custom_nodes`.
+
 ### A nodepack that two node mappings name shows all its nodes, and the list is drawn
 
 Two node mappings can name one nodepack, one by its id or git URL and one by

@@ -1325,7 +1325,11 @@ class UnifiedManager:
         if os.path.exists(install_path):
             return result.fail(f'Install path already exists: {install_path}')
 
-        manager_downloader.download_url(node_info.download_url, get_default_custom_nodes_path(), archive_name)
+        try:
+            manager_downloader.download_url(node_info.download_url, get_default_custom_nodes_path(), archive_name)
+        except Exception:
+            manager_downloader.remove_failed_download(get_default_custom_nodes_path(), archive_name)
+            raise
         os.makedirs(install_path, exist_ok=True)
         try:
             extracted = manager_util.extract_package_as_zip(download_path, install_path)
