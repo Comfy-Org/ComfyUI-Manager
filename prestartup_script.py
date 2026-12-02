@@ -765,7 +765,11 @@ def execute_lazy_cnr_switch(target, zip_url, from_path, to_path, no_deps, custom
     # 1. download
     archive_name = f"CNR_temp_{str(uuid.uuid4())}.zip"  # should be unpredictable name - security precaution
     download_path = os.path.join(custom_nodes_path, archive_name)
-    manager_downloader.download_url(zip_url, custom_nodes_path, archive_name)
+    try:
+        manager_downloader.download_url(zip_url, custom_nodes_path, archive_name)
+    except Exception:
+        manager_downloader.remove_failed_download(custom_nodes_path, archive_name)
+        raise
 
     try:
         extracted = manager_util.switch_package_files(download_path, from_path)
