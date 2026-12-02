@@ -137,6 +137,7 @@ def test_enabled_version_of_the_registry_is_disabled_before_the_clone_of_a_snaps
     registered = {'id': 'fixture', 'repository': REPO_URL, 'publisher': {'name': 'owner'}}
     manager.repo_cnr_map[REPO_URL] = manager.cnr_map['fixture'] = registered
     manager.get_custom_nodes.return_value = {'fixture': {'repository': REPO_URL}} if in_node_list else {}
+    (tmp_path / 'fixture').mkdir()
     manager.active_nodes['fixture'] = ('1.0.0', str(tmp_path / 'fixture'))
 
     assert summary(cnr_custom_nodes=None, **pinned(REPO_URL)) == ['[ INSTALLED ] fixture']
@@ -171,6 +172,7 @@ def test_pack_saved_at_a_version_of_the_registry_with_its_clone_disabled_is_rest
 
 def test_clone_that_is_enabled_is_left_to_the_install_of_the_version_that_the_snapshot_names(manager, summary, steps, tmp_path):  # noqa: F811
     manager.repo_cnr_map[REPO_URL] = manager.cnr_map['fixture'] = {'id': 'fixture', 'repository': REPO_URL, 'publisher': {'name': 'owner'}}
+    (tmp_path / 'fixture').mkdir()
     manager.active_nodes['fixture'] = ('nightly', str(tmp_path / 'fixture'))
 
     assert summary(cnr_custom_nodes={'fixture': '1.0.0'}, git_custom_nodes={REPO_URL: {'hash': COMMIT, 'disabled': True}}) == ['[ INSTALLED ] fixture@1.0.0']
@@ -180,10 +182,11 @@ def test_clone_that_is_enabled_is_left_to_the_install_of_the_version_that_the_sn
 @pytest.mark.parametrize('failure, lines, done', [
     ('the registry does not have it', [f'[  CHECKOUT ] fixture@{COMMIT}', '[  FAILED   ] fixture@1.0.0'], []),
     ('its download fails', [f'[  CHECKOUT ] fixture@{COMMIT}', '[  FAILED   ] fixture@1.0.0'], ['disable fixture', 'enable fixture@nightly']),
-    ('its download fails after another version was enabled', [f'[  CHECKOUT ] fixture@{COMMIT}', '[  FAILED   ] fixture@1.0.0'], ['disable fixture', 'enable fixture@cnr', 'enable fixture@nightly']),
+    ('its download fails after another version was enabled', [f'[  CHECKOUT ] fixture@{COMMIT}', '[  FAILED   ] fixture@1.0.0'], ['enable fixture@cnr', 'disable fixture', 'enable fixture@nightly']),
 ], ids=['the registry does not have it', 'its download fails', 'its download fails after another version was enabled'])
 def test_clone_of_the_snapshot_is_restored_when_the_version_that_the_snapshot_names_cannot_be_installed(core, manager, summary, steps, monkeypatch, tmp_path, failure, lines, done):  # noqa: F811
     manager.repo_cnr_map[REPO_URL] = manager.cnr_map['fixture'] = {'id': 'fixture', 'repository': REPO_URL, 'publisher': {'name': 'owner'}}
+    (tmp_path / 'fixture').mkdir()
     manager.active_nodes['fixture'] = ('nightly', str(tmp_path / 'fixture'))
 
     def disable(name, is_unknown):
@@ -194,6 +197,7 @@ def test_clone_of_the_snapshot_is_restored_when_the_version_that_the_snapshot_na
     def enable(name, version):
         steps.append('enable %s@%s' % (name, version))
         if version == 'cnr':
+            disable(name, False)
             manager.active_nodes[name] = ('2.0.0', manager.cnr_inactive_nodes[name].pop('2.0.0'))
         return core.ManagedResult('enable').with_target(str(tmp_path / name))
 
@@ -492,6 +496,39 @@ def test_checkout_that_fails_is_reported_as_failed(manager, summary, tmp_path, i
     installed(manager, tmp_path)
 
     assert summary(**pinned(REPO_URL)) == [f'[  FAILED   ] fixture@{COMMIT}']
+
+
+@pytest.mark.parametrize('installed, lines, done', [
+    (registry_git_pack, ['[  DISABLED ] fixture'], ['disable fixture']),
+    (unknown_git_pack, ['[  DISABLED ] fixture'], ['disable fixture']),
+    (disabled_registry_git_pack, [], []),
+    (disabled_unknown_git_pack, [], []),
+    (lambda unified_manager, path: in_registry(unified_manager), [], []),
+    (lambda unified_manager, path: None, [], []),
+], ids=['registry_git_pack', 'unknown_git_pack', 'disabled_registry_git_pack', 'disabled_unknown_git_pack',
+        'registry_git_pack_that_is_not_installed', 'unknown_git_pack_that_is_not_installed'])
+def test_git_pack_that_the_snapshot_lists_as_disabled_is_restored_as_disabled(manager, summary, steps, tmp_path, installed, lines, done):  # noqa: F811
+    """Enabled, it is disabled; disabled, it is left as it is; not installed, it is not cloned."""
+    installed(manager, tmp_path)
+
+    assert summary(git_custom_nodes={REPO_URL: {'hash': COMMIT, 'disabled': True}}) == lines
+    assert steps == done
+
+
+@pytest.mark.parametrize('read_first', ['nodes', 'more_nodes'], ids=['enabled_clone_read_first', 'disabled_clone_read_first'])
+def test_snapshot_lists_a_repository_as_enabled_when_one_of_its_two_clones_is_enabled(core, manager, monkeypatch, tmp_path, read_first):  # noqa: F811
+    """Both clones have the URL that names the entry: the enabled one is what a restore brings back."""
+    enabled, disabled = tmp_path / 'nodes/fixture', tmp_path / 'more_nodes/.disabled/fixture'
+    repository(enabled)
+    subprocess.run(['git', 'checkout', '-q', repository(disabled)[0]], cwd=disabled, check=True)
+    for clone in (enabled, disabled):
+        subprocess.run(['git', 'remote', 'add', 'origin', REPO_URL], cwd=clone, check=True)
+    folders = sorted(['nodes', 'more_nodes'], key=lambda name: name != read_first)
+    monkeypatch.setattr(core, 'get_custom_nodes_paths', lambda: [str(tmp_path / name) for name in folders])
+
+    saved = asyncio.run(core.get_current_snapshot(custom_nodes_only=True))['git_custom_nodes']
+
+    assert saved == {REPO_URL: {'hash': head(enabled), 'disabled': False}}
 
 
 def test_pack_that_fails_at_two_steps_is_listed_once(core, manager, summary, answer, tmp_path):  # noqa: F811
