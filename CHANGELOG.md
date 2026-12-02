@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### aria2 does not download a file that is already there
+
+With aria2 as the downloader, an install of a model whose file was already in
+its folder downloaded the model once more. aria2 saved the download next to
+the file under another name (`<name>.1.<ext>`), and the install was reported
+as done. Nothing is downloaded now and the file that is there is kept, as
+with an install without aria2. A part of a file that aria2 keeps a control
+file for (`<name>.aria2`) is still continued.
+
 ### An aria2 on the same machine can be the downloader
 
 With aria2 as the downloader, the Manager asks aria2 to save a file into
