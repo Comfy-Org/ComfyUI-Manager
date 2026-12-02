@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- An aria2 on the same machine can be the downloader. With aria2 as the
+  downloader, the Manager asks aria2 to save a file into `/models/...` or
+  `/custom_nodes`, which is where the container of `docs/en/use_aria2.md`
+  sees the folders of ComfyUI. An aria2 that runs on the same machine without
+  a container cannot write there, and its downloads failed (#2999). With
+  `COMFYUI_MANAGER_ARIA2_SAME_PATHS=true` the Manager gives aria2 each folder
+  as ComfyUI sees it. Without the variable nothing changes.
+
 - `dependency_management = off` turns off the changes that the Manager makes
   to Python packages on its own. On a Python that cannot be changed, such as
   one of Nix, Guix or a distribution, the Manager ran pip at every start and

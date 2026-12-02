@@ -7,6 +7,8 @@ import pytest
 
 from _install_flags_testutil import import_context
 
+posix_folder = pytest.mark.skipif(os.name == 'nt', reason='the folder that aria2 gets is a POSIX path')
+
 
 class FakeDownload:
     def __init__(self, statuses, local_file=None, error_message=None, target=None):
@@ -57,6 +59,7 @@ def md(tmp_path, monkeypatch):
     from comfyui_manager.common import context, manager_downloader
     monkeypatch.setattr(context, 'comfy_path', str(tmp_path))
     monkeypatch.setattr(time, 'sleep', lambda s: None)
+    monkeypatch.delenv('COMFYUI_MANAGER_ARIA2_SAME_PATHS', raising=False)
     return manager_downloader
 
 
@@ -81,6 +84,7 @@ def test_a_file_that_aria2_saved_elsewhere_raises(md, tmp_path, monkeypatch):
         install(md, tmp_path, monkeypatch, fake)
 
 
+@posix_folder
 def test_a_queued_download_is_waited_for(md, tmp_path, monkeypatch):
     download = FakeDownload(['waiting', 'active', 'complete'], local_file=local(tmp_path))
     fake = FakeAria2(download)
@@ -89,6 +93,7 @@ def test_a_queued_download_is_waited_for(md, tmp_path, monkeypatch):
     assert fake.added == [{'dir': '/models/checkpoints', 'out': 'y.safetensors'}]
 
 
+@posix_folder
 def test_a_failed_earlier_download_is_not_reused(md, tmp_path, monkeypatch):
     old = FakeDownload(['error'], target='/models/checkpoints/y.safetensors')
     fake = FakeAria2(FakeDownload(['complete'], local_file=local(tmp_path)), existing=[old])
@@ -96,9 +101,35 @@ def test_a_failed_earlier_download_is_not_reused(md, tmp_path, monkeypatch):
     assert len(fake.added) == 1
 
 
+@posix_folder
 def test_a_finished_earlier_download_whose_file_is_there_is_reused(md, tmp_path, monkeypatch):
     os.makedirs(os.path.dirname(local(tmp_path))); open(local(tmp_path), 'wb').close()
     old = FakeDownload(['complete'], target='/models/checkpoints/y.safetensors')
     fake = FakeAria2(FakeDownload(['complete']), existing=[old])
     install(md, tmp_path, monkeypatch, fake)
     assert fake.added == []
+
+
+def dir_given_to_aria2(md, monkeypatch, model_dir):
+    fake = FakeAria2(FakeDownload(['complete'], local_file=os.path.join(model_dir, 'y.safetensors')))
+    monkeypatch.setattr(md, 'aria2', fake)
+    md.download_url('https://huggingface.co/x/y.safetensors', model_dir, 'y.safetensors')
+    return fake.added[0]['dir']
+
+
+@posix_folder
+@pytest.mark.parametrize('setting', [None, 'false'])
+def test_by_default_aria2_gets_the_comfyui_folder_as_its_root(md, tmp_path, tmp_path_factory, monkeypatch, setting):
+    if setting is not None:
+        monkeypatch.setenv('COMFYUI_MANAGER_ARIA2_SAME_PATHS', setting)
+    outside = str(tmp_path_factory.mktemp('outside') / 'checkpoints')
+    assert dir_given_to_aria2(md, monkeypatch, str(tmp_path / 'models' / 'checkpoints')) == '/models/checkpoints'
+    assert dir_given_to_aria2(md, monkeypatch, str(tmp_path / 'custom_nodes')) == '/custom_nodes'
+    assert dir_given_to_aria2(md, monkeypatch, outside) == outside
+
+
+def test_with_same_paths_aria2_gets_each_folder_as_it_is(md, tmp_path, tmp_path_factory, monkeypatch):
+    monkeypatch.setenv('COMFYUI_MANAGER_ARIA2_SAME_PATHS', 'true')
+    for model_dir in (str(tmp_path / 'models' / 'checkpoints'), str(tmp_path / 'custom_nodes'),
+                      str(tmp_path_factory.mktemp('outside') / 'checkpoints')):
+        assert dir_given_to_aria2(md, monkeypatch, model_dir) == model_dir
