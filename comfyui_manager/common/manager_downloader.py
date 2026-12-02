@@ -117,11 +117,19 @@ def aria2_download_url(model_url: str, model_dir: str, filename: str):
                 time.sleep(1)
                 download.update()
 
-    if download.has_failed:
-        raise Exception(f"aria2 failed to download '{model_url}' into '{download_dir}': {download.error_message}")
+    if not download.is_complete:
+        raise Exception(f"aria2 failed to download '{model_url}' into '{download_dir}': {download.error_message or download.status}")
     if not os.path.exists(local_path):
         raise Exception(f"aria2 saved '{filename}' into its '{download_dir}', but the file is not at '{local_path}'. "
                         "See docs/en/use_aria2.md for where aria2 must see the folders of ComfyUI.")
+
+
+def remove_failed_download(model_dir: str, filename: str):
+    for name in (filename, filename + '.aria2'):
+        try:
+            os.remove(os.path.join(model_dir, name))
+        except OSError:
+            pass
 
 
 def download_url_with_agent(url, save_path):
