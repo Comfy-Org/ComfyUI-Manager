@@ -1203,8 +1203,10 @@ def check_model_installed(json_obj):
                     filename = item['filename']
 
                 fullpath = os.path.join(folder_paths.models_dir, item['save_path'], filename)
+                subpath = os.path.join(item['save_path'].partition('/')[2], filename)
+                found = os.path.exists(fullpath) or folder_paths.get_full_path(model_dir_name, subpath)
 
-                item['installed'] = 'True' if os.path.exists(fullpath) else 'False'
+                item['installed'] = 'True' if found else 'False'
 
     with concurrent.futures.ThreadPoolExecutor(8) as executor:
         for item in json_obj['models']:
