@@ -38,3 +38,13 @@ services:
       options:
         max-size: 1m
 ```
+
+## aria2 on the same machine, without a container
+
+The Manager asks aria2 to save a file into `/models/...` or `/custom_nodes`. The container above sees the `models` and `custom_nodes` folders of ComfyUI there, through its volumes.
+
+An aria2 that runs on the same machine as ComfyUI, without a container, sees these folders where ComfyUI sees them. For it, set one more variable. The Manager then gives aria2 each folder as it is.
+
+```bash
+export COMFYUI_MANAGER_ARIA2_SAME_PATHS=true
+```

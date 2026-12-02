@@ -82,14 +82,11 @@ def aria2_download_url(model_url: str, model_dir: str, filename: str):
 
     local_path = os.path.join(model_dir, filename)
 
-    # In Docker, aria2 runs in a separate container and can only access
-    # container-relative mount paths (e.g. /models, /custom_nodes), not host
-    # absolute paths. Outside Docker, use the full absolute path directly.
-    in_docker = os.path.exists('/.dockerenv') or os.environ.get('COMFYUI_ARIA2_CONTAINER_PATHS', '').lower() == 'true'
+    same_paths = os.environ.get('COMFYUI_MANAGER_ARIA2_SAME_PATHS', '').lower() == 'true'
 
-    if in_docker and model_dir.startswith(core.comfy_path):
+    if not same_paths and model_dir.startswith(core.comfy_path):
         rel = model_dir[len(core.comfy_path):]
-        download_dir = rel if rel.startswith('/') else '/' + rel
+        download_dir = rel if rel.startswith('/') else os.path.join('/models', rel)
     elif os.path.isabs(model_dir):
         download_dir = model_dir
     else:
@@ -121,7 +118,7 @@ def aria2_download_url(model_url: str, model_dir: str, filename: str):
         raise Exception(f"aria2 failed to download '{model_url}' into '{download_dir}': {download.error_message or download.status}")
     if not os.path.exists(local_path):
         raise Exception(f"aria2 saved '{filename}' into its '{download_dir}', but the file is not at '{local_path}'. "
-                        "aria2 must see the ComfyUI folder as '/' (see docs/en/use_aria2.md).")
+                        "See docs/en/use_aria2.md for where aria2 must see the folders of ComfyUI.")
 
 
 def remove_failed_download(model_dir: str, filename: str):
