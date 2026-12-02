@@ -89,7 +89,7 @@ def aria2_download_url(model_url: str, model_dir: str, filename: str):
 
     if not same_paths and model_dir.startswith(context.comfy_path):
         rel = model_dir[len(context.comfy_path):]
-        download_dir = rel if rel.startswith('/') else '/' + rel
+        download_dir = rel if rel.startswith('/') else os.path.join('/models', rel)
     elif os.path.isabs(model_dir):
         download_dir = model_dir
     else:

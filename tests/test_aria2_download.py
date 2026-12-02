@@ -150,14 +150,13 @@ def dir_given_to_aria2(md, monkeypatch, model_dir):
     return fake.added[0]['dir']
 
 
-@posix_folder
 @pytest.mark.parametrize('setting', [None, 'false'])
 def test_by_default_aria2_gets_the_comfyui_folder_as_its_root(md, tmp_path, tmp_path_factory, monkeypatch, setting):
     if setting is not None:
         monkeypatch.setenv('COMFYUI_MANAGER_ARIA2_SAME_PATHS', setting)
     outside = str(tmp_path_factory.mktemp('outside') / 'checkpoints')
-    assert dir_given_to_aria2(md, monkeypatch, str(tmp_path / 'models' / 'checkpoints')) == '/models/checkpoints'
-    assert dir_given_to_aria2(md, monkeypatch, str(tmp_path / 'custom_nodes')) == '/custom_nodes'
+    assert dir_given_to_aria2(md, monkeypatch, str(tmp_path / 'models' / 'checkpoints')) == os.sep + os.path.join('models', 'checkpoints')
+    assert dir_given_to_aria2(md, monkeypatch, str(tmp_path / 'custom_nodes')) == os.sep + 'custom_nodes'
     assert dir_given_to_aria2(md, monkeypatch, outside) == outside
 
 
