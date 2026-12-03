@@ -302,3 +302,16 @@ command(scope, 'restore_dependencies')
 lines = lambda: ([line.replace(folder, '{folder}') for line in said() if line.startswith('Restoring')]
                  + [os.path.basename(call.args[1]) for call in manager.execute_install_script.call_args_list])
 ''') == ['Restoring [1/1]: {folder}' + os.sep + 'a-pack', 'a-pack']
+
+
+def test_a_list_of_a_refused_channel_says_why_and_fails():
+    assert said('''
+async def refused(channel, mode):
+    raise core.InvalidChannel('/srv/channel', 'the reason [of it]')
+manager.get_custom_nodes = refused
+scope, lines = cm_cli('show_list')
+try:
+    scope['show_list']('all')
+except typer.Exit as stop:
+    scope['print'](f'exit {stop.exit_code}')
+''') == ['ERROR: the reason [of it]', 'exit 1']

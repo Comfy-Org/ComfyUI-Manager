@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### A folder can be a channel of a private network
+
+With `network_mode = private`, a line of `channels.list` can name a folder,
+such as `private::\\NAS\comfy\channel` or `private::/srv/comfy/channel`. Such a
+line was refused with `An invalid channel was used`: the channel was in the
+Channel menu, and its list did not load. The folder is now read as a channel,
+so a closed network needs no web server for its own `custom-node-list.json`.
+Only a folder that is written in `channels.list` is a channel, and only on a
+private network. A folder that a request names, or that only `channel_url` of
+`config.ini` names, is refused as before.
+
+With another `network_mode` the folder is refused, and the refusal names the
+channel as `channels.list` names it and the setting that it needs, not the
+folder. The Custom Nodes Manager shows it in place of
+`Failed to get custom node list.`, an install from that channel reports it,
+`cm-cli show` prints it in place of a traceback, and the start logs it as a
+warning. A refused channel no longer stops the tasks of the start with a
+traceback. For a channel that `channels.list` does not have, the Custom Nodes
+Manager, `cm-cli` and an install say that a channel has to be in
+`channels.list`, without its URL or folder.
+
 ### A list request without `mode` is answered
 
 `GET /customnode/getlist`, `/customnode/getmappings` and

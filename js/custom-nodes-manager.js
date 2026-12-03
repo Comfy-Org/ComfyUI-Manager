@@ -2164,7 +2164,7 @@ export class CustomNodesManager {
 		// a server that was not restarted since its update still fetches every repository without skip_update
 		const res = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (res.error) {
-			this.showError("Failed to get custom node list.");
+			this.showError(res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get custom node list.");
 			this.hideLoading();
 			return;
 		}
