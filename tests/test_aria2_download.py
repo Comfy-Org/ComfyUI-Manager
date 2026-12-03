@@ -82,7 +82,7 @@ def test_a_download_that_aria2_fails_raises_with_its_message(md, tmp_path, monke
 
 @pytest.mark.parametrize('status', ['paused', 'removed'])
 def test_a_download_that_was_stopped_with_a_part_of_the_file_there_raises(md, tmp_path, monkeypatch, status):
-    os.makedirs(os.path.dirname(local(tmp_path))); open(local(tmp_path), 'wb').close()
+    os.makedirs(os.path.dirname(local(tmp_path))); open(local(tmp_path), 'wb').close(); open(local(tmp_path) + '.aria2', 'wb').close()
     with pytest.raises(Exception, match=status):
         install(md, tmp_path, monkeypatch, FakeAria2(FakeDownload(['active', status])))
 
@@ -105,7 +105,7 @@ def test_a_queued_download_is_waited_for(md, tmp_path, monkeypatch):
 @posix_folder
 def test_a_failed_earlier_download_is_not_reused(md, tmp_path, monkeypatch):
     old = FakeDownload(['error'], target='/models/checkpoints/y.safetensors')
-    fake = FakeAria2(FakeDownload(['complete'], local_file=local(tmp_path)), existing=[old])
+    fake = FakeAria2(FakeDownload(['active', 'complete'], local_file=local(tmp_path)), existing=[old])
     install(md, tmp_path, monkeypatch, fake)
     assert len(fake.added) == 1
 
@@ -127,6 +127,20 @@ def test_an_earlier_download_that_is_still_queued_is_waited_for(md, tmp_path, mo
     assert fake.added == [] and os.path.exists(local(tmp_path))
 
 
+def test_a_file_that_is_already_there_is_not_downloaded_again(md, tmp_path, monkeypatch):
+    os.makedirs(os.path.dirname(local(tmp_path))); open(local(tmp_path), 'wb').close()
+    fake = FakeAria2(FakeDownload(['complete']))
+    install(md, tmp_path, monkeypatch, fake)
+    assert fake.added == []
+
+
+def test_a_part_that_aria2_has_a_control_file_for_is_downloaded(md, tmp_path, monkeypatch):
+    os.makedirs(os.path.dirname(local(tmp_path))); open(local(tmp_path), 'wb').close(); open(local(tmp_path) + '.aria2', 'wb').close()
+    fake = FakeAria2(FakeDownload(['complete']))
+    install(md, tmp_path, monkeypatch, fake)
+    assert len(fake.added) == 1
+
+
 def test_a_nodepack_archive_whose_download_fails_leaves_no_file(core, md, tmp_path, monkeypatch):  # noqa: F811
     class Aria2ThatFailsHalfway(FakeAria2):
         def add(self, url, options):
@@ -144,7 +158,7 @@ def test_a_nodepack_archive_whose_download_fails_leaves_no_file(core, md, tmp_pa
 
 
 def dir_given_to_aria2(md, monkeypatch, model_dir):
-    fake = FakeAria2(FakeDownload(['complete'], local_file=os.path.join(model_dir, 'y.safetensors')))
+    fake = FakeAria2(FakeDownload(['active', 'complete'], local_file=os.path.join(model_dir, 'y.safetensors')))
     monkeypatch.setattr(md, 'aria2', fake)
     md.download_url('https://huggingface.co/x/y.safetensors', model_dir, 'y.safetensors')
     return fake.added[0]['dir']
