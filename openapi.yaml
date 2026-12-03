@@ -191,19 +191,48 @@ paths:
                 description: Mapping of node packages to node classes
 
   /customnode/fetch_updates:
-    get:
-      summary: Check for updates
-      description: Fetches updates for custom nodes
-      parameters:
-        - $ref: '#/components/parameters/modeParam'
+    post:
+      summary: Check for updates (deprecated)
+      deprecated: true
+      description: No longer fetches. A check for updates is asked for with `/customnode/check_update`.
+      responses:
+        '400':
+          description: Content-Type is not application/json
+        '410':
+          description: The endpoint is gone
+          
+  /customnode/check_update:
+    post:
+      summary: Check the git custom nodes for updates
+      description: >-
+        Starts a check in the background that fetches the repositories of the enabled git custom nodes of the list,
+        and answers at once. The check reports by the websocket event `cm-check-update`:
+        `{status: "in_progress", done_count, total_count}` after each repository, and at the end
+        `{status: "done", updatable, ui_ids}` with the keys of the custom nodes that have an update (`null` when
+        the check failed) and the `ui_id` of every request that this result answers. While a check runs, no second one is started: the custom nodes
+        of this request that the check does not have are added to it, so `total_count` can grow, and its result
+        answers this request too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, ui_id]
+              properties:
+                mode:
+                  type: string
+                  enum: [cache, local, remote]
+                  description: Source mode of the node list
+                ui_id:
+                  type: string
+                  description: Chosen by the client. The `done` event of the check that answers this request names it.
       responses:
         '200':
-          description: No updates available
-        '201':
-          description: Updates found
+          description: The check runs
         '400':
-          description: Error occurred
-          
+          description: Content-Type is not application/json
+
   /customnode/installed:
     get:
       summary: Get installed custom nodes
@@ -233,7 +262,8 @@ paths:
         - $ref: '#/components/parameters/modeParam'
         - name: skip_update
           in: query
-          description: Skip update check
+          deprecated: true
+          description: Not used. The list is given without fetching the repositories; a check for updates is asked for with `/customnode/check_update`.
           schema:
             type: boolean
       responses:
@@ -250,23 +280,31 @@ paths:
                     type: object
                     additionalProperties:
                       $ref: '#/components/schemas/NodePackageMetadata'
-                      
-  /customnode/alternatives:
+
+  /customnode/get_node_types_in_workflows:
     get:
-      summary: Get alternative node options
-      description: Provides alternatives for nodes
-      parameters:
-        - $ref: '#/components/parameters/modeParam'
+      summary: List node types used by all user workflows
+      description: Scan through all workflows in the Comfy user directory, and return a list of all node types used in each one.
       responses:
         '200':
           description: Successful operation
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties:
+                type: array
+                items:
                   type: object
-                  
+                  properties:
+                    workflow_file_name:
+                      type: string
+                    node_types:
+                      type: array
+                      items:
+                        type: string
+                    
+        '500':
+          description: Error occurred
+                      
   /customnode/versions/{node_name}:
     get:
       summary: Get available versions for a node
@@ -372,9 +410,14 @@ paths:
       requestBody:
         required: true
         content:
-          text/plain:
+          application/json:
             schema:
-              type: string
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  description: Git repository URL
       responses:
         '200':
           description: Installation successful or already installed
@@ -392,9 +435,14 @@ paths:
       requestBody:
         required: true
         content:
-          text/plain:
+          application/json:
             schema:
-              type: string
+              type: object
+              required: [packages]
+              properties:
+                packages:
+                  type: string
+                  description: Space-separated pip packages
       responses:
         '200':
           description: Installation successful
@@ -423,13 +471,22 @@ paths:
                       
   # Queue Management Endpoints
   /manager/queue/update_all:
-    get:
+    post:
       summary: Update all custom nodes
       description: Queues update operations for all installed custom nodes
       security:
         - securityLevel: []
-      parameters:
-        - $ref: '#/components/parameters/modeParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: [local, remote, default]
+                  description: Source mode (e.g., "local", "remote")
       responses:
         '200':
           description: Update queued successfully
@@ -439,12 +496,14 @@ paths:
           description: Security policy violation
           
   /manager/queue/reset:
-    get:
+    post:
       summary: Reset queue
-      description: Resets the operation queue
+      description: Resets the operation queue. The request has no body and needs the Content-Type `application/json`.
       responses:
         '200':
           description: Queue reset successfully
+        '400':
+          description: Content-Type is not application/json
           
   /manager/queue/status:
     get:
@@ -479,14 +538,16 @@ paths:
           description: Target node not found or security issue
           
   /manager/queue/start:
-    get:
+    post:
       summary: Start queue processing
-      description: Starts processing the operation queue
+      description: Starts processing the operation queue. The request has no body and needs the Content-Type `application/json`.
       responses:
         '200':
           description: Processing started
         '201':
           description: Processing already in progress
+        '400':
+          description: Content-Type is not application/json
           
   /manager/queue/fix:
     post:
@@ -575,12 +636,14 @@ paths:
           description: Disable operation queued successfully
           
   /manager/queue/update_comfyui:
-    get:
+    post:
       summary: Update ComfyUI
-      description: Queues an update operation for ComfyUI itself
+      description: Queues an update operation for ComfyUI itself. The request has no body and needs the Content-Type `application/json`.
       responses:
         '200':
           description: Update queued successfully
+        '400':
+          description: Content-Type is not application/json
           
   /manager/queue/install_model:
     post:
@@ -621,13 +684,22 @@ paths:
                       $ref: '#/components/schemas/SnapshotItem'
                       
   /snapshot/remove:
-    get:
+    post:
       summary: Remove snapshot
       description: Removes a specified snapshot
       security:
         - securityLevel: []
-      parameters:
-        - $ref: '#/components/parameters/targetParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target:
+                  type: string
+                  description: Target identifier
       responses:
         '200':
           description: Snapshot removed successfully
@@ -637,13 +709,22 @@ paths:
           description: Security policy violation
           
   /snapshot/restore:
-    get:
+    post:
       summary: Restore snapshot
       description: Restores a specified snapshot
       security:
         - securityLevel: []
-      parameters:
-        - $ref: '#/components/parameters/targetParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target:
+                  type: string
+                  description: Target identifier
       responses:
         '200':
           description: Snapshot restoration scheduled
@@ -667,14 +748,14 @@ paths:
           description: Error creating snapshot
           
   /snapshot/save:
-    get:
+    post:
       summary: Save snapshot
-      description: Saves the current system state as a new snapshot
+      description: Saves the current system state as a new snapshot. The request has no body and needs the Content-Type `application/json`.
       responses:
         '200':
           description: Snapshot saved successfully
         '400':
-          description: Error saving snapshot
+          description: Content-Type is not application/json, or error saving snapshot
           
   # ComfyUI Management Endpoints
   /comfyui_manager/comfyui_versions:
@@ -699,30 +780,40 @@ paths:
           description: Error retrieving versions
           
   /comfyui_manager/comfyui_switch_version:
-    get:
+    post:
       summary: Switch ComfyUI version
-      description: Switches to a specified ComfyUI version
-      parameters:
-        - name: ver
-          in: query
-          description: Target version
-          schema:
-            type: string
+      description: Switches to a specified ComfyUI version. Only a switch to an older version is held to the security level.
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ver:
+                  type: string
+                  description: Target version
       responses:
         '200':
           description: Version switch successful
         '400':
           description: Error switching version
+        '403':
+          description: Security policy violation
           
   /manager/reboot:
-    get:
+    post:
       summary: Reboot ComfyUI
-      description: Restarts the ComfyUI server
+      description: Restarts the ComfyUI server. The request has no body and needs the Content-Type `application/json`.
       security:
         - securityLevel: []
       responses:
         '200':
           description: Reboot initiated
+        '400':
+          description: Content-Type is not application/json
         '403':
           description: Security policy violation
           
@@ -746,7 +837,32 @@ paths:
             text/plain:
               schema:
                 type: string
-                
+    post:
+      summary: Set preview method
+      description: Sets the latent preview method (write-only; use GET to read)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value:
+                  type: string
+                  enum: [auto, latent2rgb, taesd, none]
+                  description: New preview method
+      responses:
+        '200':
+          description: Setting updated
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          description: Invalid value
+
+
   /manager/db_mode:
     get:
       summary: Get or set database mode
@@ -766,7 +882,32 @@ paths:
             text/plain:
               schema:
                 type: string
-                
+    post:
+      summary: Set database mode
+      description: Sets the database mode (write-only; use GET to read)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value:
+                  type: string
+                  enum: [channel, local, remote]
+                  description: New database mode
+      responses:
+        '200':
+          description: Setting updated
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          description: Invalid value
+
+
   /manager/policy/component:
     get:
       summary: Get or set component policy
@@ -785,7 +926,29 @@ paths:
             text/plain:
               schema:
                 type: string
-                
+    post:
+      summary: Set component policy
+      description: Sets the component policy (write-only; use GET to read)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value:
+                  type: string
+                  description: New component policy
+      responses:
+        '200':
+          description: Setting updated
+          content:
+            text/plain:
+              schema:
+                type: string
+
+
   /manager/policy/update:
     get:
       summary: Get or set update policy
@@ -805,7 +968,32 @@ paths:
             text/plain:
               schema:
                 type: string
-                
+    post:
+      summary: Set update policy
+      description: Sets the update policy (write-only; use GET to read)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value:
+                  type: string
+                  enum: [stable, nightly, nightly-comfyui]
+                  description: New update policy
+      responses:
+        '200':
+          description: Setting updated
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          description: Invalid value
+
+
   /manager/channel_url_list:
     get:
       summary: Get or set channel URL
@@ -836,7 +1024,29 @@ paths:
                           type: string
                         url:
                           type: string
-                          
+    post:
+      summary: Set channel URL
+      description: Sets the channel URL for custom node sources (write-only; use GET to read current + list)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value:
+                  type: string
+                  description: New channel name
+      responses:
+        '200':
+          description: Setting updated
+          content:
+            text/plain:
+              schema:
+                type: string
+
+
   # Component Management Endpoints
   /manager/component/save:
     post:
