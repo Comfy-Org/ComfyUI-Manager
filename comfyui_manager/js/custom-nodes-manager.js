@@ -22,6 +22,22 @@ const gridId = "node";
 
 const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder and installs the nodepack again.";
 
+function compareVersionSpecs(a, b) {
+	const pa = String(a).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
+	const pb = String(b).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
+	if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+		return null;
+	}
+	const len = Math.max(pa.length, pb.length);
+	for (let i = 0; i < len; i++) {
+		const x = pa[i] || 0;
+		const y = pb[i] || 0;
+		if (x > y) return 1;
+		if (x < y) return -1;
+	}
+	return 0;
+}
+
 const pageHtml = `
 <div class="cn-manager cn-manager-dark">
 	<div class="cn-manager-grid"></div>
@@ -850,7 +866,12 @@ export class CustomNodesManager {
 					if(version == 'nightly') {
 						return `<div>${sanitizeHTML(String(version))}</div><div>[${sanitizeHTML(String(rowItem.cnr_latest))}]</div>`;
 					}
-					return `<div>${sanitizeHTML(String(version))}</div><div>[↑${sanitizeHTML(String(rowItem.cnr_latest))}]</div>`;
+					const cmp = compareVersionSpecs(rowItem.cnr_latest, version);
+					const serverChecked = rowItem.state === 'enabled';
+					const newer = cmp === null && serverChecked ? rowItem['update-state'] === 'true' : cmp === null || cmp === 1;
+					if(newer) {
+						return `<div>${sanitizeHTML(String(version))}</div><div>[↑${sanitizeHTML(String(rowItem.cnr_latest))}]</div>`;
+					}
 				}
 				return sanitizeHTML(String(version));
 			}
