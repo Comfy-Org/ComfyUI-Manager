@@ -2473,7 +2473,7 @@ def is_valid_url(url):
 
 def extract_url_and_commit_id(s):
     index = s.rfind('@')
-    if index == -1:
+    if index == -1 or index <= max(s.rfind('/'), s.rfind(':')):
         return (s, '')
     else:
         return (s[:index], s[index+1:])
