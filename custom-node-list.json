@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "shiguanggougouo",
+            "title": "Time CharStudio",
+            "id": "time-charstudio",
+            "reference": "https://github.com/shiguanggougouo/Time-CharStudio",
+            "files": [
+                "https://github.com/shiguanggougouo/Time-CharStudio"
+            ],
+            "install_type": "git-clone",
+            "description": "A local-first ComfyUI reference workbench with six asset lanes (person, costume, pose, hair, scene, other), crop editing, per-lane random selection, saved presets, multi-view browsing, and six image outputs."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
@@ -62162,7 +62173,9 @@
             "author": "yourknife",
             "title": "ComfyUI_SaveJPEG",
             "reference": "https://github.com/yourknife/ComfyUI_SaveJPEG",
-            "files": ["https://github.com/yourknife/ComfyUI_SaveJPEG"],
+            "files": [
+                "https://github.com/yourknife/ComfyUI_SaveJPEG"
+            ],
             "install_type": "git-clone",
             "description": "Saves any input image as JPEG to the ComfyUI output directory (selectable .jpg/.jpeg extension, quality, background fill for transparent pixels, timestamp filename prefix)."
         },
@@ -62525,7 +62538,9 @@
             "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
             "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
-            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
+            "files": [
+                "https://github.com/statite-ai/ComfyUI-StrideAR"
+            ],
             "install_type": "git-clone",
             "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
