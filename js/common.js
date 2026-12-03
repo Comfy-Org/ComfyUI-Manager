@@ -185,7 +185,7 @@ export async function rebootAPI() {
 	const isConfirmed = await customConfirm("Are you sure you'd like to reboot the server?");
 	if (isConfirmed) {
 		try {
-			const response = await api.fetchApi("/manager/reboot", { method: 'POST' });
+			const response = await api.fetchApi("/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 			if (response.status == 403) {
 				await handle403Response(response);
 				return false;
@@ -365,6 +365,63 @@ export function md5(inputString) {
 		b=ii(b,c,d,a,x[i+ 9],21, -343485551);a=ad(a,olda);b=ad(b,oldb);c=ad(c,oldc);d=ad(d,oldd);
 	}
 	return rh(a)+rh(b)+rh(c)+rh(d);
+}
+
+const levenArray = [];
+const levenCodeCache = [];
+export const leven = (first, second) => {
+	if (first === second) {
+		return 0;
+	}
+	const swap = first;
+	if (first.length > second.length) {
+		first = second;
+		second = swap;
+	}
+	let firstLength = first.length;
+	let secondLength = second.length;
+	while (firstLength > 0 && (first.charCodeAt(~-firstLength) === second.charCodeAt(~-secondLength))) {
+		firstLength--;
+		secondLength--;
+	}
+	let start = 0;
+	while (start < firstLength && (first.charCodeAt(start) === second.charCodeAt(start))) {
+		start++;
+	}
+	firstLength -= start;
+	secondLength -= start;
+	if (firstLength === 0) {
+		return secondLength;
+	}
+	let bCharacterCode;
+	let result;
+	let temporary;
+	let temporary2;
+	let index = 0;
+	let index2 = 0;
+	while (index < firstLength) {
+		levenCodeCache[index] = first.charCodeAt(start + index);
+		levenArray[index] = ++index;
+	}
+	while (index2 < secondLength) {
+		bCharacterCode = second.charCodeAt(start + index2);
+		temporary = index2++;
+		result = index2;
+		for (index = 0; index < firstLength; index++) {
+			temporary2 = bCharacterCode === levenCodeCache[index] ? temporary : temporary + 1;
+			temporary = levenArray[index];
+			result = levenArray[index] = temporary > result ? (temporary2 > result ? result + 1 : temporary2) : (temporary2 > temporary ? temporary + 1 : temporary2);
+		}
+	}
+	return result;
+}
+
+export function generateUUID() {
+	return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+		const r = Math.random() * 16 | 0;
+		const v = c === 'x' ? r : (r & 0x3 | 0x8);
+		return v.toString(16);
+	});
 }
 
 export async function fetchData(route, options) {
@@ -675,7 +732,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 	let errorMsg = "";
 	let target_items = [];
 
-	await api.fetchApi('/manager/queue/reset');
+	await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
 	for (const nodeItem of nodeList) {
 		target_items.push(nodeItem);
@@ -691,6 +748,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 
 		const res = await api.fetchApi(`/manager/queue/uninstall`, {
 			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(data)
 		});
 
@@ -712,7 +770,18 @@ export async function uninstallNodes(nodeList, options = {}) {
 		show_message("[Uninstall Errors]\n" + errorMsg);
 		return { success: false, error: errorMsg, targets: target_items };
 	} else {
-		await api.fetchApi('/manager/queue/start');
+		// the queue endpoints are POST-only - a GET here silently fails to start the
+		// worker, leaving every queued uninstall sitting untouched in the queue
+		// 200 = worker started, 201 = a worker was already running and will pick up
+		// the items just queued - both mean the uninstall is under way
+		const startRes = await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		if (startRes.status !== 200 && startRes.status !== 201) {
+			errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\n`;
+			onError(errorMsg);
+			show_message("[Uninstall Errors]\n" + errorMsg);
+			return { success: false, error: errorMsg, targets: target_items };
+		}
+
 		onSuccess(target_items);
 		showTerminal();
 		return { success: true, targets: target_items };
