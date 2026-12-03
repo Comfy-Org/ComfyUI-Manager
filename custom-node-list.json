@@ -62831,6 +62831,17 @@
             "description": "Nodes for the AssetFeed API: AssetFeed OCR reads the text in an image, and AssetFeed AI Text Check estimates the AI-written share of an English text. Needs an ASSETFEED_API_KEY environment variable; images and text are sent to api.assetfeed.com; data handling is in the README."
         },
         {
+            "author": "Orange-3DV-Team",
+            "title": "MoBack-Turbo",
+            "id": "moback-turbo",
+            "reference": "https://github.com/Orange-3DV-Team/MoBack",
+            "files": [
+                "https://github.com/Orange-3DV-Team/MoBack"
+            ],
+            "install_type": "git-clone",
+            "description": "End-to-end 4-step video background replacement with text (Task A), background image (Task B), or edited-keyframe (Task C) guidance based on Wan2.2 and Qwen3-VL (Linux/CUDA). Uses native VIDEO ports and supports resident, --offload-dit, and --low-vram (24 GB VRAM) modes."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
