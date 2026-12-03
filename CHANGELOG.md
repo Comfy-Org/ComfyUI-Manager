@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- Report the `desktop-linux` form factor to the registry for Desktop installs
+  on Linux, which previously reported `other`.
+
 - aria2 does not download a file that is already there. With aria2 as the
   downloader, an install of a model whose file was already in its folder
   downloaded the model once more. aria2 saved the download next to the file
