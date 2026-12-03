@@ -735,7 +735,7 @@ async def fetch_customnode_mappings(request):
     """
     provide unified (node -> node pack) mapping list
     """
-    mode = request.rel_url.query["mode"]
+    mode = request.rel_url.query.get("mode", "cache")
 
     nickname_mode = False
     if mode == "nickname":
@@ -1218,7 +1218,7 @@ def check_model_installed(json_obj):
 @routes.get("/externalmodel/getlist")
 async def fetch_externalmodel_list(request):
     # The model list is only allowed in the default channel, yet.
-    json_obj = await core.get_data_by_mode(request.rel_url.query["mode"], 'model-list.json')
+    json_obj = await core.get_data_by_mode(request.rel_url.query.get("mode", "cache"), 'model-list.json')
 
     check_model_installed(json_obj)
 
