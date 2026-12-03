@@ -44,6 +44,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The Version column of the legacy Custom Nodes Manager no longer shows an
+  older registry version as an update. The column showed `[↑<version>]`
+  whenever the installed version was not the latest version of the registry,
+  so a nodepack installed at 1.78.1 showed `[↑1.47.0]` when the registry had
+  1.47.0 as its latest (#3272). The arrow is now shown only when the version
+  of the registry is newer. For a version that is not only numbers, such as
+  `2.0.0-rc1`, an enabled nodepack shows the arrow when an update is offered
+  for it, and a disabled one is as before. The **Update** button is not
+  changed: it was already offered only for a newer version.
+
 - Report the `desktop-linux` form factor to the registry for Desktop installs
   on Linux, which previously reported `other`.
 
