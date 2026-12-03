@@ -1,6 +1,38 @@
 {
     "custom_nodes": [
         {
+            "author": "Valentin Klein",
+            "title": "ValiTools",
+            "reference": "https://github.com/vangel76/comfyui-ValiTools",
+            "files": [
+                "https://github.com/vangel76/comfyui-ValiTools"
+            ],
+            "install_type": "git-clone",
+            "description": "ValiTools node collection: VSmartPrompt (Dynamic Prompts with a rich-text editor, reusable variables, switcher conditions, chaining inputs and post-run selection highlighting), VFileRandom (no-repeat random image loader), VRandomSelector (lazy random passthrough of N same-type inputs) and VWaitForVRAM (hold execution until enough VRAM is free)."
+        },
+        {
+            "author": "Orange-3DV-Team",
+            "title": "MoBack-Turbo",
+            "id": "moback-turbo",
+            "reference": "https://github.com/Orange-3DV-Team/MoBack",
+            "files": [
+                "https://github.com/Orange-3DV-Team/MoBack"
+            ],
+            "install_type": "git-clone",
+            "description": "End-to-end 4-step video background replacement with text (Task A), background image (Task B), or edited-keyframe (Task C) guidance based on Wan2.2 and Qwen3-VL (Linux/CUDA). Uses native VIDEO ports and supports resident, --offload-dit, and --low-vram (24 GB VRAM) modes."
+        },
+        {
+            "author": "haryai",
+            "title": "HaryAI",
+            "id": "comfyui-haryai",
+            "reference": "https://github.com/haryai-com/comfyui-haryai",
+            "files": [
+                "https://github.com/haryai-com/comfyui-haryai"
+            ],
+            "install_type": "git-clone",
+            "description": "Nodes for HaryAI's models: Seedance video (text to video, first and last frame, reference images, videos and audio, draft mode), Seedream and Nano Banana images (text to image and edits), and DeepSeek chat for writing video prompts and storyboards in a workflow. Billed to a HaryAI balance; needs a HaryAI API key in each node's api_key field (saved in the workflow); requests go to api.haryai.com."
+        },
+        {
             "author": "AceDataCloud",
             "title": "GPT Image",
             "id": "gpt-image",
@@ -316,12 +348,12 @@
             "author": "haryai",
             "title": "Seedance 2.5 (HaryAI)",
             "id": "seedance-comfyui",
-            "reference": "https://github.com/sunsiyuan/seedance-comfyui",
+            "reference": "https://github.com/haryai-com/seedance-comfyui",
             "files": [
-                "https://github.com/sunsiyuan/seedance-comfyui"
+                "https://github.com/haryai-com/seedance-comfyui"
             ],
             "install_type": "git-clone",
-            "description": "Seedance 2.5 and Seedance 2.5 Flash video generation through the HaryAI API: text to video, first and last frame, reference images, sound. No BytePlus account needed."
+            "description": "Superseded by HaryAI (comfyui-haryai), which has the same nodes plus chat. Seedance 2.5 video and Seedream / Nano Banana images through the HaryAI API: text to video, first and last frame, reference images, videos and audio, draft mode, text to image and edits. Needs a HaryAI API key in the node's api_key field; requests go to api.haryai.com."
         },
         {
             "author": "codalanguez",

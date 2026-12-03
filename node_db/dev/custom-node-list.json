@@ -4632,16 +4632,6 @@
             "description": "Minimal custom node that enables comprehensive Datadog APM tracing and profiling for ComfyUI.\nNOTE: The files in the repo are not organized."
         },
         {
-            "author": "synchronicity-labs",
-            "title": "ComfyUI Sync Lipsync Node",
-            "reference": "https://github.com/synchronicity-labs/sync-comfyui",
-            "files": [
-                "https://github.com/synchronicity-labs/sync-comfyui"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: WanVideo T5 Apply Soft Prefix"
-        },
-        {
             "author": "NSFW-API",
             "title": "ComfyUI-WanSoftPrefix",
             "reference": "https://github.com/NSFW-API/ComfyUI-WanSoftPrefix",
