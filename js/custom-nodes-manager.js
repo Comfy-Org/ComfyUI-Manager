@@ -23,7 +23,7 @@ const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through C
 
 // Compare dot-separated numeric version specs. Returns 1 if a > b, -1 if a < b,
 // 0 if equal, or null when either spec is not fully numeric (e.g. "nightly",
-// "1.2.3rc1"), in which case callers keep the legacy string behavior.
+// "1.2.3rc1").
 function compareVersionSpecs(a, b) {
 	const pa = String(a).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
 	const pb = String(b).split(".").map((x) => /^\d+$/.test(x) ? parseInt(x, 10) : NaN);
@@ -886,10 +886,11 @@ export class CustomNodesManager {
 					// Flag an update only when the registry version is provably newer
 					// (cmp === 1). cmp === -1/0 means the local install is already
 					// current or newer (issue #3272: 1.78.1 was flagged as updatable
-					// to 1.47.0). cmp === null keeps the legacy string behavior for
-					// specs this helper cannot parse.
+					// to 1.47.0).
 					const cmp = compareVersionSpecs(rowItem.cnr_latest, version);
-					if(cmp === null || cmp === 1) {
+					const serverChecked = rowItem.state === 'enabled';
+					const newer = cmp === null && serverChecked ? rowItem['update-state'] === 'true' : cmp === null || cmp === 1;
+					if(newer) {
 						return `<div>${safeVersion}</div><div>[↑${safeLatest}]</div>`;
 					}
 					return safeVersion;

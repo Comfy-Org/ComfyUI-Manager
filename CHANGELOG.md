@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The Version column no longer shows an older registry version as an update
+
+The Version column of the Custom Nodes Manager showed `[↑<version>]` whenever
+the installed version was not the latest version of the registry, so a
+nodepack installed at 1.78.1 showed `[↑1.47.0]` when the registry had 1.47.0
+as its latest (#3272). The arrow is now shown only when the version of the
+registry is newer. For a version that is not only numbers, such as
+`2.0.0rc1`, an enabled nodepack shows the arrow when an update is offered for
+it, and a disabled one is as before. The **Update** button is not changed: it
+was already offered only for a newer version.
+
 ### aria2 does not download a file that is already there
 
 With aria2 as the downloader, an install of a model whose file was already in

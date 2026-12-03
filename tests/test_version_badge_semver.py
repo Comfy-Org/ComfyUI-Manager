@@ -14,8 +14,9 @@ confirmed by maintainers there. The backend never had this bug:
 ``safe_version``. The fix adds a module-level ``compareVersionSpecs`` helper
 to js/custom-nodes-manager.js and gates the badge on the registry version
 being PROVABLY newer (cmp === 1); when either spec is not fully numeric
-("nightly", "1.2.3rc1", ...) the helper returns null and the formatter keeps
-the legacy string behavior.
+("nightly", "1.2.3rc1", ...) the helper returns null, and the formatter
+follows the server's update-state for an enabled nodepack and keeps the legacy
+string behavior for any other row.
 
 A side effect pinned here: glob/manager_core.py injects ``cnr_latest =
 '0.0.0'`` when the registry has no ``latest_version``. Under the string
@@ -63,12 +64,12 @@ def _sanitize_html_source() -> str:
     return JS.lift_declaration(COMMON, "export function sanitizeHTML(")
 
 
-def _render(formatter_source: str, installed, cnr_latest) -> str:
+def _render(formatter_source: str, installed, cnr_latest, **row) -> str:
     script = "\n".join([
         _sanitize_html_source(),
         _helper_source(),
         "const formatter = %s;" % (formatter_source,),
-        "const rowItem = {cnr_latest: %s, originalData: {id: 'x'}};" % json.dumps(cnr_latest),
+        "const rowItem = %s;" % json.dumps({"cnr_latest": cnr_latest, "originalData": {"id": "x"}, **row}),
         "console.log(JSON.stringify({markup: String(formatter(%s, rowItem, {}))}));"
         % json.dumps(installed),
     ])
@@ -102,6 +103,22 @@ CASES = [
 ]
 
 
+UNORDERED_CASES = [
+    ("2.0.0rc1", "1.47.0", "enabled", "false", "2.0.0rc1",
+     "a release candidate of a newer version is not behind the registry"),
+    ("1.0.0-beta.2", "0.9.0", "enabled", "false", "1.0.0-beta.2",
+     "a beta of a newer version is not behind the registry"),
+    ("1.0.0", "nightly", "enabled", "false", "1.0.0",
+     "a nodepack without a version in the registry has nothing to update to"),
+    ("1.2.3rc1", "1.47.0", "enabled", "true", BADGE % ("1.2.3rc1", "1.47.0"),
+     "the server offers the update: badge kept"),
+    ("1.2.3rc1", "1.47.0", "disabled", "false", BADGE % ("1.2.3rc1", "1.47.0"),
+     "disabled: the server has no answer, legacy string behavior kept"),
+    ("1.78.1", "1.47.0", "enabled", "true", "1.78.1",
+     "versions the helper orders do not read update-state"),
+]
+
+
 @unittest.skipIf(NODE is None, "node is required to execute the lifted production JS")
 class VersionBadgeSemverTest(unittest.TestCase):
     """The Version column formatter, lifted and executed as shipped."""
@@ -117,6 +134,12 @@ class VersionBadgeSemverTest(unittest.TestCase):
         for installed, latest, expected, why in CASES:
             with self.subTest(installed=installed, cnr_latest=latest):
                 self.assertEqual(self._markup(installed, latest), expected, why)
+
+    def test_an_enabled_nodepack_follows_the_server_for_versions_the_helper_cannot_order(self):
+        for installed, latest, state, update_state, expected, why in UNORDERED_CASES:
+            with self.subTest(installed=installed, cnr_latest=latest, state=state):
+                row = {"state": state, "update-state": update_state}
+                self.assertEqual(_render(self.formatter, installed, latest, **row), expected, why)
 
 
 @unittest.skipIf(NODE is None, "node is required to execute the lifted production JS")
