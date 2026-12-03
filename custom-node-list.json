@@ -1,17 +1,6 @@
 {
     "custom_nodes": [
         {
-            "author": "haryai",
-            "title": "HaryAI",
-            "id": "comfyui-haryai",
-            "reference": "https://github.com/haryai-com/comfyui-haryai",
-            "files": [
-                "https://github.com/haryai-com/comfyui-haryai"
-            ],
-            "install_type": "git-clone",
-            "description": "Nodes for HaryAI's models: Seedance video (text to video, first and last frame, reference images, videos and audio, draft mode), Seedream and Nano Banana images (text to image and edits), and DeepSeek chat for writing video prompts and storyboards in a workflow. Billed to a HaryAI balance; needs a HaryAI API key in each node's api_key field (saved in the workflow); requests go to api.haryai.com."
-        },
-        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
@@ -62757,6 +62746,17 @@
             ],
             "install_type": "git-clone",
             "description": "Superseded by HaryAI (comfyui-haryai), which has the same nodes plus chat. Seedance 2.5 video and Seedream / Nano Banana images through the HaryAI API: text to video, first and last frame, reference images, videos and audio, draft mode, text to image and edits. Needs a HaryAI API key in the node's api_key field; requests go to api.haryai.com."
+        },
+        {
+            "author": "haryai",
+            "title": "HaryAI",
+            "id": "comfyui-haryai",
+            "reference": "https://github.com/haryai-com/comfyui-haryai",
+            "files": [
+                "https://github.com/haryai-com/comfyui-haryai"
+            ],
+            "install_type": "git-clone",
+            "description": "Nodes for HaryAI's models: Seedance video (text to video, first and last frame, reference images, videos and audio, draft mode), Seedream and Nano Banana images (text to image and edits), and DeepSeek chat for writing video prompts and storyboards in a workflow. Billed to a HaryAI balance; needs a HaryAI API key in each node's api_key field (saved in the workflow); requests go to api.haryai.com."
         },
         {
             "author": "zhulinyv",
