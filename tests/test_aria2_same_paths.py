@@ -12,20 +12,20 @@ class FakeDownload:
     is_complete = True
 
 class FakeAria2:
-    def __init__(self):
-        self.added = []
+    def __init__(self, model_dir):
+        self.model_dir, self.added = model_dir, []
 
     def get_downloads(self):
         return []
 
     def add(self, url, options):
         self.added.append(dict(options))
+        open(os.path.join(self.model_dir, options['out']), 'wb').close()
         return [FakeDownload()]
 
 def dir_given_to_aria2(model_dir):
-    md.aria2 = FakeAria2()
+    md.aria2 = FakeAria2(model_dir)
     os.makedirs(model_dir, exist_ok=True)
-    open(os.path.join(model_dir, 'y.safetensors'), 'wb').close()
     md.download_url('https://huggingface.co/x/y.safetensors', model_dir, 'y.safetensors')
     return md.aria2.added[0]['dir']
 

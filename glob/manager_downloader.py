@@ -93,9 +93,9 @@ def aria2_download_url(model_url: str, model_dir: str, filename: str):
         download_dir = os.path.join('/models', model_dir)
 
     download = aria2_find_task(download_dir, filename)
-    if download is not None and download.is_complete and os.path.exists(local_path):
-        return
     if download is None or not (download.is_active or download.is_waiting):
+        if os.path.exists(local_path) and not os.path.exists(local_path + '.aria2'):
+            return
         options = {'dir': download_dir, 'out': filename}
         download = aria2.add(model_url, options)[0]
 

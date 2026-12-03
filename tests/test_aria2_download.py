@@ -79,6 +79,7 @@ def test_a_download_that_was_stopped_with_a_part_of_the_file_there_raises(status
     data = run(f'''
 os.makedirs(os.path.dirname(LOCAL))
 open(LOCAL, 'wb').close()
+open(LOCAL + '.aria2', 'wb').close()
 install(FakeAria2(FakeDownload(['active', {status!r}])))
 ''')
     assert status in data['error'], data
@@ -102,7 +103,7 @@ install(FakeAria2(FakeDownload(['waiting', 'active', 'complete'], local_file=LOC
 @posix_folder
 def test_a_failed_earlier_download_is_not_reused():
     data = run('''
-install(FakeAria2(FakeDownload(['complete'], local_file=LOCAL), existing=[FakeDownload(['error'], target=TARGET)]))
+install(FakeAria2(FakeDownload(['active', 'complete'], local_file=LOCAL), existing=[FakeDownload(['error'], target=TARGET)]))
 ''')
     assert data['error'] is None and len(data['added']) == 1, data
 
@@ -123,6 +124,25 @@ def test_an_earlier_download_that_is_still_queued_is_waited_for():
 install(FakeAria2(FakeDownload(['complete']), existing=[FakeDownload(['waiting', 'active', 'complete'], local_file=LOCAL, target=TARGET)]))
 ''')
     assert data['error'] is None and data['added'] == [] and data['file'], data
+
+
+def test_a_file_that_is_already_there_is_not_downloaded_again():
+    data = run('''
+os.makedirs(os.path.dirname(LOCAL))
+open(LOCAL, 'wb').close()
+install(FakeAria2(FakeDownload(['complete'])))
+''')
+    assert data['error'] is None and data['added'] == [], data
+
+
+def test_a_part_that_aria2_has_a_control_file_for_is_downloaded():
+    data = run('''
+os.makedirs(os.path.dirname(LOCAL))
+open(LOCAL, 'wb').close()
+open(LOCAL + '.aria2', 'wb').close()
+install(FakeAria2(FakeDownload(['complete'])))
+''')
+    assert data['error'] is None and len(data['added']) == 1, data
 
 
 def test_a_nodepack_archive_whose_download_fails_leaves_no_file():
