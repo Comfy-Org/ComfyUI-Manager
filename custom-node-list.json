@@ -31595,16 +31595,6 @@
         },
         {
             "author": "wasilone11",
-            "title": "ComfyUI Sync Lipsync Node",
-            "reference": "https://github.com/wasilone11/comfyui-sync-lipsync-node",
-            "files": [
-                "https://github.com/wasilone11/comfyui-sync-lipsync-node"
-            ],
-            "install_type": "git-clone",
-            "description": "This custom node allows you to perform audio-video lip synchronization inside ComfyUI using a simple interface."
-        },
-        {
-            "author": "wasilone11",
             "title": "ComfyUI Sync PVM Node",
             "reference": "https://github.com/wasilone11/comfyui-pvm-node",
             "files": [
