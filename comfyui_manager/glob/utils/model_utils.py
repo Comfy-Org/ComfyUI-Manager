@@ -127,8 +127,10 @@ def check_model_installed(json_obj):
                 fullpath = os.path.join(
                     folder_paths.models_dir, item["save_path"], filename
                 )
+                subpath = os.path.join(item["save_path"].partition("/")[2], filename)
+                found = os.path.exists(fullpath) or folder_paths.get_full_path(model_dir_name, subpath)
 
-                item["installed"] = "True" if os.path.exists(fullpath) else "False"
+                item["installed"] = "True" if found else "False"
 
     with concurrent.futures.ThreadPoolExecutor(8) as executor:
         for item in json_obj["models"]:
@@ -145,6 +147,7 @@ async def check_whitelist_for_model(item):
             x["save_path"] == item["save_path"]
             and x["base"] == item["base"]
             and x["filename"] == item["filename"]
+            and x.get("url") == item.get("url")
         ):
             return True
 
@@ -155,6 +158,7 @@ async def check_whitelist_for_model(item):
             x["save_path"] == item["save_path"]
             and x["base"] == item["base"]
             and x["filename"] == item["filename"]
+            and x.get("url") == item.get("url")
         ):
             return True
 

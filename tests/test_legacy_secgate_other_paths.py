@@ -14,7 +14,7 @@ PATHS GUARDED (the OTHER security_level gates):
         deny                                 branch (``is_allowed_security_level
                                              ('block')`` is hard-False; Q1)
   P3  nodepack/snapshot high+/middle       — ``comfyui_switch_version`` (high+),
-        gates                                ``restore_snapshot`` (middle+)
+        gates                                ``restore_snapshot`` (high+)
   P4  model non-.safetensors high+ gate    — ``_install_model`` (L1713)
 
 NON-VACUITY (the bar from the GOAL MM): every assertion below is written so
@@ -145,10 +145,6 @@ def _run(coro):
 
 
 class FakeRequest:
-    """Minimal stand-in for an aiohttp request. ``content_type`` satisfies
-    ``reject_simple_form_post``; nothing else is read on the deny path (the
-    gate returns before any body access)."""
-
     def __init__(self, content_type="application/json"):
         self.content_type = content_type
 
@@ -160,7 +156,7 @@ class FakeRequest:
 # ===========================================================================
 
 # (security_level, is_local_mode, network_mode, expected_allowed)
-_MIDDLE_PLUS = [  # P1 batch entry, _update_all, _install_model entry, restore_snapshot
+_MIDDLE_PLUS = [
     ("weak", True, "public", True),
     ("normal", True, "public", True),
     ("normal-", True, "public", True),
@@ -290,6 +286,66 @@ def test_p2_unknown_pip_block_denies_404_even_at_weak(ms, gate, monkeypatch):
     assert resp.status == 404
 
 
+FOO_URL = "https://github.com/example/ComfyUI-Foo"
+BAR_URL = "https://github.com/example/ComfyUI-Bar"
+
+
+@pytest.fixture
+def lists(ms, monkeypatch):
+    bar = {"id": "comfyui-bar", "files": [BAR_URL], "repository": BAR_URL}
+    fork = {"id": "comfyui-bar", "files": [BAR_URL + "-fork"], "repository": BAR_URL + "-fork"}
+
+    async def node_list(*args, **kwargs):
+        return {"custom_nodes": [bar]}
+
+    async def custom_nodes(channel, mode):
+        return {"comfyui-bar": fork if channel == "forks" else bar}
+
+    monkeypatch.setattr(ms.core, "get_data_by_mode", node_list)
+    monkeypatch.setattr(ms.core.unified_manager, "get_custom_nodes", custom_nodes)
+    monkeypatch.setattr(ms.core.unified_manager, "cnr_map", {
+        "comfyui-foo": {"id": "comfyui-foo", "repository": FOO_URL},
+        "comfyui-bar": {"id": "comfyui-bar", "repository": BAR_URL}})
+    monkeypatch.setattr(ms.args, "listen", "127.0.0.1")
+    monkeypatch.setattr(ms, "temp_queue_batch", [])
+
+
+def nightly_install(ms, node_id, repository, channel="default"):
+    resp = _run(ms._queue_node_install({
+        "id": node_id, "version": "1.0.1", "selected_version": "nightly", "repository": repository, "pip": [],
+        "ui_id": "u", "channel": channel, "mode": "cache"}, "install"))
+    return resp.status, [item[1] for _, item in ms.temp_queue_batch]
+
+
+@pytest.mark.parametrize("repository", [FOO_URL, BAR_URL], ids=["its-repository", "the-repository-of-another-nodepack"])
+def test_the_nightly_of_a_nodepack_that_the_node_list_lacks_needs_allow_git_url_install(ms, gate, lists, repository):
+    gate("normal", is_local_mode=True)
+    assert nightly_install(ms, "comfyui-foo", repository) == (404, [])
+
+
+def test_the_nightly_of_a_nodepack_that_the_node_list_lacks_is_queued_with_allow_git_url_install(ms, gate, lists,
+                                                                                                 monkeypatch):
+    gate("normal", is_local_mode=True)
+    config = ms.core.get_config()
+    monkeypatch.setattr(ms.core, "get_config", lambda: {**config, "allow_git_url_install": True})
+    assert nightly_install(ms, "comfyui-foo", FOO_URL) == (200, ["comfyui-foo@nightly"])
+
+
+def test_the_nightly_of_a_nodepack_of_the_node_list_is_queued(ms, gate, lists):
+    gate("normal", is_local_mode=True)
+    assert nightly_install(ms, "comfyui-bar", BAR_URL) == (200, ["comfyui-bar@nightly"])
+
+
+def test_the_nightly_is_looked_up_in_the_node_list_of_the_channel_of_the_request(ms, gate, lists):
+    gate("normal", is_local_mode=True)
+    assert nightly_install(ms, "comfyui-bar", BAR_URL, channel="forks") == (404, [])
+
+
+def test_the_nightly_of_a_nodepack_that_no_list_has_is_not_queued(ms, gate, lists):
+    gate("normal", is_local_mode=True)
+    assert nightly_install(ms, "comfyui-baz", BAR_URL) == (404, [])
+
+
 def test_p3_comfyui_switch_version_denies_high_plus_403(ms, gate):
     """P3 high+ handler: comfyui_switch_version denies with 403 at sl=normal
     (high+ requires normal- or lower on loopback)."""
@@ -298,10 +354,9 @@ def test_p3_comfyui_switch_version_denies_high_plus_403(ms, gate):
     assert resp.status == 403
 
 
-def test_p3_restore_snapshot_denies_middle_plus_403(ms, gate):
-    """P3 middle+ handler: restore_snapshot denies with 403 at sl=strong
-    (middle+ requires normal or lower)."""
-    gate("strong", is_local_mode=True)
+@pytest.mark.parametrize("security_level", ["strong", "normal"])
+def test_p3_restore_snapshot_denies_high_plus_403(ms, gate, security_level):
+    gate(security_level, is_local_mode=True)
     resp = _run(ms.restore_snapshot(FakeRequest()))
     assert resp.status == 403
 

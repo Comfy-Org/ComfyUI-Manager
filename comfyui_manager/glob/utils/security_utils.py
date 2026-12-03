@@ -5,7 +5,7 @@ from comfyui_manager.common.manager_security import (
     is_loopback,
     is_safe_path_target,
     get_safe_file_path,
-    reject_simple_form_post,
+    reject_non_json_post,
 )
 
 # Re-export for backward compatibility
@@ -13,7 +13,7 @@ __all__ = [
     'is_loopback',
     'is_safe_path_target',
     'get_safe_file_path',
-    'reject_simple_form_post',
+    'reject_non_json_post',
     'is_allowed_security_level',
     'get_risky_level',
 ]
@@ -53,7 +53,7 @@ async def get_risky_level(files, pip_packages):
     json_data2 = await core.get_data_by_mode(
         ManagerDatabaseSource.cache.value,
         "custom-node-list.json",
-        channel_url="https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main",
+        channel_url=core.DEFAULT_CHANNEL,
     )
 
     all_urls = set()

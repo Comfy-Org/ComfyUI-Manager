@@ -40,7 +40,6 @@ import {
   openCustomNodesManager,
   routeNodeList,
   routeMappings,
-  routeAlternatives,
   makePack,
   expectInert,
   serverSanitizeTag,
@@ -120,7 +119,7 @@ test.describe('grid render sinks', () => {
       // PRECONDITION — the two virtualised columns must actually have body
       // cells before their legs mean anything. Without this the row can go
       // pass again the moment a layout change hides them, on a fixture that
-      // proved nothing (the same vacuous-pass shape the tags row guards against).
+      // proved nothing.
       await expect(
         page.locator(`${GRID} .cn-pack-stars`).first(),
         'precondition: no .cn-pack-stars body cell rendered — the stars column is virtualised away at this viewport, so its leg would pass vacuously.',
@@ -134,46 +133,6 @@ test.describe('grid render sinks', () => {
       await expectInert(page, GRID, XSS_PAYLOAD, 'img', 'author');
       await expectInert(page, GRID, XSS_PAYLOAD_NOSPACE, 'img', 'last_update');
     });
-  });
-
-  test('hostile tags render inert once the alternatives column is shown (LIVE, gated)', async ({ page }) => {
-    // The alternatives column is `invisible: !this.hasAlternatives()`, so this
-    // row MUST establish the gate. Without the precondition assertion below it
-    // passes vacuously against a grid that never rendered the column at all.
-    await routeNodeList(page, { alt1: makePack('alt1') });
-    await routeAlternatives(page, {
-      alt1: {
-        id: 'alt1',
-        title: 'alt1',
-        description: 'alternative description',
-        tags: XSS_PAYLOAD,
-      },
-    });
-    await openManagerMenu(page);
-    await openCustomNodesManager(page);
-
-    // ESTABLISH THE GATE. `hasAlternatives()` is `this.filter ===
-    // ShowMode.ALTERNATIVES`, so the column exists ONLY while the filter
-    // dropdown is on "Alternatives of A1111" — selecting it is also what
-    // triggers getAlternatives() and therefore the `:1903` tag loop. Without
-    // this step the fixture is never fetched, nothing renders, and the row
-    // would report a failure that has nothing to do with the sink.
-    const filterSelect = page.locator('select.cn-manager-filter').first();
-    await expect(filterSelect).toBeVisible({ timeout: 10_000 });
-    await filterSelect.selectOption({ label: 'Alternatives of A1111' });
-
-    // PRECONDITION — assert on `.cn-tag-list` SPECIFICALLY, the div the tag
-    // loop emits. An earlier draft accepted `.cn-pack-desc` too, which the
-    // description column also carries: it matched, the row failed on a
-    // different leg, and it looked like a reproduction. That is the vacuous
-    // vacuous pass this row has to guard against, arriving as a vacuous
-    // FAILURE instead.
-    await expect(
-      page.locator(`${GRID} .cn-tag-list`).first(),
-      'precondition: no .cn-tag-list rendered, so the alternatives tag sink was never exercised — the row proves nothing about the sink.',
-    ).toBeVisible({ timeout: 15_000 });
-
-    await expectInert(page, GRID, XSS_PAYLOAD, 'img', 'tags');
   });
 
   test('a server-escaped title renders decoded (no double-escape)', async ({ page }) => {
@@ -378,6 +337,52 @@ test.describe('flyover sinks', () => {
     await openFlyover(page);
 
     await expectInert(page, FLYOVER, XSS_PAYLOAD, 'img', 'flyover node name');
+  });
+
+  test('node preview renders the node definition inert (LIVE, hover-gated)', async ({ page }) => {
+    // The preview is built from ComfyUI's node definitions (/object_info),
+    // which Manager's server never touches, so every field is RAW.
+    await routeNodeList(page, { h: makePack('h') });
+    await routeMappings(page, {
+      'https://github.com/example/h': [['NodeA'], { title_aux: 'h' }],
+    });
+    const fields = ['name', 'slot', 'text', 'blank', 'count', 'default', 'output', 'description'];
+    const hostile = Object.fromEntries(fields.map((field) => [field, `${field} ${XSS_PAYLOAD}`]));
+    // The frontend has loaded its own node definitions by now, so this answers
+    // only the request the manager makes when its dialog is created.
+    await page.route('**/object_info', (route) => route.fulfill({ json: {
+      NodeA: {
+        name: hostile.name,
+        description: hostile.description,
+        input: { required: {
+          [hostile.slot]: ['IMAGE'],
+          [hostile.text]: ['STRING', { default: `first line\n${hostile.default}` }],
+          [hostile.blank]: ['STRING', { multiline: true }],
+          [hostile.count]: ['INT', { default: hostile.default }],
+        } },
+        input_order: { required: [hostile.slot, hostile.text, hostile.blank, hostile.count] },
+        output: ['IMAGE'],
+        output_name: [hostile.output],
+        output_is_list: [false],
+      },
+    } }));
+    const definitions = page.waitForResponse('**/object_info');
+    await openManagerMenu(page);
+    await openCustomNodesManager(page);
+    await definitions;
+    await openFlyover(page);
+
+    await page.locator(`${FLYOVER} .cn-nodes-name`).first().hover();
+    await page.waitForSelector('.cn-preview', { state: 'visible', timeout: 10_000 });
+
+    await expectInert(page, '.cn-preview', XSS_PAYLOAD, 'img', 'node preview');
+    const preview = page.locator('.cn-preview');
+    // A text input shows its default value, and its name only when it has none.
+    for (const field of fields.filter((field) => field !== 'text')) {
+      await expect(preview, `node preview: ${field}`).toContainText(hostile[field]);
+    }
+    // The line break of a multi-line default is the one piece of markup kept.
+    await expect(preview.locator('.cn-preview-string br')).toHaveCount(1);
   });
 });
 
@@ -593,8 +598,8 @@ test.describe('batch error dialog', () => {
 // ===========================================================================
 
 // The selectors below are load-bearing and were arrived at the hard way.
-// `.p-dialog input` matches the Custom Nodes SEARCH box
-// (`.cn-manager-keywords`, in `.p-dialog-header`) before it matches the prompt
+// `.cm-ui-dialog input` matches the Custom Nodes SEARCH box
+// (`.cn-manager-keywords`, in `.cm-ui-header`) before it matches the prompt
 // field, so a `.first()` on it silently types the URL into the search box:
 // install_via_git_url is never called, the denial modal never renders, and the
 // row fails as though the client produced nothing. Targeting
@@ -619,7 +624,7 @@ test.describe('403 denial text', () => {
     // install_via_git_url -> the 403 arm at common.js:254.
     //
     // `.prompt-dialog-content input` is the load-bearing selector. A broader
-    // `.p-dialog input` matches the Custom Nodes SEARCH box first, which is
+    // `.cm-ui-dialog input` matches the Custom Nodes SEARCH box first, which is
     // silent: the URL lands in the search field, no request is made, and the
     // row fails at the denial assertion as though the client rendered nothing.
     await page.locator('.cn-manager-install-url').first().click();

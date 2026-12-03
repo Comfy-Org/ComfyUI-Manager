@@ -2,20 +2,33 @@
 description:
     `manager_util` is the lightest module shared across the prestartup_script, main code, and cm-cli of ComfyUI-Manager.
 """
+import csv
+import sysconfig
+import shutil
+import importlib.metadata
 import traceback
 
 import aiohttp
 import json
+import math
 import threading
+import contextlib
 import os
 import subprocess
 import sys
+import tempfile
 import re
+import codecs
 import logging
 import platform
 import shlex
 import time
 from functools import lru_cache
+from urllib.parse import urlsplit, urlunsplit
+
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, Specifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
 
 
 cache_lock = threading.Lock()
@@ -27,6 +40,50 @@ cache_dir = os.path.join(comfyui_manager_path, '.cache')  # This path is also up
 use_uv = False
 use_unified_resolver = False
 bypass_ssl = False
+
+# When False, ComfyUI-Manager will not attempt to install, upgrade, or
+# uninstall Python packages on its own (prestartup auto-healing and the unified
+# dependency resolver batch). This is intended for distro-packaged or otherwise
+# externally-managed Python environments (e.g. Nix, Guix, system package
+# managers, locked-down corporate images) where the interpreter is read-only.
+#
+# Read-only pip operations (`list`, `freeze`, `show`) still run so the UI,
+# inventory, and security checks keep working.
+dependency_management_enabled = True
+
+
+_OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
+
+
+def is_off_value(value):
+    """Return True if a config or env-var string spells "off".
+
+    Anything else — including the empty string and unknown words — is treated
+    as "on", so a typo doesn't silently disable dependency management.
+    """
+    return value.strip().lower() in _OFF_VALUES
+
+
+DEPENDENCY_MANAGEMENT_ENV = 'COMFYUI_MANAGER_DEPENDENCY_MANAGEMENT'
+
+
+def apply_dependency_management_setting(config_value=None):
+    """Set `dependency_management_enabled` from the environment, else from config.ini's value.
+
+    The environment wins over config.ini; with neither, the current value stays. Every process
+    that loads this module (the server, cm-cli, the cm-cli that the startup runs) applies the
+    environment."""
+    global dependency_management_enabled
+    value = os.environ.get(DEPENDENCY_MANAGEMENT_ENV)
+    if value is None:
+        value = config_value
+    if value is not None:
+        dependency_management_enabled = not is_off_value(value)
+    return dependency_management_enabled
+
+
+apply_dependency_management_setting()
+
 
 def is_manager_pip_package():
     return not os.path.exists(os.path.join(comfyui_manager_path, '..', 'custom_nodes'))
@@ -114,17 +171,16 @@ class StrictVersion:
         self.parse_version_string()
 
     def parse_version_string(self):
-        parts = self.version_string.split('.')
-        if not parts:
-            raise ValueError("Version string must not be empty")
+        # A pre-release follows the third number after '.' or '-': '0.1.3.post1', '1.8.0-beta.1'.
+        # __str__ writes it with '-', so a version that was already normalized is read as well.
+        m = re.fullmatch(r'(\d+)(?:\.(\d+)(?:\.(\d+)(?:[.-](.+))?)?)?', self.version_string)
+        if m is None:
+            raise ValueError(f"Invalid version: {self.version_string!r}")
 
-        self.major = int(parts[0])
-        self.minor = int(parts[1]) if len(parts) > 1 else 0
-        self.patch = int(parts[2]) if len(parts) > 2 else 0
-
-        # Handling pre-release versions if present
-        if len(parts) > 3:
-            self.pre_release = parts[3]
+        self.major = int(m.group(1))
+        self.minor = int(m.group(2) or 0)
+        self.patch = int(m.group(3) or 0)
+        self.pre_release = m.group(4)
 
     def __str__(self):
         version = f"{self.major}.{self.minor}.{self.patch}"
@@ -176,11 +232,17 @@ def is_file_created_within_one_day(file_path):
     if not os.path.exists(file_path):
         return False
 
-    file_creation_time = os.path.getctime(file_path)
+    # The modification time: on Windows the creation time stays the same when a file is rewritten.
+    file_modified_time = os.path.getmtime(file_path)
     current_time = time.time()
-    time_difference = current_time - file_creation_time
+    time_difference = current_time - file_modified_time
 
     return time_difference <= 86400
+
+
+def aiohttp_connector():
+    # aiohttp before 3.9.2 reads ssl=True as "do not check", so ssl is passed only to turn the check off
+    return aiohttp.TCPConnector(ssl=False) if bypass_ssl else None
 
 
 async def get_data(uri, silent=False):
@@ -188,7 +250,7 @@ async def get_data(uri, silent=False):
         print(f"FETCH DATA from: {uri}", end="")
 
     if uri.startswith("http"):
-        async with aiohttp.ClientSession(trust_env=True, connector=aiohttp.TCPConnector(verify_ssl=not bypass_ssl)) as session:
+        async with aiohttp.ClientSession(trust_env=True, connector=aiohttp_connector()) as session:
             headers = {
                 'Cache-Control': 'no-cache',
                 'Pragma': 'no-cache',
@@ -205,6 +267,9 @@ async def get_data(uri, silent=False):
         json_obj = json.loads(json_text)
     except Exception as e:
         logging.error(f"[ComfyUI-Manager] An error occurred while fetching '{uri}': {e}")
+
+        if uri.startswith("http"):
+            raise
 
         return {}
 
@@ -230,14 +295,47 @@ def get_cache_state(uri):
     return "expired"
 
 
-def save_to_cache(uri, json_obj, silent=False):
-    cache_uri = get_cache_path(uri)
+def write_cache_file(cache_uri, json_obj):
+    """Write a cache file by replacing it, so that a write that stops part-way leaves the previous content.
+
+    Returns whether the cache was replaced. A cache that stays open elsewhere is left as it is,
+    with a warning: writing over it in place could be cut short, and the caller has its data anyway.
+    Takes `cache_lock`; do not call it while holding the lock."""
+    tmp_uri = f"{cache_uri}.{os.getpid()}.tmp"
 
     with cache_lock:
-        with open(cache_uri, "w", encoding='utf-8') as file:
-            json.dump(json_obj, file, indent=4, sort_keys=True)
-            if not silent:
-                logging.info(f"[ComfyUI-Manager] default cache updated: {uri}")
+        try:
+            with open(tmp_uri, "w", encoding='utf-8') as file:
+                json.dump(json_obj, file, indent=4, sort_keys=True)
+            try:
+                if os.path.exists(cache_uri):
+                    os.chmod(tmp_uri, os.stat(cache_uri).st_mode & 0o777)
+            except OSError:
+                # A file system that refuses chmod sets the mode itself.
+                pass
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_uri, cache_uri)
+                    return True
+                except OSError as e:
+                    # Windows does not replace a file that is open elsewhere. A reader has it open
+                    # for a moment only, so try again shortly.
+                    refusal = e
+                    if attempt < 2:
+                        time.sleep(0.1)
+            logging.warning(f"[ComfyUI-Manager] The cache could not be replaced and is left as it is: {cache_uri}\n=> {refusal}")
+            return False
+        finally:
+            # Gone after a replace; otherwise remove it if nothing holds it open.
+            try:
+                os.remove(tmp_uri)
+            except OSError:
+                pass
+
+
+def save_to_cache(uri, json_obj, silent=False):
+    if write_cache_file(get_cache_path(uri), json_obj) and not silent:
+        logging.info(f"[ComfyUI-Manager] default cache updated: {uri}")
 
 
 async def get_data_with_cache(uri, silent=False, cache_mode=True, dont_wait=False, dont_cache=False):
@@ -260,11 +358,8 @@ async def get_data_with_cache(uri, silent=False, cache_mode=True, dont_wait=Fals
     else:
         json_obj = await get_data(uri, silent=silent)
         if not dont_cache:
-            with cache_lock:
-                with open(cache_uri, "w", encoding='utf-8') as file:
-                    json.dump(json_obj, file, indent=4, sort_keys=True)
-                    if not silent:
-                        logging.info(f"[ComfyUI-Manager] default cache updated: {uri}")
+            if write_cache_file(cache_uri, json_obj) and not silent:
+                logging.info(f"[ComfyUI-Manager] default cache updated: {uri}")
 
     return json_obj
 
@@ -286,6 +381,538 @@ def extract_package_as_zip(file_path, extract_path):
         return None
 
 
+def is_inside(directory, name):
+    directory = os.path.abspath(directory)
+    try:
+        return os.path.commonpath((directory, os.path.abspath(os.path.join(directory, name)))) == directory
+    except ValueError:
+        # on Windows, a path of another drive
+        return False
+
+
+def switch_package_files(file_path, path):
+    import zipfile
+    try:
+        with zipfile.ZipFile(file_path, "r") as zip_ref:
+            extracted = zip_ref.namelist()
+    except zipfile.BadZipFile:
+        logging.error(f"File '{file_path}' is not a zip or is corrupted.")
+        return None
+
+    with open(os.path.join(path, '.tracking'), 'r', encoding='utf-8') as f:
+        # As the list is written: a name can start or end with a space.
+        prev_files = {line.rstrip('\n') for line in f}
+    root = os.path.abspath(path)
+    garbage = prev_files - set(extracted)
+    garbage = [os.path.abspath(os.path.join(root, x)) for x in garbage if is_inside(root, x)]
+
+    for x in garbage:
+        try:
+            if os.path.isfile(x):
+                os.remove(x)
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] A file of the old version is left: {e}")
+
+    folders = set()
+    for x in garbage:
+        while len(x) > len(root):
+            folders.add(x)
+            x = os.path.dirname(x)
+
+    real_root = os.path.realpath(root)
+
+    def reached_without_a_link(x):
+        return os.path.normcase(os.path.realpath(x)) == os.path.normcase(real_root + x[len(root):])
+
+    for x in sorted(folders, key=len, reverse=True):
+        try:
+            if not os.path.isdir(x) or not reached_without_a_link(x):
+                continue
+
+            # the files of a `__pycache__` are caches of the modules that were there, as those of Python and of numba
+            cache = os.path.join(x, '__pycache__')
+            if os.listdir(x) == ['__pycache__'] and reached_without_a_link(cache):
+                for name in os.listdir(cache):
+                    os.remove(os.path.join(cache, name))
+                os.rmdir(cache)
+
+            if not os.listdir(x):
+                os.rmdir(x)
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] A folder of the old version is left: {e}")
+
+    # after the files are removed: two names can be one file, as names that differ in case alone are on Windows
+    return extract_package_as_zip(file_path, path)
+
+
+def normalize_pip_name(name):
+    """Return the key used to compare pip package names.
+
+    Case is ignored and runs of '-', '_' and '.' are one separator (PEP 503), written
+    as '_'. `get_installed_packages()` returns its keys in this form.
+    """
+    return re.sub(r'[-_.]+', '_', name.strip()).lower()
+
+
+_PIP_LINE_TAIL_PATTERN = re.compile(r'\s[#-]')    # a comment or a pip option after the requirement
+_PIP_COMMENT_PATTERN = re.compile(r'(^|\s)#.*')    # as pip reads it: the '#' of a URL fragment starts no comment
+_PIP_INDEX_OPTIONS = {'--index-url', '--extra-index-url'}
+_PIP_EDITABLE_PATTERN = re.compile(r'(?:-e\s*|--editable(?:\s+|=))(\S+)')    # how pip reads -e and its target
+_PIP_MALFORMED_PATTERN = re.compile(r'([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\]\s*)?[<>=!~(]')
+_PIP_URL_PATTERN = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://')
+
+
+def parse_pip_spec(spec):
+    """Read a requirement line into (normalized name, has extras, version clauses).
+
+    Clauses are (operator, version) pairs, one per clause of the requirement. A direct
+    reference ('name @ url') has the single clause ('@', url), and a version that cannot
+    be parsed has ('?', text); neither can be compared with an installed version. A
+    trailing comment, an environment marker and pip options are ignored.
+
+    A line that is a URL is a direct reference without a name: (None, False, [('@', url)]).
+    Returns (None, False, []) for the other lines that do not name a package: paths and options.
+    """
+    text = spec.strip()
+    tail = _PIP_LINE_TAIL_PATTERN.search(text)
+    if tail is not None:
+        text = text[:tail.start()]
+
+    try:
+        requirement = Requirement(text)
+    except InvalidRequirement:
+        if _PIP_URL_PATTERN.match(text):
+            # pip splits a URL from its environment marker at '; '
+            return None, False, [('@', text.split('; ', 1)[0].rstrip())]
+        match = _PIP_MALFORMED_PATTERN.match(text)
+        if match is None:
+            return None, False, []
+        return normalize_pip_name(match.group(1)), match.group(2) is not None, [('?', text[match.end(1):].strip())]
+
+    name = normalize_pip_name(requirement.name)
+    extras = bool(requirement.extras)
+    if requirement.url:
+        return name, extras, [('@', requirement.url)]
+    return name, extras, [(specifier.operator, specifier.version) for specifier in requirement.specifier]
+
+
+def installer_args(requirement):
+    """The arguments of a requirement as the installer in use takes them.
+
+    uv installs an editable from a local folder only: where the arguments are `-e`
+    and a git URL, uv gets the URL alone, as a normal install, and a line says so.
+    """
+    if requirement[0] == '-e' and requirement[1].startswith('git+') and 'uv' in get_pip_cmd(force_uv=use_uv):
+        print(f"[ComfyUI-Manager] uv installs an editable from a local folder only: '{requirement[1]}' is installed without -e")
+        return requirement[1:]
+    return requirement
+
+
+def pip_install_args(line, overrides):
+    """The arguments that a line of requirements.txt gives to `pip install`, or [] if it has none.
+
+    Each line is installed on its own, and an option applies to its line only. The
+    comment is left out as pip leaves it out, so a URL keeps its fragment. A line that
+    `overrides` (pip_overrides.json) names is replaced. An editable requirement
+    (`-e path`, `--editable=path`) is `-e` and its target. A requirement followed by
+    index options, such as `--extra-index-url URL`, gives the requirement and the
+    options; any other line with a requirement is one argument, with the spaces of an
+    environment marker. Where `-e` and a git URL are two arguments, uv gets the URL
+    alone: it installs an editable from a local folder only. A line that starts with
+    another option than `-e`, such as `-r other.txt`, names no requirement and gives
+    none.
+    """
+    text = _PIP_COMMENT_PATTERN.sub('', line).strip()
+    if text in overrides:
+        print(f"[ComfyUI-Manager] '{text}' is remapped to '{overrides[text]}'")
+        text = overrides[text]
+    if not text:
+        return []
+    editable = _PIP_EDITABLE_PATTERN.match(text)
+    if editable is not None:
+        requirement, options = ['-e', editable.group(1)], text[editable.end():].split()
+    elif text.startswith('-'):
+        print(f"[ComfyUI-Manager] skip '{text}': the Manager installs requirements one row at a time and does not apply this row")
+        return []
+    else:
+        tail = _PIP_LINE_TAIL_PATTERN.search(text)
+        if tail is None:
+            return [text]
+        requirement, options = [text[:tail.start()].rstrip()], text[tail.start():].split()
+    if len(options) % 2 == 0 and set(options[::2]) <= _PIP_INDEX_OPTIONS:
+        return [*installer_args(requirement), *options]
+    return [text]
+
+
+def _upper_bound_state(operator, version, installed):
+    """Where an installed version sits against one upper-bound clause.
+
+    'above': pip would have to install an older version. 'at': the clause allows the
+    installed version and nothing newer in its range needs installing. 'below': the
+    clause does not constrain the installed version from above.
+    """
+    satisfied = Specifier(operator + version).contains(installed, prereleases=True)
+    if operator == '<':
+        return 'below' if satisfied else 'above'
+    if satisfied:
+        if operator == '<=' and not Specifier('==' + version).contains(installed, prereleases=True):
+            return 'below'
+        return 'at'
+    bound = Version(version[:-2] if version.endswith('.*') else version)
+    return 'above' if installed > bound else 'below'
+
+
+def _is_met(clauses, installed):
+    """Whether the installed version meets every clause."""
+    return all(Specifier(operator + version).contains(installed, prereleases=True) for operator, version in clauses)
+
+
+def _is_excluded(clauses, installed):
+    """Whether a '!=' clause rejects the installed version."""
+    return any(operator == '!=' and not Specifier('!=' + version).contains(installed, prereleases=True)
+               for operator, version in clauses)
+
+
+def _newer_version_allowed(clauses, installed):
+    """Whether some version newer than the installed one meets every clause.
+
+    Which versions exist is not known here. The clauses are asked about the versions
+    next to the installed one and next to the version of each clause, where a range
+    that a clause closes or excludes ends: the version itself, the one right after it,
+    and the next one at each level, which for '4.57.0' are '4.57.0.1', '4.57.1', '4.58'
+    and '5'; for a pre-release, a post-release or a development release, the next one
+    of its kind as well. Versions are written as long as the longest of them, so that
+    '1.0' beside '<1.0.1' is followed by '1.0.0.1'. The first post-release of a version
+    is asked about too.
+
+    A pre-release is asked about only when '==', '>=', '<=', '~=' or '===' names one:
+    every pip takes a pre-release then. Otherwise pip may install an older release
+    instead; pip before 25.0 does so even when '<' or '>' names a pre-release.
+
+    Another local build of the installed version is not asked about unless a clause
+    names it: a label says nothing about being newer, and pip would most often find
+    the build without a label.
+    """
+    requirement = SpecifierSet(','.join(operator + version for operator, version in clauses))
+    anchors = [installed]
+    pre_release_named = False
+    for operator, version in clauses:
+        try:
+            anchor = Version(version[:-2] if version.endswith('.*') else version)
+        except InvalidVersion:
+            continue    # '===' may name anything
+        anchors.append(anchor)
+        if operator in ('==', '>=', '<=', '~=', '===') and anchor.is_prerelease:
+            pre_release_named = True
+
+    width = max(len(anchor.release) for anchor in anchors)
+    candidates = []
+    for anchor in anchors:
+        epoch = f'{anchor.epoch}!' if anchor.epoch else ''
+        padded = anchor.release + (0,) * (width - len(anchor.release))
+        releases = [padded, padded + (1,)]
+        releases += [padded[:level] + (padded[level] + 1,) for level in range(width)]
+        candidates += [epoch + '.'.join(map(str, release)) for release in releases]
+        candidates.append(str(anchor))
+        if anchor.pre is not None:
+            candidates.append(f'{anchor.base_version}{anchor.pre[0]}{anchor.pre[1] + 1}')
+        candidates.append(f'{anchor.base_version}.post{0 if anchor.post is None else anchor.post + 1}')
+        if anchor.dev is not None:
+            candidates.append(f"{anchor.public.rsplit('.dev', 1)[0]}.dev{anchor.dev + 1}")
+
+    for candidate in map(Version, candidates):
+        if candidate.is_prerelease and not pre_release_named:
+            continue
+        if candidate > installed and requirement.contains(candidate, prereleases=True):
+            return True
+    return False
+
+
+def downgrade_protection(spec, clauses, extras, installed):
+    """Decide whether a requirement may replace a downgrade-protected installed package.
+
+    `clauses` and `extras` come from `parse_pip_spec()`; `installed` is the installed
+    version. Returns (blocked, error).
+
+    The requirement is blocked when any clause would make pip install an older version.
+    Without extras it is also blocked when it has no version or allows exactly the
+    installed version, where pip would change nothing. With extras pip would still add
+    the extras' dependencies, so those two cases are allowed.
+
+    The clauses are weighed together. A clause that allows the installed version does
+    not block the requirement when another clause sets a minimum above that version or
+    excludes it with '!=': pip then installs another version, and which one is left to
+    pip. When the installed version does not meet the clauses and no newer version meets
+    them either, the requirement is blocked, with or without extras, because pip has
+    only older versions to install.
+
+    An installed local build, such as a CUDA build, is given up only for a minimum above
+    it. A requirement that allows it is blocked without extras, whatever its other
+    clauses, and one that excludes it with '!=' is blocked unless it sets such a minimum:
+    pip would replace the build with whatever it finds.
+
+    It is blocked as well when a clause cannot be compared with the installed version;
+    `error` then says what was skipped, why, and how to proceed.
+    """
+    if not clauses:
+        return not extras, None
+
+    try:
+        current = Version(installed)
+        states = set()
+        for operator, version in clauses:
+            if operator in ('>=', '>', '!='):
+                continue
+            if operator not in ('<', '<=', '==', '===', '~='):
+                raise InvalidSpecifier(operator)
+            states.add(_upper_bound_state(operator, version, current))
+        only_older = not _is_met(clauses, current) and not _newer_version_allowed(clauses, current)
+        local_kept = (_is_excluded(clauses, current) and current.local is not None
+                      and not requires_newer_version(clauses, installed))
+    except (InvalidSpecifier, InvalidVersion):
+        return True, (
+            f"Skipped '{spec.strip()}': this package is protected by downgrade_blacklist, and its installed "
+            f"version ({installed}) cannot be compared with the requested version. Install it manually if it is "
+            "needed, or remove the package from downgrade_blacklist in config.ini if it was added there.")
+
+    if 'above' in states or only_older or local_kept:
+        return True, None
+    if 'at' in states and not extras:
+        # requires_newer_version() is also true when '!=' excludes the installed version
+        return current.local is not None or not requires_newer_version(clauses, installed), None
+    return False, None
+
+
+def requires_newer_version(clauses, installed):
+    """Whether the installed version fails the requirement where a newer version can meet it.
+
+    That is so when a clause sets a minimum above the installed version. It is also so
+    when '!=' or '>' leaves out the installed version itself and a newer version meets
+    every clause.
+
+    An installed local build, such as a CUDA build, is replaced only for a minimum above
+    it. '!=' is no ground for it, nor is '>' of its own version.
+
+    A clause is read as pip reads it. '>' also leaves out a post-release and a local
+    build of its version, and '==4.*' is met by a pre-release of 4.0. Clauses that
+    cannot be compared count as requiring a newer version, so that pip decides.
+    """
+    try:
+        current = Version(installed)
+        left_out = False    # by '>', although the installed version is not below its version
+        for operator, version in clauses:
+            if operator in ('>', '>=', '==', '===', '~='):
+                if Specifier(operator + version).contains(current, prereleases=True):
+                    continue
+                bound = Version(version[:-2] if version.endswith('.*') else version)
+                if current < bound:
+                    return True
+                left_out = left_out or operator == '>'
+            elif operator in ('@', '?'):
+                return True
+        if current.local is not None:
+            return False
+        return (left_out or _is_excluded(clauses, current)) and _newer_version_allowed(clauses, current)
+    except InvalidVersion:
+        return True
+
+
+def pip_block_reason(spec, blacklist, downgrade_blacklist):
+    """Return why a requirement must not be installed, or None if it may be.
+
+    'blacklisted': the package is in `blacklist`.
+    'downgrade blacklisted': the package is in `downgrade_blacklist`, is installed, and
+    `downgrade_protection()` blocks the requirement.
+
+    Names are compared in normalized form, so 'opencv-python', 'opencv_python' and
+    'OpenCV-Python' are the same package in both lists and in the requirement.
+    """
+    name, extras, clauses = parse_pip_spec(spec)
+    if name is None:
+        # The line does not name a package: only an identical blacklist entry applies.
+        return 'blacklisted' if spec.strip() in blacklist else None
+
+    if name in {normalize_pip_name(x) for x in blacklist}:
+        return 'blacklisted'
+
+    if name not in {normalize_pip_name(x) for x in downgrade_blacklist}:
+        return None
+
+    installed = get_installed_packages().get(name)
+    if installed is None:
+        return None
+
+    blocked, error = downgrade_protection(spec, clauses, extras, installed)
+    if error is not None:
+        logging.error("[ComfyUI-Manager] %s", error)
+    return 'downgrade blacklisted' if blocked else None
+
+
+def installed_from(url, name=None):
+    """The direct_url.json of the distribution that was installed from the URL of a direct reference, or None.
+
+    A URL gives no name and no version to look up, and pip has to fetch and build it to
+    learn them. pip and uv record where a distribution came from in its direct_url.json
+    (PEP 610), and that record is compared here.
+
+    A VCS URL is met by a distribution from that repository. Without a revision in the
+    URL any commit meets it, and with one the distribution must have been installed with
+    that revision, or be at that commit. The repository is not asked: a branch that has
+    moved on is not followed. Any other URL is met by a distribution from that archive.
+    A distribution from a local directory meets nothing: such a source is edited in
+    place, and pip installs it without a download.
+
+    A record holds the URL without its fragment, and the subdirectory that the fragment
+    names in a key of its own. A git repository is the same with and without '.git'.
+
+    `name` is the normalized name of a requirement that gives one ('name @ url'): only a
+    distribution of that name meets it.
+
+    Only a distribution whose name `get_installed_packages()` lists counts, and only when
+    the distributions of that name agree on the version and on the record. What an install
+    that was cut short leaves behind still has its record: alone its name is not listed,
+    and beside what took its place the two differ, and the installer is left to decide.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    vcs, _, scheme = parts.scheme.rpartition('+')
+    path, revision = parts.path, None
+    if vcs and '@' in path:
+        path, revision = path.rsplit('@', 1)
+    paths = [path]
+    if vcs == 'git':
+        paths.append(path[:-4] if path.endswith('.git') else path + '.git')
+    urls = [urlunsplit((scheme, parts.netloc, path, parts.query, '')) for path in paths]
+    subdirectory = re.search(r'(?:^|&)subdirectory=([^&]*)', parts.fragment)
+    subdirectory = subdirectory.group(1) if subdirectory else None
+
+    listed = get_installed_packages()
+    records, said = {}, {}
+    for distribution in importlib.metadata.distributions():
+        try:
+            metadata = distribution.metadata
+            record = distribution.read_text('direct_url.json')
+            origin = json.loads(record or '{}')
+        except (ValueError, OSError):
+            continue    # cut short, or not text; Python 3.15 raises a FileNotFoundError for a folder without METADATA
+        found = normalize_pip_name(metadata.get('Name') or '')
+        said.setdefault(found, set()).add((metadata.get('Version'), record))    # a set: a folder that is on the path twice is read twice
+        if not isinstance(origin, dict) or origin.get('url') not in urls or origin.get('subdirectory') != subdirectory:
+            continue
+        vcs_info = origin.get('vcs_info')
+        if isinstance(vcs_info, dict):
+            met = vcs_info.get('vcs') == vcs and revision in (None, vcs_info.get('requested_revision'), vcs_info.get('commit_id'))
+        else:
+            met = vcs_info is None and not vcs and 'archive_info' in origin
+        if met and found in listed and name in (None, found):
+            records.setdefault(found, origin)
+    for found, origin in records.items():
+        if len(said[found]) == 1:
+            return origin
+    return None
+
+
+def fix_cmd(install_args):
+    """The pip command with which a fix installs the arguments of a requirement line, from `pip_install_args()`.
+
+    A direct reference is installed again by force, whatever is installed: nothing but
+    its URL says what it should be. That command is run with `reinstall()`. Any other
+    requirement is installed as an install does it.
+    """
+    cmd = make_pip_cmd(['install', *install_args])
+    clauses = parse_pip_spec(install_args[0])[2]
+    if clauses and clauses[0][0] == '@':
+        # --no-deps: without it every package the distribution needs is installed again as well, torch among them.
+        # The cache is left out: with it uv installs the wheel it has built of the commit before, forced or not, and so
+        # does pip for a name with a commit. uv may link the files to its cache, and keeps none to link to here.
+        uv = 'uv' in cmd[:cmd.index('install')]
+        cmd += ['--force-reinstall', '--no-deps'] + (['--no-cache', '--link-mode', 'copy'] if uv else ['--no-cache-dir'])
+    return cmd
+
+
+def is_reinstall(cmd):
+    """Whether the command is a forced install that `fix_cmd()` built."""
+    requirement = pip_install_requirement(cmd)
+    if requirement is None or '--force-reinstall' not in cmd:
+        return False
+    clauses = parse_pip_spec(requirement)[2]
+    return bool(clauses) and clauses[0][0] == '@'
+
+
+def is_git_remote_usable(url):
+    try:
+        done = subprocess.run(['git', 'ls-remote', url, 'HEAD'], capture_output=True, timeout=30,
+                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+def reinstall(cmd, run):
+    """Fix the URL requirement of a forced install that `fix_cmd()` built, and return the exit code.
+
+    `run(cmd)` runs one command and returns its exit code, or raises CalledProcessError
+    for it as the `run_script` of cm-cli does. What it raised is raised again at the
+    end when the fix has failed.
+
+    The requirement is first installed as an install does it. That brings what the
+    distribution at the URL needs now, which the forced install leaves out, and changes
+    nothing when it cannot be had. Then the forced install puts a clean copy from the
+    URL there. If only the forced install fails, what is installed stays and meets the
+    requirement, so the exit code is 0 and the rest of the pack is fixed.
+
+    A cache is used in one case: the first install fails and the repository does not
+    answer. uv is then asked for the commit that `installed_from()` finds installed, from
+    its cache. pip has no option for that.
+    """
+    install = cmd.index('install')
+    base, requirement = cmd[:install + 1], cmd[install + 1]
+    name, _, clauses = parse_pip_spec(requirement)
+    raised = []
+
+    def step(command):
+        # flushed: cm-cli lets the command write to this stdout by itself
+        print(f"\n## ComfyUI-Manager: EXECUTE => {command}", flush=True)
+        try:
+            return run(command)
+        except subprocess.CalledProcessError as error:
+            raised.append(error)
+            return error.returncode
+
+    code = step(base + [requirement])
+    if code == 0:
+        if step(cmd) != 0:
+            print(f"[ComfyUI-Manager] could not install '{requirement}' again by force: what is installed is kept.")
+        return 0
+
+    origin = installed_from(clauses[0][1], name) or {}
+    vcs_info = origin.get('vcs_info')
+    if vcs_info and vcs_info.get('vcs') == 'git' and 'uv' in base and not is_git_remote_usable(origin['url']):
+        subdirectory = f"#subdirectory={origin['subdirectory']}" if 'subdirectory' in origin else ''
+        code = step(base + [f"git+{origin['url']}@{vcs_info.get('commit_id')}{subdirectory}", '--force-reinstall', '--no-deps', '--offline'])
+    if code != 0 and raised:
+        raise raised[0]
+    return code
+
+
+def pip_install_requirement(cmd):
+    """Return the requirement of a `pip install` command built by `make_pip_cmd()`, or None.
+
+    The base command varies (python -m pip, python -s -m pip, python -m uv pip, uv pip),
+    and options such as --index-url may follow the requirement.
+
+    The command must install one requirement, placed right after `install`. Only
+    `pip_install()` builds a command with an option first and several packages; it is
+    marked #FORCE and is not checked against the lists.
+    """
+    for i in range(len(cmd) - 2):
+        if cmd[i] == 'pip' and cmd[i + 1] == 'install':
+            return cmd[i + 2]
+    return None
+
+
 pip_map = None
 
 
@@ -304,8 +931,7 @@ def get_installed_packages(renew=False):
                     if y[0] == 'Package' or y[0].startswith('-'):
                         continue
 
-                    normalized_name = y[0].lower().replace('-', '_')
-                    pip_map[normalized_name] = y[1]
+                    pip_map[normalize_pip_name(y[0])] = y[1]
         except subprocess.CalledProcessError:
             logging.error("[ComfyUI-Manager] Failed to retrieve the information of installed pip packages.")
             return {}
@@ -350,7 +976,7 @@ def parse_requirement_line(line):
         res['operator'] = operator
 
     if version is not None:
-        res['version'] = StrictVersion(version)
+        res['version'] = version
 
     if index_url is not None:
         res['index_url'] = index_url
@@ -359,9 +985,21 @@ def parse_requirement_line(line):
 
 
 torch_torchvision_torchaudio_version_map = {
+    '2.15.0': ('0.29.2', '2.11.*'),
+    '2.14.1': ('0.29.1', '2.11.*'),
+    '2.14.0': ('0.29.0', '2.11.*'),
+    '2.13.0': ('0.28.0', '2.11.*'),
+    '2.12.1': ('0.27.1', '2.11.*'),
+    '2.12.0': ('0.27.0', '2.11.*'),
+    '2.11.0': ('0.26.0', '2.11.*'),
+    '2.10.0': ('0.25.0', '2.10.0'),
+    '2.9.1': ('0.24.1', '2.9.1'),
+    '2.9.0': ('0.24.0', '2.9.0'),
+    '2.8.0': ('0.23.0', '2.8.0'),
+    '2.7.1': ('0.22.1', '2.7.1'),
     '2.7.0': ('0.22.0', '2.7.0'),
     '2.6.0': ('0.21.0', '2.6.0'),
-    '2.5.1': ('0.20.0', '2.5.0'),
+    '2.5.1': ('0.20.1', '2.5.1'),
     '2.5.0': ('0.20.0', '2.5.0'),
     '2.4.1': ('0.19.1', '2.4.1'),
     '2.4.0': ('0.19.0', '2.4.0'),
@@ -373,19 +1011,19 @@ torch_torchvision_torchaudio_version_map = {
     '2.1.2': ('0.16.2', '2.1.2'),
     '2.1.1': ('0.16.1', '2.1.1'),
     '2.1.0': ('0.16.0', '2.1.0'),
-    '2.0.1': ('0.15.2', '2.0.1'),
+    '2.0.1': ('0.15.2', '2.0.2'),
     '2.0.0': ('0.15.1', '2.0.0'),
 }
 
 
-def torch_rollback(prev):
+def torch_rollback_by_version_table(prev, packages, options=()):
     spec = prev.split('+')
     if len(spec) > 1:
         platform = spec[1]
     else:
-        cmd = make_pip_cmd(['install', '--force', 'torch', 'torchvision', 'torchaudio'])
+        cmd = make_pip_cmd(['install', '--force', *packages, *options])
+        logging.info("[ComfyUI-Manager] restore PyTorch to the newest release")
         subprocess.check_output(cmd, universal_newlines=True)
-        logging.error(cmd)
         return
 
     torch_ver = StrictVersion(spec[0])
@@ -393,25 +1031,359 @@ def torch_rollback(prev):
     torch_torchvision_torchaudio_ver = torch_torchvision_torchaudio_version_map.get(torch_ver)
 
     if torch_torchvision_torchaudio_ver is None:
-        cmd = make_pip_cmd(['install', '--pre', 'torch', 'torchvision', 'torchaudio',
-                            '--index-url', f"https://download.pytorch.org/whl/nightly/{platform}"])
+        cmd = make_pip_cmd(['install', '--pre', *packages,
+                            '--index-url', f"https://download.pytorch.org/whl/nightly/{platform}", *options])
         logging.info("[ComfyUI-Manager] restore PyTorch to nightly version")
     else:
         torchvision_ver, torchaudio_ver = torch_torchvision_torchaudio_ver
-        cmd = make_pip_cmd(['install', f'torch=={torch_ver}', f'torchvision=={torchvision_ver}', f"torchaudio=={torchaudio_ver}",
-                            '--index-url', f"https://download.pytorch.org/whl/{platform}"])
+        versions = {'torch': torch_ver, 'torchvision': torchvision_ver, 'torchaudio': torchaudio_ver}
+        cmd = make_pip_cmd(['install', *[f'{name}=={versions[name]}' for name in packages],
+                            '--index-url', f"https://download.pytorch.org/whl/{platform}", *options])
         logging.info(f"[ComfyUI-Manager] restore PyTorch to {torch_ver}+{platform}")
 
     subprocess.check_output(cmd, universal_newlines=True)
 
 
+def _pytorch_index(build, option):
+    version = Version(build)
+    if version.is_devrelease:
+        return ['--pre', option, f"https://download.pytorch.org/whl/nightly/{version.local or 'cpu'}"]
+    if version.local is not None:
+        return [option, f"https://download.pytorch.org/whl/{version.local}"]
+    return []
+
+
+def _installed_version(name):
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _recorded_files(name):
+    try:
+        distribution = importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return []
+    # From the RECORD itself: files() leaves out the missing ones from Python 3.12 on
+    return [(distribution.locate_file(row[0]), int(row[2]))
+            for row in csv.reader((distribution.read_text('RECORD') or '').splitlines()) if len(row) == 3 and row[2]]
+
+
+def _required_here(name, extras=frozenset()):
+    found = []
+    for line in importlib.metadata.requires(name) or []:
+        try:
+            requirement = Requirement(line)
+        except InvalidRequirement:
+            continue
+        if requirement.marker is None or any(requirement.marker.evaluate({'extra': extra}) for extra in {*extras, ''}):
+            found.append((normalize_pip_name(requirement.name), set(requirement.extras)))
+    return found
+
+
+def _size_of_pytorch():
+    extras, todo = {}, [(name, set()) for name in ('torch', 'torchvision', 'torchaudio')]
+    while todo:
+        name, wanted = todo.pop()
+        if _installed_version(name) is None or name in extras and wanted <= extras[name]:
+            continue
+        extras[name] = extras.get(name, set()) | wanted
+        todo += _required_here(name, extras[name])
+    return {name: sum(size for _, size in _recorded_files(name)) for name in extras}
+
+
+def _space_to_restore(installed_before, installed_after, overwritten, size_of_pytorch, times_the_size):
+    return int(times_the_size * sum(size for name, size in size_of_pytorch.items()
+                                    if installed_after.get(name) != installed_before.get(name) or name in overwritten))
+
+
+def _overwritten(installed_before, installed_after, required_by_torch):
+    # cuDNN, cuSPARSELt, NCCL and NVSHMEM ship one distribution per CUDA version, all writing the same file paths.
+    return {name: installed_after[name] for name in sorted(required_by_torch)
+            if name in installed_after and installed_before.get(name) == installed_after[name]
+            and any(os.path.isfile(file) and os.path.getsize(file) != size for file, size in _recorded_files(name))}
+
+
+def _incomplete(required_by_torch):
+    return {name: _installed_version(name) for name in sorted(required_by_torch)
+            if any(not os.path.isfile(file) for file, _ in _recorded_files(name))}
+
+
+# The metadata of a torchvision or torchaudio can fit torch while its native library does not load beside it: a build
+# for another CUDA version, or the PyPI build beside a CPU torch. torch imports beside a cuDNN older than the one it
+# was built for; cudnn.version() compares the two without a GPU, and a CPU build has none to compare.
+_PYTORCH_CHECKS = {
+    'torch': 'import torch; torch.backends.cudnn.version()',
+    'torchvision': 'import torch, torchvision; torchvision.ops.nms(torch.rand(3, 4) * 10, torch.rand(3), 0.5)',
+    'torchaudio': 'import torch, torchaudio.functional as F; F.lowpass_biquad(torch.rand(1, 100), 16000, 300.0)',
+}
+
+
+_CHECK_TIME_LIMIT = 300
+
+# A .pth file or a module can print to the same stdout when Python starts, and can leave its line without an end.
+_CHECK_LINE = '[ComfyUI-Manager] PyTorch check:'
+_CHECK_DID_NOT_RUN = None
+
+
+def _not_working(names):
+    code = f"print({_CHECK_LINE!r}, flush=True)\n" + ''.join(
+        f"try:\n    {_PYTORCH_CHECKS[name]}\n    print({f'{_CHECK_LINE} {name}'!r}, flush=True)\nexcept Exception:\n"
+        f"    pass\n" for name in names)
+    try:
+        printed = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                                 timeout=_CHECK_TIME_LIMIT).stdout.splitlines()
+    except subprocess.TimeoutExpired:
+        return _CHECK_DID_NOT_RUN
+    def told(line):
+        return any(found.endswith(line) for found in printed)
+
+    if not told(_CHECK_LINE):
+        return _CHECK_DID_NOT_RUN
+    return [name for name in names if not told(f'{_CHECK_LINE} {name}')]
+
+
+class _Pip:
+    # Measured: pip holds a wheel in its temporary folder while it writes the files, at the peak 1.7 times the size of
+    # the files. With its cache it holds the wheel there too, at the peak 2.35 times for a CUDA torch for Windows.
+    times_the_size = 2
+
+    @contextlib.contextmanager
+    def environment(self):
+        before = os.environ.get('PIP_NO_CACHE_DIR')
+        os.environ['PIP_NO_CACHE_DIR'] = '1'
+        try:
+            yield
+        finally:
+            if before is None:
+                del os.environ['PIP_NO_CACHE_DIR']
+            else:
+                os.environ['PIP_NO_CACHE_DIR'] = before
+
+    def install(self, name, build, *options):
+        command = make_pip_cmd(['install', *options, f'{name}==={build}', *_pytorch_index(build, '--extra-index-url')])
+        try:
+            subprocess.check_output(command, universal_newlines=True)
+        except subprocess.CalledProcessError:
+            return False
+        return True
+
+    @contextlib.contextmanager
+    def putting_back(self, overwritten, torch):
+        # pip installs no distribution of a command again without all the others.
+        pins = [f'{name}=={version}' for name, version in overwritten.items()]
+        with tempfile.TemporaryDirectory() as wheels:
+            if pins:
+                try:
+                    subprocess.check_output(make_pip_cmd(['download', '--no-deps', '-d', wheels, *pins,
+                                                          *_pytorch_index(torch, '--extra-index-url')]),
+                                            universal_newlines=True)
+                except subprocess.CalledProcessError:
+                    raise RuntimeError(f"{', '.join(pins)} cannot be had")
+            yield []
+            left = [f'{name}=={version}' for name, version in overwritten.items()
+                    if _installed_version(name) == version]
+            if left:
+                subprocess.check_output(make_pip_cmd(['install', '--no-deps', '--force-reinstall', '--no-index',
+                                                      '--find-links', wheels, *left]), universal_newlines=True)
+
+    def own_index(self, torch):
+        return _pytorch_index(torch, '--index-url')
+
+    def install_again(self, broken, requirements, torch):
+        # pip joins PIP_EXTRA_INDEX_URL to an index and takes the highest version of all, which can be a build for
+        # another CUDA version.
+        index = _pytorch_index(torch, '--find-links')
+        if index:
+            *pre, _, url = index
+            index = [*pre, '--no-index', *[option for name in broken for option in ('--find-links', f'{url}/{name}/')]]
+        subprocess.check_output(make_pip_cmd(['install', '--force-reinstall', '--no-deps',
+                                              *[requirements[name] for name in broken], *index]),
+                                universal_newlines=True)
+
+    def install_files_again(self, name, version, torch):
+        subprocess.check_output(make_pip_cmd(['install', '--force-reinstall', '--no-deps', f'{name}=={version}',
+                                              *_pytorch_index(torch, '--extra-index-url')]), universal_newlines=True)
+
+
+class _Uv:
+    # Measured: uv unpacks a wheel into its cache and links the files from there, at the peak 1.06 times the size of
+    # the files. Where it copies them, it removes the old build first.
+    times_the_size = 1.5
+
+    def __init__(self):
+        # uv's version line can follow what Python prints as it starts.
+        try:
+            printed = subprocess.check_output([*make_pip_cmd([])[:-1], '--version'], universal_newlines=True)
+        except subprocess.CalledProcessError:
+            printed = ''
+        version = re.search(r'^uv (\d+(\.\d+)*)', printed, re.MULTILINE)
+        self.reads_index = version is not None and Version(version[1]) >= Version('0.4.23')
+
+    def environment(self):
+        return contextlib.nullcontext()
+
+    def install(self, name, build, *options):
+        # uv does not put back what it removed when a command fails while it installs, and an install command sent
+        # after it can lay the new build over what is left and report it as installed. uv ends a command when it
+        # cannot reach an index that the command names. A --extra-index-url of the command takes the place of
+        # UV_EXTRA_INDEX_URL.
+        index = _pytorch_index(build, '--extra-index-url')
+        command = make_pip_cmd(['install', *options, f'{name}==={build}', *index])
+        forms = [command, [*command, '--offline']]
+        if index:
+            forms.append([*make_pip_cmd(['install', *options, f'{name}==={build}', *index[:-2]]), '--offline'])
+        for form in forms:
+            try:
+                subprocess.check_output([*form, '--dry-run'], universal_newlines=True, stderr=subprocess.PIPE)
+            except subprocess.CalledProcessError as e:
+                if form is command:
+                    reason = '\n'.join(line for line in e.stderr.strip().splitlines()
+                                       if not line.startswith('Using Python '))
+                continue
+            if form is not command:
+                logging.info("[ComfyUI-Manager] restore PyTorch: the command does not resolve with its indexes, "
+                             "installing from uv's cache alone")
+            try:
+                subprocess.check_output(form, universal_newlines=True)
+            except subprocess.CalledProcessError:
+                logging.warning(f"[ComfyUI-Manager] restore PyTorch: installing {name} {build} failed, "
+                                f"sending it once more")
+                subprocess.check_output([*form, '--reinstall-package', name], universal_newlines=True)
+            return True
+        logging.warning(f"[ComfyUI-Manager] restore PyTorch: uv does not resolve the command: {reason}")
+        return False
+
+    def putting_back(self, overwritten, torch):
+        return contextlib.nullcontext([option for name in overwritten for option in ('--reinstall-package', name)])
+
+    def own_index(self, torch):
+        # uv reads --index before UV_INDEX, UV_EXTRA_INDEX_URL and the default index, and a --index of the command
+        # takes the place of UV_INDEX.
+        index = _pytorch_index(torch, '--index-url')
+        return [*index, '--index' if self.reads_index else '--extra-index-url', index[-1]] if index else []
+
+    def install_again(self, broken, requirements, torch):
+        again = [option for name in broken for option in ('--reinstall-package', name)]
+        subprocess.check_output(make_pip_cmd(['install', *requirements.values(), *self.own_index(torch), *again]),
+                                universal_newlines=True)
+
+    def install_files_again(self, name, version, torch):
+        subprocess.check_output(make_pip_cmd(['install', '--no-deps', f'{name}=={version}',
+                                              *_pytorch_index(torch, '--extra-index-url'),
+                                              '--reinstall-package', name]), universal_newlines=True)
+
+
+def _report_not_working(names):
+    if names is _CHECK_DID_NOT_RUN:
+        logging.warning("[ComfyUI-Manager] restore PyTorch: the check of what works did not run")
+    elif names:
+        logging.error(f"[ComfyUI-Manager] restore PyTorch: does not work after the restore: "
+                      f"{', '.join(f'{name} {_installed_version(name)}' for name in names)}")
+
+
+def torch_rollback(installed_before, installed_after, required_by_torch, size_of_pytorch):
+    tool = _Uv() if 'uv' in make_pip_cmd([]) else _Pip()
+    torch = installed_before['torch']
+    packages = [name for name in ('torch', 'torchvision', 'torchaudio')
+                if name in installed_before or name in installed_after]
+    changed = {name: installed_before[name] for name in ('torch', 'torchvision', 'torchaudio')
+               if name in installed_before and installed_after.get(name) != installed_before[name]}
+    logging.info(f"[ComfyUI-Manager] restore PyTorch: {', '.join(f'{name} {build}' for name, build in changed.items())}")
+
+    companions = {name: build for name, build in changed.items() if name != 'torch'}
+    overwritten = _overwritten(installed_before, installed_after, required_by_torch)
+    needed = _space_to_restore(installed_before, installed_after, overwritten, size_of_pytorch, tool.times_the_size)
+    free = shutil.disk_usage(sysconfig.get_path('purelib')).free
+    if free < needed:
+        raise RuntimeError(f"for safety the restore does not start: it can take {math.ceil(needed / 10 ** 6)} MB on "
+                           f"the disk of the Python environment, where {free // 10 ** 6} MB are free")
+    with tool.environment():
+        if 'torch' in changed or overwritten:
+            with tool.putting_back(overwritten, torch) as options:
+                torch_installed = tool.install('torch', torch, *options)
+                if not torch_installed:
+                    logging.warning(f"[ComfyUI-Manager] restore PyTorch: torch {torch} cannot be had, "
+                                    f"restoring by the version table instead")
+                    torch_rollback_by_version_table(torch, packages, options)
+            if not torch_installed:
+                _report_not_working(_not_working(packages))
+                return
+
+        for name, build in companions.items():
+            if not tool.install(name, build, '--no-deps'):
+                logging.warning(f"[ComfyUI-Manager] restore PyTorch: {name} {build} cannot be had, "
+                                f"installing a {name} that fits torch {torch} instead")
+
+        # torchaudio 2.11.0 declares no requirement on torch, so without a bound the resolver takes it beside an older
+        # torch. The bound is the next minor version of torch, as a patch release of torchaudio can be newer than its
+        # torch: 2.0.2 goes with 2.0.1.
+        version = Version(torch)
+        requirement = {'torch': f'torch==={torch}', 'torchvision': 'torchvision',
+                       'torchaudio': f'torchaudio<{version.major}.{version.minor + 1}'}
+        requirements = {name: requirement[name] for name in packages}
+        try:
+            subprocess.check_output(make_pip_cmd(['install', *requirements.values(), *tool.own_index(torch)]),
+                                    universal_newlines=True)
+        except subprocess.CalledProcessError as e:
+            logging.warning(f"[ComfyUI-Manager] restore PyTorch: the whole set failed to install, checking what "
+                            f"works: {e}")
+
+        broken = _not_working(packages)
+        if broken and 'torch' in broken:
+            # An uninstall takes the files that two distributions share.
+            incomplete = _incomplete(required_by_torch)
+            for name, version in incomplete.items():
+                try:
+                    tool.install_files_again(name, version, torch)
+                except subprocess.CalledProcessError:
+                    pass
+            if incomplete:
+                broken = _not_working(packages)
+
+        if broken and 'torch' not in broken:
+            torchvision = _installed_version('torchvision')
+            if 'torchvision' in broken and torchvision is not None:
+                requirements['torchvision'] = f"torchvision=={Version(torchvision).public}"
+            try:
+                tool.install_again(broken, requirements, torch)
+            except subprocess.CalledProcessError:
+                pass
+            broken = _not_working(packages)
+        _report_not_working(broken)
+
+
 class PIPFixer:
     def __init__(self, prev_pip_versions, comfyui_path, manager_files_path):
         self.prev_pip_versions = { **prev_pip_versions }
+        self.required_by_torch, self.size_of_pytorch = set(), {}
+        torch = prev_pip_versions.get('torch')
+        try:
+            list_names_the_installed_torch = torch is not None and _installed_version('torch') == torch
+            if list_names_the_installed_torch:
+                self.required_by_torch, self.size_of_pytorch = ({name for name, _ in _required_here('torch')},
+                                                                _size_of_pytorch())
+        except Exception as e:
+            logging.warning(f"[ComfyUI-Manager] restore PyTorch: what torch requires could not be read, "
+                            f"a restore will put no library back: {e!r}")
         self.comfyui_path = comfyui_path
         self.manager_files_path = manager_files_path
 
+    def pip_auto_fix_names(self):
+        """Return the normalized names of the packages listed in pip_auto_fix.list."""
+        pip_auto_fix_path = os.path.join(self.manager_files_path, "pip_auto_fix.list")
+        if not os.path.exists(pip_auto_fix_path):
+            return set()
+
+        with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
+            return {parse_pip_spec(x)[0] for x in f.readlines()}
+
     def fix_broken(self):
+        if not dependency_management_enabled:
+            logging.info("[ComfyUI-Manager] dependency management disabled; skipping PIPFixer.fix_broken()")
+            return
+
         new_pip_versions = get_installed_packages(True)
 
         # remove `comfy` python package
@@ -427,43 +1399,45 @@ class PIPFixer:
 
         # fix torch - reinstall torch packages if version is changed
         try:
-            if 'torch' not in self.prev_pip_versions or 'torchvision' not in self.prev_pip_versions or 'torchaudio' not in self.prev_pip_versions:
+            if 'torch' not in self.prev_pip_versions or 'torchvision' not in self.prev_pip_versions:
                 logging.error("[ComfyUI-Manager] PyTorch is not installed")
-            elif self.prev_pip_versions['torch'] != new_pip_versions['torch'] \
-                or self.prev_pip_versions['torchvision'] != new_pip_versions['torchvision'] \
-                or self.prev_pip_versions['torchaudio'] != new_pip_versions['torchaudio']:
-                    torch_rollback(self.prev_pip_versions['torch'])
+            elif any(self.prev_pip_versions[name] != new_pip_versions.get(name) for name in ('torch', 'torchvision')):
+                clear_pip_cache()
+                torch_rollback(self.prev_pip_versions, new_pip_versions, self.required_by_torch,
+                               self.size_of_pytorch)
         except Exception as e:
             logging.error("[ComfyUI-Manager] Failed to restore PyTorch")
             logging.error(e)
 
-        # fix opencv
+        # fix opencv - the OpenCV packages all install the `cv2` module; keep them at one version
         try:
-            ocp = new_pip_versions.get('opencv-contrib-python')
-            ocph = new_pip_versions.get('opencv-contrib-python-headless')
-            op = new_pip_versions.get('opencv-python')
-            oph = new_pip_versions.get('opencv-python-headless')
+            # From least to most preferred: the package installed last provides `cv2`.
+            # A headless package comes after one with the GUI, which needs system libraries that
+            # Linux may lack; within each kind, the one with the contrib modules comes last.
+            installed = {}
+            for x in ['opencv-python', 'opencv-contrib-python', 'opencv-python-headless', 'opencv-contrib-python-headless']:
+                version = new_pip_versions.get(normalize_pip_name(x))
+                if version is not None:
+                    installed[x] = version
 
-            versions = [ocp, ocph, op, oph]
-            versions = [StrictVersion(x) for x in versions if x is not None]
-            versions.sort(reverse=True)
-
-            if len(versions) > 0:
+            # pip_auto_fix.list decides the version of a package it lists; leave OpenCV to it then
+            listed = self.pip_auto_fix_names()
+            if len(installed) > 0 and not any(normalize_pip_name(x) in listed for x in installed):
                 # upgrade to maximum version
-                targets = []
-                cur = versions[0]
-                if ocp is not None and StrictVersion(ocp) != cur:
-                    targets.append('opencv-contrib-python')
-                if ocph is not None and StrictVersion(ocph) != cur:
-                    targets.append('opencv-contrib-python-headless')
-                if op is not None and StrictVersion(op) != cur:
-                    targets.append('opencv-python')
-                if oph is not None and StrictVersion(oph) != cur:
-                    targets.append('opencv-python-headless')
+                newest = max(installed.values(), key=Version)
+                targets = [x for x, version in installed.items() if Version(version) != Version(newest)]
 
                 if len(targets) > 0:
+                    # --no-deps: the newest version is already installed for another package;
+                    # its dependencies, such as numpy, must stay as they are
                     for x in targets:
-                        cmd = make_pip_cmd(['install', f"{x}=={versions[0].version_string}"])
+                        cmd = make_pip_cmd(['install', '--no-deps', f"{x}=={newest}"])
+                        subprocess.check_output(cmd, universal_newlines=True)
+
+                    preferred = list(installed)[-1]
+                    if preferred not in targets:
+                        # it was already at the newest version, and the installs above replaced its `cv2`
+                        cmd = make_pip_cmd(['install', '--no-deps', '--force-reinstall', f"{preferred}=={newest}"])
                         subprocess.check_output(cmd, universal_newlines=True)
 
                     logging.info(f"[ComfyUI-Manager] 'opencv' dependencies were fixed: {targets}")
@@ -506,26 +1480,17 @@ class PIPFixer:
                         parsed = parse_requirement_line(x)
                         need_to_reinstall = True
 
-                        normalized_name = parsed['package'].lower().replace('-', '_')
+                        normalized_name = normalize_pip_name(parsed['package'])
                         if normalized_name in new_pip_versions:
                             if 'version' in parsed and 'operator' in parsed:
-                                cur = StrictVersion(new_pip_versions[normalized_name])
-                                dest = parsed['version']
-                                op = parsed['operator']
-                                if cur == dest:
-                                    if op in ['==', '>=', '<=']:
-                                        need_to_reinstall = False
-                                elif cur < dest:
-                                    if op in ['<=', '<', '~=', '!=']:
-                                        need_to_reinstall = False
-                                elif cur > dest:
-                                    if op in ['>=', '>', '~=', '!=']:
-                                        need_to_reinstall = False
+                                specifier = Specifier(parsed['operator'] + parsed['version'])
+                                if specifier.contains(new_pip_versions[normalized_name], prereleases=True):
+                                    need_to_reinstall = False
 
                         if need_to_reinstall:
                             cmd_args = ['install']
                             if 'version' in parsed and 'operator' in parsed:
-                                cmd_args.append(parsed['package']+parsed['operator']+parsed['version'].version_string)
+                                cmd_args.append(parsed['package']+parsed['operator']+parsed['version'])
 
                             if 'index_url' in parsed:
                                 cmd_args.append('--index-url')
@@ -572,6 +1537,78 @@ def robust_readlines(fullpath):
         return []
 
 
+_PRINTABLE_ASCII = re.compile(r'[\t-\r -~]*')
+_PRINTABLE_ASCII_BYTES = bytes(range(0x09, 0x0e)) + bytes(range(0x20, 0x7f))
+_WIDE_UNICODE_CODECS = ('utf-16', 'utf-16-le', 'utf-16-be', 'utf-32', 'utf-32-le', 'utf-32-be')
+
+
+def _is_ascii_compatible_or_wide_unicode(encoding):
+    try:
+        codec = codecs.lookup(encoding)
+        if codec.name in _WIDE_UNICODE_CODECS:
+            return True
+        return codec.decode(_PRINTABLE_ASCII_BYTES)[0] == _PRINTABLE_ASCII_BYTES.decode('ascii')
+    except (LookupError, UnicodeDecodeError):
+        return False
+
+
+def _hands_pip_only_ascii(line):
+    before_comment = _PIP_COMMENT_PATTERN.sub('', line)
+    return before_comment.isspace() or _PRINTABLE_ASCII.fullmatch(before_comment) is not None
+
+
+def read_requirements_lines(fullpath):
+    try:
+        with open(fullpath, "r") as f:
+            return f.readlines()
+    except UnicodeDecodeError:
+        import chardet
+        with open(fullpath, "rb") as f:
+            encoding = chardet.detect(f.read())['encoding']
+
+        lines = None
+        if encoding is not None and _is_ascii_compatible_or_wide_unicode(encoding):
+            try:
+                with open(fullpath, "r", encoding=encoding) as f:
+                    lines = f.readlines()
+            except UnicodeDecodeError:
+                pass
+
+        if lines:
+            # chardet 7.1.0 names UTF-16-LE for a UTF-16 file with a byte order mark, which then stays in the text
+            lines[0] = lines[0].lstrip('\ufeff')
+
+        if lines is None or not all(_hands_pip_only_ascii(line) for line in lines):
+            raise
+        return lines
+
+
+def build_restart_command(argv, drop_args=()):
+    """
+    Rebuild the command line used to re-exec the current ComfyUI process.
+
+    `argv` is `sys.argv` of the running process; entries listed in `drop_args` are left out.
+    The result is meant to be passed to `os.execv(sys.executable, ...)`.
+
+    On Windows, `os.execv` does not quote anything: it joins the list with spaces into one
+    command line and the new process splits it again. Every entry is therefore quoted with
+    the MSVC rules (`subprocess.list2cmdline`), otherwise an argument such as `Profile 1`
+    comes back as two arguments. Other platforms pass the list through untouched.
+    """
+    argv = [x for x in argv if x not in drop_args]
+
+    if argv[0].endswith("__main__.py"):  # this is a python module
+        module_name = os.path.basename(os.path.dirname(argv[0]))
+        cmds = [sys.executable, '-m', module_name] + argv[1:]
+    else:
+        cmds = [sys.executable] + argv
+
+    if sys.platform.startswith('win32'):
+        cmds = [subprocess.list2cmdline([x]) for x in cmds]
+
+    return cmds
+
+
 def restore_pip_snapshot(pips, options):
     non_url = []
     local_url = []
@@ -582,13 +1619,22 @@ def restore_pip_snapshot(pips, options):
         if k.startswith("torch==") or k.startswith("torchvision==") or k.startswith("torchaudio==") or k.startswith("nvidia-"):
             continue
 
-        if v == "":
+        # pip freeze prints an editable install as `-e <path or url>`, after a comment line
+        if k.startswith('#'):
+            continue
+        elif k.startswith('-e '):
+            v = k[3:]
+            args = ['-e', v]
+        elif v == "":
             non_url.append(k)
+            continue
         else:
-            if v.startswith('file:'):
-                local_url.append(v)
-            else:
-                non_local_url.append(v)
+            args = [v]
+
+        if v.startswith('file:') or '://' not in v:
+            local_url.append(args)
+        else:
+            non_local_url.append(args)
 
 
     # restore other pips
@@ -597,7 +1643,7 @@ def restore_pip_snapshot(pips, options):
         # try all at once
         res = 1
         try:
-            res = subprocess.check_output(make_pip_cmd(['install'] + non_url))
+            res = subprocess.check_call(make_pip_cmd(['install'] + non_url))
         except Exception:
             pass
 
@@ -606,7 +1652,7 @@ def restore_pip_snapshot(pips, options):
             for x in non_url:
                 res = 1
                 try:
-                    res = subprocess.check_output(make_pip_cmd(['install', '--no-deps', x]))
+                    res = subprocess.check_call(make_pip_cmd(['install', '--no-deps', x]))
                 except Exception:
                     pass
 
@@ -617,22 +1663,23 @@ def restore_pip_snapshot(pips, options):
         for x in non_local_url:
             res = 1
             try:
-                res = subprocess.check_output(make_pip_cmd(['install', '--no-deps', x]))
+                res = subprocess.check_call(make_pip_cmd(['install', '--no-deps', *installer_args(x)]))
             except Exception:
                 pass
 
             if res != 0:
-                failed.append(x)
+                failed.append(' '.join(x))
 
     if '--pip-local-url' in options:
         for x in local_url:
             res = 1
             try:
-                res = subprocess.check_output(make_pip_cmd(['install', '--no-deps', x]))
+                res = subprocess.check_call(make_pip_cmd(['install', '--no-deps', *installer_args(x)]))
             except Exception:
                 pass
 
             if res != 0:
-                failed.append(x)
+                failed.append(' '.join(x))
 
     print(f"Installation failed for pip packages: {failed}")
+    return failed
