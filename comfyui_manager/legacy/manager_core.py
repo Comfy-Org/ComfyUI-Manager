@@ -70,9 +70,10 @@ default_custom_nodes_path = None
 
 
 class InvalidChannel(Exception):
-    def __init__(self, channel):
+    def __init__(self, channel, reason='The channel is not allowed. A channel has to be in `channels.list`.'):
         self.channel = channel
-        super().__init__(channel)
+        self.reason = reason
+        super().__init__(reason)
 
 
 def get_default_custom_nodes_path():
@@ -192,6 +193,13 @@ def normalize_channel(channel):
         return normalize_channel_url(channel)
     elif channel.startswith('http://') and get_config()['http_channel_enabled'] == True:
         return channel
+    elif channel.startswith('\\\\') or os.path.isabs(channel):
+        network_mode = get_config()['network_mode']
+        if network_mode == 'private':
+            return channel
+        for name, url in get_channel_dict().items():
+            if url == channel:
+                raise InvalidChannel(channel, f"The channel '{name}' is a folder, and a folder is allowed as a channel only with `network_mode = private`. The current network_mode is `{network_mode}`.")
 
     tmp_dict = get_channel_dict()
     channel_url = tmp_dict.get(channel)
@@ -1434,7 +1442,7 @@ class UnifiedManager:
             try:
                 repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
             except InvalidChannel as exc:
-                return ManagedResult('fail').fail(f'Invalid channel is used: {exc.channel}')
+                return ManagedResult('fail').fail(exc.reason)
             except LookupError as exc:
                 return ManagedResult('install').fail(str(exc))
 
@@ -1536,7 +1544,7 @@ class UnifiedManager:
                 try:
                     repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
                 except InvalidChannel as exc:
-                    return ManagedResult('fail').fail(f'Invalid channel is used: {exc.channel}')
+                    return ManagedResult('fail').fail(exc.reason)
                 except LookupError as exc:
                     return ManagedResult('install').fail(str(exc))
             install_path = self._git_install_path(node_id, version_spec, repo_url)
