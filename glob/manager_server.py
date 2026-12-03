@@ -735,7 +735,7 @@ async def fetch_customnode_mappings(request):
     """
     provide unified (node -> node pack) mapping list
     """
-    mode = request.rel_url.query["mode"]
+    mode = request.rel_url.query.get("mode", "cache")
 
     nickname_mode = False
     if mode == "nickname":
@@ -1125,14 +1125,16 @@ async def fetch_customnode_list(request):
     """
     provide unified custom node list
     """
-    if request.rel_url.query["mode"] == "local":
+    mode = request.rel_url.query.get("mode", "cache")
+
+    if mode == "local":
         channel = 'local'
     else:
         channel = core.get_config()['channel_url']
 
-    node_packs = await core.get_unified_total_nodes(channel, request.rel_url.query["mode"], 'cache')
-    json_obj_github = core.get_data_by_mode(request.rel_url.query["mode"], 'github-stats.json', 'default')
-    json_obj_extras = core.get_data_by_mode(request.rel_url.query["mode"], 'extras.json', 'default')
+    node_packs = await core.get_unified_total_nodes(channel, mode, 'cache')
+    json_obj_github = core.get_data_by_mode(mode, 'github-stats.json', 'default')
+    json_obj_extras = core.get_data_by_mode(mode, 'extras.json', 'default')
 
     core.populate_github_stats(node_packs, await json_obj_github)
     core.populate_favorites(node_packs, await json_obj_extras)
@@ -1216,7 +1218,7 @@ def check_model_installed(json_obj):
 @routes.get("/externalmodel/getlist")
 async def fetch_externalmodel_list(request):
     # The model list is only allowed in the default channel, yet.
-    json_obj = await core.get_data_by_mode(request.rel_url.query["mode"], 'model-list.json')
+    json_obj = await core.get_data_by_mode(request.rel_url.query.get("mode", "cache"), 'model-list.json')
 
     check_model_installed(json_obj)
 

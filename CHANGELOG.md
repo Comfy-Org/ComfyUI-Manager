@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A list request without `mode` is answered
+
+`GET /customnode/getlist`, `/customnode/getmappings` and
+`/externalmodel/getlist` answered 500 with `KeyError: 'mode'` when the
+request had no `mode` (#2740). Such a request is now answered as one with
+`mode=cache`. The pages of the Manager always send `mode`, so nothing changes
+for them.
+
 ### The Version column no longer shows an older registry version as an update
 
 The Version column of the Custom Nodes Manager showed `[↑<version>]` whenever
