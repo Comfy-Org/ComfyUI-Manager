@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A list request without `mode` is answered. `GET /v2/customnode/getmappings`
+  and, with the legacy UI, `/v2/customnode/getlist` and
+  `/v2/externalmodel/getlist` answered 500 with `KeyError: 'mode'` when the
+  request had no `mode` (#2740). Such a request is now answered as one with
+  `mode=cache`. The legacy pages always send `mode`, so nothing changes for
+  them.
+
 - The Version column of the legacy Custom Nodes Manager no longer shows an
   older registry version as an update. The column showed `[↑<version>]`
   whenever the installed version was not the latest version of the registry,

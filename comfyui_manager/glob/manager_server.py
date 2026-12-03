@@ -1427,7 +1427,7 @@ async def fetch_customnode_mappings(request):
     """
     provide unified (node -> node pack) mapping list
     """
-    mode = request.rel_url.query["mode"]
+    mode = request.rel_url.query.get("mode", "cache")
 
     nickname_mode = False
     if mode == "nickname":

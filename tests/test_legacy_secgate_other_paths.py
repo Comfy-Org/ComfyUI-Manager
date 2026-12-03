@@ -52,6 +52,7 @@ from _install_flags_testutil import (  # noqa: E402
 )
 
 _LEGACY_SERVER = None
+_GET_DATA = None
 
 
 def _import_legacy_server():
@@ -59,7 +60,7 @@ def _import_legacy_server():
     (idempotent; memoized). Returns the real module object so the tests drive
     the REAL gate function and REAL handlers — only the runtime *environment*
     is stubbed, never the gate logic."""
-    global _LEGACY_SERVER
+    global _LEGACY_SERVER, _GET_DATA
     if _LEGACY_SERVER is not None:
         return _LEGACY_SERVER
 
@@ -108,6 +109,7 @@ def _import_legacy_server():
     async def _inert_get_data(uri, *a, **k):
         return {"custom_nodes": [], "models": [], "node_map": {}}
 
+    _GET_DATA = mu.get_data
     mu.get_data = _inert_get_data
 
     _LEGACY_SERVER = importlib.import_module("comfyui_manager.legacy.manager_server")
@@ -116,7 +118,8 @@ def _import_legacy_server():
 
 @pytest.fixture(scope="module")
 def ms():
-    return _import_legacy_server()
+    yield _import_legacy_server()
+    sys.modules["comfyui_manager.common.manager_util"].get_data = _GET_DATA
 
 
 @pytest.fixture
