@@ -3073,6 +3073,36 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
         return path
 
 
+def prefer_recorded_extension(candidates, node_props):
+    """Several packs register the same node type: the extension-node-map's
+    order then decides and misattributes the node. The workflow records where
+    each node came from, so prefer the candidate that matches (issue #2666)."""
+    aux_id = (node_props or {}).get('aux_id')
+    if aux_id and len(candidates) > 1:
+        want = 'https://github.com/' + str(aux_id).strip().lower()
+        for candidate in candidates:
+            if candidate.lower().rstrip('/') == want:
+                return [candidate]
+    return candidates
+
+
+def resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns):
+    """Which extension provides `node_name`: the preemption map, the packs
+    registering the type (disambiguated by the properties the workflow
+    recorded for the node), then the node-name patterns."""
+    ext = preemption_map.get(node_name)
+    if ext is None:
+        candidates = rext_map.get(node_name)
+        if candidates is not None:
+            ext = prefer_recorded_extension(candidates, node_props)[0]
+    if ext is None:
+        for pat_ext in patterns:
+            if re.search(pat_ext[0], node_name):
+                ext = pat_ext[1]
+                break
+    return ext
+
+
 async def extract_nodes_from_workflow(filepath, mode='local', channel_url='default'):
     # prepare json data
     workflow = None
@@ -3102,7 +3132,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
         exit(-1)
 
     # extract nodes
-    used_nodes = set()
+    used_nodes = {}   # node type -> the properties the workflow recorded for it
 
     def extract_nodes(sub_workflow):
         for x in sub_workflow['nodes']:
@@ -3113,7 +3143,12 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
                 continue
 
             if node_name is not None and not (node_name.startswith('workflow/') or node_name.startswith('workflow>')):
-                used_nodes.add(node_name)
+                entry = used_nodes.setdefault(node_name, {})
+                props = x.get('properties') if isinstance(x, dict) else None
+                if isinstance(props, dict):
+                    for k in ('cnr_id', 'aux_id'):
+                        if props.get(k):
+                            entry[k] = props[k]
 
     if 'nodes' in workflow:
         extract_nodes(workflow)
@@ -3158,19 +3193,8 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
     used_exts = set()
     unknown_nodes = set()
 
-    for node_name in used_nodes:
-        ext = preemption_map.get(node_name)
-
-        if ext is None:
-            ext = rext_map.get(node_name)
-            if ext is not None:
-                ext = ext[0]
-
-        if ext is None:
-            for pat_ext in patterns:
-                if re.search(pat_ext[0], node_name):
-                    ext = pat_ext[1]
-                    break
+    for node_name, node_props in used_nodes.items():
+        ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns)
 
         if ext == 'https://github.com/comfyanonymous/ComfyUI':
             pass

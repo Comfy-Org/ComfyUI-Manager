@@ -1,0 +1,78 @@
+"""The workflow's own node properties must disambiguate shared node types.
+
+Several packs can register the same node type; `extract_nodes_from_workflow`
+used to take whichever pack the extension-node-map listed first, so a workflow
+built with twri/sdxl_prompt_styler was attributed to a different pack that
+also declares `SDXLPromptStyler` (issue #2666). The workflow records where
+each node came from in the node's properties (`aux_id` / `cnr_id`), and the
+resolver now prefers the candidate that matches.
+"""
+
+import ast
+import re
+
+import pytest
+
+from manager_test_utils import GLOB_DIR
+
+
+@pytest.fixture
+def resolvers():
+    """Compile the resolution helpers from the real manager_core source."""
+    path = GLOB_DIR / "manager_core.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = {"prefer_recorded_extension", "resolve_node_extension"}
+    functions = [node for node in tree.body
+                 if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert len(functions) == len(names), "resolution helpers not found in manager_core"
+    namespace = {"re": re}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), namespace)
+    return namespace
+
+
+TWRI = "https://github.com/twri/sdxl_prompt_styler"
+ADHERENCE = "https://github.com/regiellis/ComfyUI-SDXL-Adherence"
+
+
+def test_recorded_aux_id_wins_over_map_order(resolvers):
+    """The case from issue #2666: both packs declare SDXLPromptStyler, and the
+    map lists the wrong one first."""
+    candidates = [ADHERENCE, TWRI]
+    assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == [TWRI]
+
+
+def test_map_order_kept_without_a_record(resolvers):
+    candidates = [ADHERENCE, TWRI]
+    assert resolvers["prefer_recorded_extension"](candidates, {}) == candidates
+    assert resolvers["prefer_recorded_extension"](candidates, None) == candidates
+
+
+def test_recorded_aux_id_is_case_and_slash_tolerant(resolvers):
+    candidates = ["https://github.com/Twri/SDXL_Prompt_Styler/"]
+    assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == candidates
+
+
+def test_single_candidate_is_returned_untouched(resolvers):
+    candidates = [ADHERENCE]
+    assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == candidates
+
+
+def test_resolve_node_extension_preemption_first(resolvers):
+    preemption = {"SDXLPromptStyler": "https://github.com/comfyanonymous/ComfyUI"}
+    assert resolvers["resolve_node_extension"](
+        "SDXLPromptStyler", {"aux_id": "twri/sdxl_prompt_styler"}, {}, preemption, []
+    ) == "https://github.com/comfyanonymous/ComfyUI"
+
+
+def test_resolve_node_extension_pattern_fallback(resolvers):
+    rext_map = {"SomeOtherType": [TWRI]}
+    patterns = [(r"^KSampler.*", ADHERENCE)]
+    assert resolvers["resolve_node_extension"](
+        "KSamplerAdvanced", {}, rext_map, {}, patterns
+    ) == ADHERENCE
+
+
+def test_resolve_node_extension_unknown_type(resolvers):
+    assert resolvers["resolve_node_extension"](
+        "NoSuchType", {}, {}, {}, []
+    ) is None
