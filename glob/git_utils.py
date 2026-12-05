@@ -1,6 +1,7 @@
 import os
 import configparser
 import logging
+from urllib.parse import urlparse
 
 
 GITHUB_ENDPOINT = os.getenv('GITHUB_ENDPOINT')
@@ -152,15 +153,28 @@ def normalize_url(url) -> str:
 
 def normalize_to_github_id(url) -> str:
     if 'github' in url or (GITHUB_ENDPOINT is not None and GITHUB_ENDPOINT in url):
-        author = os.path.basename(os.path.dirname(url))
+        # a trailing '/' used to leave the repository name empty ('repo/'), and
+        # the '@' of a user in the authority is not the author: an ssh origin
+        # on POSIX yielded 'ssh://git@github.com' as the author. The owner and
+        # the repository are the first two segments of the git path, whatever
+        # scheme carries them and whatever trail the URL ends with.
+        url = url.strip().rstrip('/')
+        parsed = urlparse(url)
+        path = parsed.path if parsed.scheme else url.partition(':')[2]
+        segments = [s for s in path.split('/') if s]
+        if len(segments) >= 2:
+            repo_name = segments[-1]
+            if repo_name.endswith('.git'):
+                repo_name = repo_name[:-4]
+            return f"{segments[0]}/{repo_name}"
 
+        # fewer than two segments: keep the previous name composition
+        author = os.path.basename(os.path.dirname(url))
         if author.startswith('git@github.com:'):
             author = author.split(':')[1]
-
         repo_name = os.path.basename(url)
         if repo_name.endswith('.git'):
             repo_name = repo_name[:-4]
-
         return f"{author}/{repo_name}"
 
     return None
