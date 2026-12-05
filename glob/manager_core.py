@@ -3146,7 +3146,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
         exit(-1)
 
     # extract nodes
-    used_nodes = {}   # node type -> the properties the workflow recorded for it
+    used_nodes = {}   # node type -> distinct property records, one per instance
 
     def extract_nodes(sub_workflow):
         for x in sub_workflow['nodes']:
@@ -3157,12 +3157,18 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
                 continue
 
             if node_name is not None and not (node_name.startswith('workflow/') or node_name.startswith('workflow>')):
-                entry = used_nodes.setdefault(node_name, {})
+                record = {}
                 props = x.get('properties') if isinstance(x, dict) else None
                 if isinstance(props, dict):
                     for k in ('cnr_id', 'aux_id'):
                         if props.get(k):
-                            entry[k] = props[k]
+                            record[k] = props[k]
+                records = used_nodes.setdefault(node_name, [])
+                # two instances of a type registered by several packs may carry
+                # different identities; each record is resolved, so neither
+                # dependency is lost to whichever instance came last
+                if record not in records:
+                    records.append(record)
 
     if 'nodes' in workflow:
         extract_nodes(workflow)
@@ -3207,15 +3213,16 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
     used_exts = set()
     unknown_nodes = set()
 
-    for node_name, node_props in used_nodes.items():
-        ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, unified_manager.cnr_map)
+    for node_name, records in used_nodes.items():
+        for node_props in records:
+            ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, unified_manager.cnr_map)
 
-        if ext == 'https://github.com/comfyanonymous/ComfyUI':
-            pass
-        elif ext is not None:
-            used_exts.add(ext)
-        else:
-            unknown_nodes.add(node_name)
+            if ext == 'https://github.com/comfyanonymous/ComfyUI':
+                pass
+            elif ext is not None:
+                used_exts.add(ext)
+            else:
+                unknown_nodes.add(node_name)
 
     return used_exts, unknown_nodes
 
