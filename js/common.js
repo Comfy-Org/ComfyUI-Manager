@@ -448,7 +448,8 @@ export async function fetchData(route, options) {
 	if (status !== 200) {
 		return {
 			status,
-			error: new Error(statusText || "Unknown Error")
+			error: new Error(statusText || "Unknown Error"),
+			detail: await res.text().catch(() => "")
 		}
 	}
 

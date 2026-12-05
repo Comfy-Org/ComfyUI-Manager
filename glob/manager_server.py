@@ -1132,7 +1132,11 @@ async def fetch_customnode_list(request):
     else:
         channel = core.get_config()['channel_url']
 
-    node_packs = await core.get_unified_total_nodes(channel, mode, 'cache')
+    try:
+        node_packs = await core.get_unified_total_nodes(channel, mode, 'cache')
+    except core.InvalidChannel as e:
+        logging.warning(f"[ComfyUI-Manager] {e.reason}")
+        return web.Response(status=403, text=e.reason)
     json_obj_github = core.get_data_by_mode(mode, 'github-stats.json', 'default')
     json_obj_extras = core.get_data_by_mode(mode, 'extras.json', 'default')
 
@@ -2233,7 +2237,10 @@ async def default_cache_update():
         else:
             # load at least once
             await core.unified_manager.reload('remote', dont_wait=False)
-            await core.unified_manager.get_custom_nodes(channel_url, 'remote')
+            try:
+                await core.unified_manager.get_custom_nodes(channel_url, 'remote')
+            except core.InvalidChannel as e:
+                logging.warning(f"[ComfyUI-Manager] {e.reason}")
     else:
         await core.unified_manager.reload('remote', dont_wait=False, update_cnr_map=False)
 
