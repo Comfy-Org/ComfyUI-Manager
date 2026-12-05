@@ -374,6 +374,7 @@ class HtmlByDesignSinkTest(unittest.TestCase):
             "custom-nodes-manager.js": {
                 '`Failed to get custom node mappings: ${sanitizeHTML(String(res.error))}`);',
                 '`Failed to get workflow data: ${sanitizeHTML(String(result.error))}`);',
+                'res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get custom node list.");',
             },
             "node-usage-analyzer.js": {'sanitizeHTML(String(result.error)));'},
         }
@@ -415,7 +416,8 @@ class HtmlByDesignSinkTest(unittest.TestCase):
             "node-usage-analyzer.js": common | {
                 "errorMsg = `'${sanitizeHTML(String(item.name))}': `;", queue_error,
             },
-            "common.js": common | {"errorMsg = `'${displayTitle}': `;"},
+            "common.js": common | {"errorMsg = `'${displayTitle}': `;",
+                                   "errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\\n`;"},
         }
         mutations = re.compile(r"(?<![\w$.])errorMsg\s*(?:[+*/%&|^?-]*=(?!=)|\+\+|--)[^;]*;")
         for name, statements in expected.items():

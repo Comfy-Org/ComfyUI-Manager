@@ -441,7 +441,11 @@ def disable_node(node_spec_str: str, is_all=False, cnt_msg=''):
 
 
 def show_list(kind, simple=False):
-    custom_nodes = asyncio.run(unified_manager.get_custom_nodes(channel=cmd_ctx.channel, mode=cmd_ctx.mode))
+    try:
+        custom_nodes = asyncio.run(unified_manager.get_custom_nodes(channel=cmd_ctx.channel, mode=cmd_ctx.mode))
+    except core.InvalidChannel as e:
+        print(f"ERROR: {e.reason}", style="bold red")
+        raise typer.Exit(code=1)
 
     # collect not-installed unknown nodes
     not_installed_unknown_nodes = []
@@ -1289,7 +1293,11 @@ def export_custom_node_ids(
         for x in unified_manager.cnr_map.keys():
             print(x, file=output_file)
 
-        custom_nodes = asyncio.run(unified_manager.get_custom_nodes(channel=cmd_ctx.channel, mode=cmd_ctx.mode))
+        try:
+            custom_nodes = asyncio.run(unified_manager.get_custom_nodes(channel=cmd_ctx.channel, mode=cmd_ctx.mode))
+        except core.InvalidChannel as e:
+            print(f"ERROR: {e.reason}", style="bold red")
+            raise typer.Exit(code=1)
         for x in custom_nodes.values():
             if 'cnr_latest' not in x:
                 if len(x['files']) == 1:

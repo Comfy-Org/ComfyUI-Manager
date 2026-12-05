@@ -11,6 +11,244 @@ or `https://user:token@host/owner/repo.git` was read as one. The install cloned
 failed. Only an `@` in the path, as in `https://github.com/owner/repo@<commit>`,
 names a commit now, also after such a URL.
 
+### An install by a git URL clones the repository, also one that the registry lists
+
+`cm-cli install <url>` and **Install via Git URL** did not clone a repository
+that the registry lists: they asked the registry for the latest version of
+that nodepack and unpacked its archive, and said `[INSTALLED] <url>` as for a
+clone. The folder had no `.git`, and what the repository got after that
+version was not in it. The same URL with `@<commit>` was cloned.
+
+The URL without a commit is now cloned as well, as the nightly of the
+nodepack, and the clone is of the URL that was given. A registry version of
+the nodepack that is enabled is disabled for that clone. A nightly of the
+nodepack that is already installed is kept as it is, and nothing is cloned. A
+URL with `@<commit>` is cloned as before. The install also takes `--no-deps`
+for such a repository now.
+
+A nightly install over an enabled version disabled that version first, and
+left the nodepack with no enabled version when the repository could not be
+cloned. The version is now enabled again in that case. A clone that arrives
+and whose install script then fails stays in place with the version disabled,
+as before. This is also so for `cm-cli install <id>@nightly` and for a switch
+to `nightly` in **Custom Nodes Manager**.
+
+A nightly install of a nodepack that the registry lists and the channel does
+not failed with `Node '<id>@nightly' not found` (#1812). That is why the
+install by a URL was moved to the registry version in 3.32. The repository of
+such a nodepack is now taken from the registry: `cm-cli install <id>@nightly`
+installs it, and `cm-cli reinstall` of its nightly clone clones it again,
+where it said `not found` and left the clone.
+
+### A folder can be a channel of a private network
+
+With `network_mode = private`, a line of `channels.list` can name a folder,
+such as `private::\\NAS\comfy\channel` or `private::/srv/comfy/channel`. Such a
+line was refused with `An invalid channel was used`: the channel was in the
+Channel menu, and its list did not load. The folder is now read as a channel,
+so a closed network needs no web server for its own `custom-node-list.json`.
+Only a folder that is written in `channels.list` is a channel, and only on a
+private network. A folder that a request names, or that only `channel_url` of
+`config.ini` names, is refused as before.
+
+With another `network_mode` the folder is refused, and the refusal names the
+channel as `channels.list` names it and the setting that it needs, not the
+folder. The Custom Nodes Manager shows it in place of
+`Failed to get custom node list.`, an install from that channel reports it,
+`cm-cli show` prints it in place of a traceback, and the start logs it as a
+warning. A refused channel no longer stops the tasks of the start with a
+traceback. For a channel that `channels.list` does not have, the Custom Nodes
+Manager, `cm-cli` and an install say that a channel has to be in
+`channels.list`, without its URL or folder.
+
+### A list request without `mode` is answered
+
+`GET /customnode/getlist`, `/customnode/getmappings` and
+`/externalmodel/getlist` answered 500 with `KeyError: 'mode'` when the
+request had no `mode` (#2740). Such a request is now answered as one with
+`mode=cache`. The pages of the Manager always send `mode`, so nothing changes
+for them.
+
+### The Version column no longer shows an older registry version as an update
+
+The Version column of the Custom Nodes Manager showed `[↑<version>]` whenever
+the installed version was not the latest version of the registry, so a
+nodepack installed at 1.78.1 showed `[↑1.47.0]` when the registry had 1.47.0
+as its latest (#3272). The arrow is now shown only when the version of the
+registry is newer. For a version that is not only numbers, such as
+`2.0.0rc1`, an enabled nodepack shows the arrow when an update is offered for
+it, and a disabled one is as before. The **Update** button is not changed: it
+was already offered only for a newer version.
+
+### aria2 does not download a file that is already there
+
+With aria2 as the downloader, an install of a model whose file was already in
+its folder downloaded the model once more. aria2 saved the download next to
+the file under another name (`<name>.1.<ext>`), and the install was reported
+as done. Nothing is downloaded now and the file that is there is kept, as
+with an install without aria2. A part of a file that aria2 keeps a control
+file for (`<name>.aria2`) is still continued.
+
+### An aria2 on the same machine can be the downloader
+
+With aria2 as the downloader, the Manager asks aria2 to save a file into
+`/models/...` or `/custom_nodes`, which is where the container of
+`docs/en/use_aria2.md` sees the folders of ComfyUI. An aria2 that runs on the
+same machine without a container cannot write there, and its downloads failed
+(#2999). With `COMFYUI_MANAGER_ARIA2_SAME_PATHS=true` the Manager gives aria2
+each folder as ComfyUI sees it. Without the variable nothing changes.
+
+### A download through aria2 that fails is reported as failed
+
+With `COMFYUI_MANAGER_ARIA2_SERVER` set, the Manager did not look at what
+aria2 did with a download. A model was reported as installed when aria2 had
+failed the download, or had saved the file in a folder that ComfyUI does not
+read. A download that aria2 had queued behind others was not waited for: a
+model was reported as installed before its file was there, and the install of
+a registry nodepack failed with `Failed to extract archive`. An install now
+waits for a download that aria2 has queued, and fails with the error of aria2
+when aria2 fails the download, or when the download is paused or removed in
+aria2 before it is complete. It also fails when the file is not where
+ComfyUI reads it, as when aria2 does not see the ComfyUI folder as `/`
+(`docs/en/use_aria2.md`): the terminal names the folder that aria2 wrote to.
+When the download of the archive of a registry nodepack fails, the part that
+was downloaded and the control file of aria2 no longer stay in `custom_nodes`.
+
+### A nodepack that two node mappings name shows all its nodes, and the list is drawn
+
+Two node mappings can name one nodepack, one by its id or git URL and one by
+its `title_aux`. In the Custom Nodes Manager the second mapping replaced the
+nodes of the first. When another nodepack had a node of the first mapping,
+the page failed with `TypeError: Cannot read properties of undefined (reading
+'conflicts')` and drew no list (#2502). A node that both mappings name showed
+a conflict with no other nodepack, or each other nodepack twice. The Nodes
+column and the node list of such a nodepack now have the nodes of both
+mappings, and each conflict names each other nodepack once. A row can
+therefore list more nodes than before.
+
+### The Model Manager finds a model in a subfolder of an extra model path
+
+A model whose folder in the list has a subfolder, such as `checkpoints/SD1.5`,
+was shown as not installed when its file was in that subfolder of a folder
+that `extra_model_paths.yaml` adds (#1844). The Model Manager now also asks
+ComfyUI where the file is. ComfyUI looks in every folder it has for the first
+part of the path, the extra ones included, so the model is shown as installed.
+A model that was shown as installed before still is.
+
+### A conflict in the Custom Nodes Manager counts only enabled nodepacks
+
+The Nodes column of the Custom Nodes Manager counted a conflict for every
+node name that another nodepack in the list also has, whether that nodepack
+is installed or not. An enabled nodepack showed `N conflicts` for nodepacks
+that are disabled or not installed, which ComfyUI does not load (#3092,
+#3273). A conflict now counts only another enabled nodepack. An enabled
+nodepack shows `N conflicts`, and its node list says
+`Conflict with enabled packs`. A disabled or not installed nodepack shows
+`N potential conflicts` for the enabled nodepacks it would conflict with, and
+its node list says `Potential conflict if installed/enabled with`. In the
+Nodes column `N potential conflicts` takes two lines. Two nodepacks that are
+both not enabled show nothing for each other.
+
+### An install without a version enables a disabled registry nodepack, and an enable request fails for one the registry data does not list
+
+An install without a version did not see a registry nodepack that was
+disabled: with the nodepack disabled at 1.0.0 and the registry at 2.0.0,
+`cm-cli install <id>` installed 2.0.0. It now enables 1.0.0, with no download
+(#3469, #3528). Where the folder of the newest disabled version is gone, it
+enables the newest version whose folder is there.
+
+A request to enable a disabled nodepack that the registry data does not list
+was answered with success, and nothing was enabled. It is now answered with
+400 and `Specified inactive node not exists: <id>`. The Custom Nodes Manager
+shows such a nodepack as not installed and has no **Enable** for it, so the
+page does not send this request.
+
+### An install from a Git URL installs the dependencies when Windows cannot read `requirements.txt`
+
+An install of a nodepack from a Git URL (**Install via Git URL**,
+`cm-cli install <URL>`, `cm-cli install-deps`) read its `requirements.txt` in
+the encoding of the locale, which on Windows is the ANSI code page. A UTF-8
+file with a Chinese or Korean comment failed with `UnicodeDecodeError`, and
+the nodepack was cloned without its dependencies (#3520). When the locale
+cannot read the file, the install now reads it in the encoding that `chardet`
+names, if every line is printable ASCII outside its comment. Otherwise, as
+for a file that is not text or a requirement with a non-ASCII path, it fails
+with the same error as before. Such a failure no longer installs the lines in
+front of the byte it fails on.
+
+### A nodepack that only the registry lists shows Update when the registry has a newer version
+
+A nodepack that is in the registry and not in the node list never showed
+**Update** in the Custom Nodes Manager, and the Update filter did not list it,
+even when the registry had a newer version (#3220, #3261). The row showed
+**Try update**, which did update it, but nothing said that an update was
+there. The row of an enabled nodepack of this kind now shows **Update**, and
+the Update filter lists it. A nodepack installed as nightly gets no **Update**
+this way, as for a nodepack of the node list. When such a nodepack failed to
+import and has a newer version, its row shows **Update** in place of
+`IMPORT FAILED ↗` and **Try fix**, as the row of a nodepack of the node list
+already did. The Import Failed filter still lists it.
+
+### The log file has no color codes of the console
+
+The Manager writes what ComfyUI prints to the console and to the log file,
+`comfyui.log` in the user directory. The color codes of the console, such as
+`ESC[32m`, went into the file as well, where an editor or `grep` shows them as
+text (#3315). They are now left out of the file, and the console keeps its
+colors. To keep them in the file as before, set
+`strip_ansi_file_logging = false` in `config.ini`.
+
+### The Node Usage Analyzer counts the nodes inside subgraphs, and Uninstall Selected uninstalls
+
+The Node Usage Analyzer counted only the nodes at the top of a workflow, not
+those inside a subgraph, and left out a workflow that had a `null` node. A
+nodepack that was used only there showed 0 workflows and was offered for
+uninstall. The nodes of every subgraph are now counted, and a workflow with
+a malformed node is counted without that node (#3285). A node whose `cnr_id`
+is not text stopped the whole count with
+`TypeError: cnrId.toLowerCase is not a function`. Such a `cnr_id` is now left
+out.
+
+**Uninstall Selected** uninstalled nothing. The page said to restart ComfyUI,
+and the uninstalls ran at the next Update All, where a nodepack that only the
+registry lists failed with `An error occurred while uninstalling 'None'.` The
+uninstalls now run at once. When the queue cannot be started, the page says
+`Couldn't start the uninstall queue (HTTP <status>). Nothing was
+uninstalled.`, and the uninstalls still run at the next Update All, as
+before.
+
+### The PyTorch restore after a nodepack installs the builds that were installed before
+
+When a nodepack changed torch or torchvision and the torch from before had
+no local label, Manager installed the newest releases, and through uv
+nothing. For a torch with a label it installed the versions of a table that
+ends at 2.7.0, or the newest nightly build. A nodepack that removed torch,
+or removed torchvision and left torch as it was, ended the restore with
+`Failed to restore PyTorch`.
+
+Now Manager installs each of torch, torchvision and torchaudio that is not
+the build it was before as that build, such as `torch===2.14.0+cu130` from
+`https://download.pytorch.org/whl/cu130`. A torchvision or torchaudio whose
+build cannot be had is replaced by one that fits that torch. A package that
+this torch requires is installed again with it when another package wrote
+over one of its files, as a torch of another CUDA version does with the
+CUDA libraries. A last command resolves torch with torchvision and
+torchaudio: what fits that torch stays, what does not is replaced, and a
+dependency that the nodepack removed comes back.
+
+Then Manager checks in a separate process that torch, torchvision and
+torchaudio work. For a torch that does not, the packages it requires that
+lack a file are installed again. A torchvision or torchaudio that does not
+is installed again from torch's index. What still does not work is named in
+an ERROR line. When the torch from before cannot be had, Manager restores
+by its version table as before; the table now goes up to 2.15.0. With uv,
+the command that installs torch, or a changed torchvision or torchaudio, at
+its build is sent only in a form that a dry run resolved, and once more
+when it fails while it installs. For safety the restore does not start when
+the disk has less free space than it can take: twice the size of what it
+installs again with pip, one and a half times with uv. pip runs without its
+cache during the restore, so that it holds each wheel once.
+
 ### cm-cli reinstall keeps the version that is installed
 
 `cm-cli reinstall <nodepack>` without a version removed the nodepack and
