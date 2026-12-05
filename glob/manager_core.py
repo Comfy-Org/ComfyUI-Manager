@@ -1939,12 +1939,12 @@ class ManagerFuncs:
     def get_current_preview_method(self):
         return "none"
 
-    def run_script(self, cmd, cwd='.'):
+    def run_script(self, cmd, cwd='.', env=None):
         if len(cmd) > 0 and cmd[0].startswith("#"):
             print(f"[ComfyUI-Manager] Unexpected behavior: `{cmd}`")
             return 0
 
-        subprocess.check_call(cmd, cwd=cwd, env=get_script_env())
+        subprocess.check_call(cmd, cwd=cwd, env={**get_script_env(), **(env or {})})
 
         return 0
 
@@ -2505,6 +2505,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
     await unified_manager.reload('cache')
     await unified_manager.get_custom_nodes('default', 'cache')
 
+    given_url, url = url, git_utils.url_without_credentials(url)
+
     print(f"{msg_prefix}Install: {url}")
 
     result = ManagedResult('install-git')
@@ -2548,13 +2550,14 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
 
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
+            credentials = git_utils.credentials_of(given_url)
 
             if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
+                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else []), cwd=get_default_custom_nodes_path(), env=git_utils.environment_with_credentials(credentials))
                 if res != 0:
                     return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
             else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress())
+                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress(), env=git_utils.environment_with_credentials(credentials))
                 if commit_id!= "":
                     repo.git.checkout(commit_id)
                     repo.git.submodule('update', '--init', '--recursive')

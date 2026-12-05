@@ -13,8 +13,8 @@ URLS = [
     (f'git@{GITLAB.replace("/", ":", 1)}', f'git@{GITLAB.replace("/", ":", 1)}', '', f'git@{GITLAB.replace("/", ":", 1)}'),
     (f'ssh://git@{GITLAB}', f'ssh://git@{GITLAB}', '', f'ssh://git@{GITLAB}'),
     (f'ssh://git@{GITLAB}@v1.0', f'ssh://git@{GITLAB}', 'v1.0', f'ssh://git@{GITLAB}'),
-    (f'https://user:token@{GITLAB}', f'https://user:token@{GITLAB}', '', f'https://user:token@{GITLAB}'),
-    (f'https://user:token@{GITLAB}@abc1234', f'https://user:token@{GITLAB}', 'abc1234', f'https://user:token@{GITLAB}'),
+    (f'https://user:token@{GITLAB}', f'https://user:token@{GITLAB}', '', f'https://{GITLAB}'),
+    (f'https://user:token@{GITLAB}@abc1234', f'https://user:token@{GITLAB}', 'abc1234', f'https://{GITLAB}'),
 ]
 
 SCRIPT = '''
