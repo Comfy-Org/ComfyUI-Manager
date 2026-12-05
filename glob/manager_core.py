@@ -16,7 +16,7 @@ from datetime import datetime
 
 import git
 from git.remote import RemoteProgress
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 from tqdm.auto import tqdm
 import time
 import yaml
@@ -2480,11 +2480,33 @@ def is_valid_url(url):
 
 
 def extract_url_and_commit_id(s):
-    index = s.rfind('@')
-    if index == -1:
+    """Split a trailing '@<commit_id>' from a git URL.
+
+    The ref convention lives in the URL's path. The '@' of a user in the
+    authority ('git@github.com:owner/repo', 'https://user@host/...') is not a
+    ref: splitting there used to turn 'git@github.com:owner/repo' into the url
+    'git' and clone that (issue #3627). An scp-like string carries no
+    '@commit' ref at all.
+    """
+    parsed = urlparse(s)
+    if not parsed.scheme:
         return (s, '')
-    else:
-        return (s[:index], s[index+1:])
+    path, sep, ref = parsed.path.rpartition('@')
+    if not sep or not ref:
+        return (s, '')
+    return (urlunparse(parsed._replace(path=path)), ref)
+
+
+def git_repo_name(url):
+    """The directory name a git URL clones into: the last path segment.
+
+    The whole string is not a name for an scp-style URL
+    ('git@github.com:owner/repo' would name a directory containing a colon or
+    a nested path, not 'repo').
+    """
+    if '://' not in url and ':' in url:
+        url = url.rsplit(':', 1)[1]
+    return os.path.splitext(os.path.basename(url.rstrip('/')))[0]
 
 async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=False):
     await unified_manager.reload('cache')
@@ -2508,7 +2530,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             new_url, commit_id = extract_url_and_commit_id(url)
             if commit_id != "":
                 url = new_url
-            repo_name = os.path.splitext(os.path.basename(url))[0]
+            repo_name = git_repo_name(url)
 
             # NOTE: Keep original name as possible if unknown node
             # node_dir = f"{repo_name}@unknown"
