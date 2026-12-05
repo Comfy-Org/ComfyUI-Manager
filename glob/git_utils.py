@@ -1,6 +1,7 @@
 import os
 import configparser
 import logging
+import re
 
 
 GITHUB_ENDPOINT = os.getenv('GITHUB_ENDPOINT')
@@ -150,12 +151,15 @@ def normalize_url(url) -> str:
     return url
 
 
+_HOST_OF_GIT_URL = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://)?(?:[^/@]*@)?([^/:]*)')
+
+
 def normalize_to_github_id(url) -> str:
-    if 'github' in url or (GITHUB_ENDPOINT is not None and GITHUB_ENDPOINT in url):
+    if 'github' in _HOST_OF_GIT_URL.match(url).group(1).lower() or (GITHUB_ENDPOINT is not None and GITHUB_ENDPOINT in url):
         author = os.path.basename(os.path.dirname(url))
 
-        if author.startswith('git@github.com:'):
-            author = author.split(':')[1]
+        if ':' in author:
+            author = author.rsplit(':', 1)[1]
 
         repo_name = os.path.basename(url)
         if repo_name.endswith('.git'):

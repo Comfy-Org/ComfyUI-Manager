@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Install via Git URL keeps the user of an SSH or token URL
+
+Installing a nodepack by a git URL read the part after the last `@` as a commit,
+so the user of `git@github.com:owner/repo.git`, `ssh://git@host/owner/repo.git`
+or `https://user:token@host/owner/repo.git` was read as one. The install cloned
+`git`, `ssh://git` or `https://user:token`, into a folder of that name, and
+failed. Only an `@` in the path, as in `https://github.com/owner/repo@<commit>`,
+names a commit now, also after such a URL.
+
+A URL is taken for a GitHub repository by its host. A URL of another host
+with the word `github` in its user or its path, such as
+`https://gitlab.example.com/owner/github-tools.git`, was cloned from
+`https://github.com/owner/github-tools`. A URL of GitHub is still cloned as
+`https://github.com/<owner>/<repo>`, without its user or its token.
+
 ### An install by a git URL clones the repository, also one that the registry lists
 
 `cm-cli install <url>` and **Install via Git URL** did not clone a repository
