@@ -63070,6 +63070,15 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "nohave1688-k",
+            "title": "ComfyUI-MiniMaxH3-LK",
+            "reference": "https://github.com/nohave1688-k/comfyui-minmaxh3-lk",
+            "files": ["https://github.com/nohave1688-k/comfyui-minmaxh3-lk"],
+            "install_type": "git-clone",
+            "pip": ["safetensors", "sentencepiece", "transformers>=4.49", "accelerate", "imageio-ffmpeg>=0.6.0"],
+            "description": "Segmented multi-shot audio-video generation for the MiniMax H3 hybrid Ref2VA model: one-stop film composer with per-shot LoRA/RefMod panels and document-based storyboard import, segmented first-pass guider with per-shot reroll and audio seam healing, packed AV-latent learned upscale with per-shot second-pass refine, and joint audio-video decode with per-shot frame caching. Two-pass HD workflow: segmented guider -> packed AV-latent upscale -> per-shot refine."
         }
     ]
 }
