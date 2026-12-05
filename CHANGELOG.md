@@ -11,6 +11,12 @@ or `https://user:token@host/owner/repo.git` was read as one. The install cloned
 failed. Only an `@` in the path, as in `https://github.com/owner/repo@<commit>`,
 names a commit now, also after such a URL.
 
+A URL is taken for a GitHub repository by its host. A URL of another host
+with the word `github` in its user or its path, such as
+`https://gitlab.example.com/owner/github-tools.git`, was cloned from
+`https://github.com/owner/github-tools`. A URL of GitHub is still cloned as
+`https://github.com/<owner>/<repo>`, without its user or its token.
+
 ### An install by a git URL clones the repository, also one that the registry lists
 
 `cm-cli install <url>` and **Install via Git URL** did not clone a repository
