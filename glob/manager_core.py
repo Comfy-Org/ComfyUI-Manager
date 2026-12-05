@@ -2485,12 +2485,19 @@ def extract_url_and_commit_id(s):
     The ref convention lives in the URL's path. The '@' of a user in the
     authority ('git@github.com:owner/repo', 'https://user@host/...') is not a
     ref: splitting there used to turn 'git@github.com:owner/repo' into the url
-    'git' and clone that (issue #3627). An scp-like string carries no
-    '@commit' ref at all.
+    'git' and clone that (issue #3627). An scp-like string separates its
+    authority from the git path with a single colon, and that path may still
+    carry a ref after its last '@' ('git@github.com:owner/repo@abc123').
     """
     parsed = urlparse(s)
     if not parsed.scheme:
-        return (s, '')
+        head, sep, git_path = s.partition(':')
+        if not sep:
+            return (s, '')
+        path, ref_sep, ref = git_path.lstrip('/').rpartition('@')
+        if not ref_sep or not ref:
+            return (s, '')
+        return (f"{head}:{path}", ref)
     path, sep, ref = parsed.path.rpartition('@')
     if not sep or not ref:
         return (s, '')

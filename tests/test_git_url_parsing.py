@@ -34,6 +34,14 @@ def test_scp_style_url_is_not_split(funcs):
     assert funcs["extract_url_and_commit_id"]("git@github.com:owner/repo") == ("git@github.com:owner/repo", "")
 
 
+def test_scp_style_path_ref_is_split(funcs):
+    """A pinned scp-style install keeps its ref, and the URL loses only it."""
+    assert funcs["extract_url_and_commit_id"]("git@github.com:owner/repo@abc123") == (
+        "git@github.com:owner/repo", "abc123")
+    assert funcs["extract_url_and_commit_id"]("git@github.com:owner/repo@v1.0") == (
+        "git@github.com:owner/repo", "v1.0")
+
+
 def test_https_user_at_host_is_not_split(funcs):
     url = "https://user@github.com/owner/repo"
     assert funcs["extract_url_and_commit_id"](url) == (url, "")
