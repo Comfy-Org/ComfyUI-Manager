@@ -2289,6 +2289,9 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             cnr_id = cnr['id']
             return await unified_manager.install_by_id(cnr_id, version_spec='nightly', channel='default', mode='cache', instant_execution=instant_execution, no_deps=no_deps, repo_url=url)
         else:
+            new_url, commit_id = git_utils.extract_url_and_commit_id(url)
+            if commit_id != "":
+                url = new_url
             repo_name = os.path.splitext(os.path.basename(url))[0]
 
             # NOTE: Keep original name as possible if unknown node
@@ -2315,14 +2318,26 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
 
-            if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, context.git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
-                if res != 0:
-                    return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
-            else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress())
-                repo.git.clear_cache()
-                repo.close()
+            cloned = False
+            try:
+                if not instant_execution and platform.system() == 'Windows':
+                    res = manager_funcs.run_script([sys.executable, context.git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else []), cwd=get_default_custom_nodes_path())
+                    if res != 0:
+                        return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
+                else:
+                    repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress())
+                    try:
+                        if commit_id != "":
+                            repo.git.checkout(commit_id)
+                            repo.git.submodule('update', '--init', '--recursive')
+
+                        repo.git.clear_cache()
+                    finally:
+                        repo.close()
+                cloned = True
+            finally:
+                if not cloned and os.path.exists(repo_path):
+                    try_rmtree(url, repo_path)
 
             execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
             print("Installation was successful.")

@@ -549,7 +549,7 @@ try:
         if len(sys.argv) > 4:
             repo_path = sys.argv[4]
 
-        gitclone(sys.argv[2], sys.argv[3], repo_path=repo_path)
+        gitclone(sys.argv[2], sys.argv[3], target_hash=sys.argv[5] if len(sys.argv) > 5 else None, repo_path=repo_path)
     elif sys.argv[1] == "--check":
         gitcheck(sys.argv[2], False)
     elif sys.argv[1] == "--fetch":

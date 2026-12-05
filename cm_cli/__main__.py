@@ -36,6 +36,7 @@ from comfyui_manager.common.git_compat import setup_git_environment
 from comfyui_manager.common import manager_util
 from comfyui_manager.common import cm_global
 from comfyui_manager.legacy import manager_core as core
+from comfyui_manager.glob import manager_core as glob_core
 from comfyui_manager.common import context
 from comfyui_manager.legacy.manager_core import unified_manager
 from comfyui_manager.common import cnr_utils
@@ -193,9 +194,9 @@ class NodeInstallError(Exception):
 def install_node(node_spec_str, is_all=False, cnt_msg='', **kwargs):
     raise_on_fail = kwargs.get('raise_on_fail', False)
 
-    if core.is_valid_url(node_spec_str):
+    if glob_core.is_valid_url(node_spec_str):
         # install via urls
-        res = asyncio.run(core.gitclone_install(node_spec_str, no_deps=cmd_ctx.no_deps))
+        res = asyncio.run(glob_core.gitclone_install(node_spec_str, no_deps=cmd_ctx.no_deps))
         if not res.result:
             print(res.msg)
             print(f"ERROR: An error occurred while installing '{node_spec_str}'.", style="bold red")
@@ -1347,7 +1348,7 @@ def install_deps(
                 if state == 'installed':
                     continue
                 elif state == 'not-installed':
-                    asyncio.run(core.gitclone_install(k, instant_execution=True, no_deps=bool(uv_compile)))
+                    asyncio.run(glob_core.gitclone_install(k, instant_execution=True, no_deps=bool(uv_compile)))
                 else:  # disabled
                     cnr = unified_manager.get_cnr_by_repo(k)
                     enable_node(cnr['id'] if cnr else core.unknown_node_id(k))

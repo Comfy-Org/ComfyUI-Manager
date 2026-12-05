@@ -910,15 +910,16 @@ class _Pygit2Repo(GitRepo):
                 return
 
         try:
-            oid = _pygit2.Oid(hex=ref)
-            obj = self._repo.get(oid)
-            if obj is not None:
-                commit = obj.peel(_pygit2.Commit)
-                self._repo.checkout_tree(self._repo.get(commit.id))
-                self._repo.set_head(commit.id)
-                return
+            commit = self._repo.revparse_single(ref).peel(_pygit2.Commit)
+            self._repo.checkout_tree(self._repo.get(commit.id))
+            self._repo.set_head(commit.id)
+            return
         except Exception:
             pass
+
+        if self._repo.references.get(f'refs/remotes/origin/{ref}') is not None:
+            self.checkout_new_branch(ref, f'origin/{ref}')
+            return
 
         raise GitCommandError(f"Cannot resolve ref for checkout: {ref}")
 
