@@ -1414,7 +1414,7 @@ class UnifiedManager:
         else:
             return self.cnr_switch_version(node_id, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall).with_ver('cnr')
 
-    async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, instant_execution=False, no_deps=False, return_postinstall=False):
+    async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, instant_execution=False, no_deps=False, return_postinstall=False, repo_url=None):
         """
         priority if version_spec == None
         1. CNR latest
@@ -1426,7 +1426,6 @@ class UnifiedManager:
         if 'comfyui-manager' in node_id.lower():
             return ManagedResult('skip').fail(f"ignored: installing '{node_id}'")
 
-        repo_url = None
         if version_spec is None:
             if node_id in self.cnr_map:
                 self.forget_gone_disabled_versions_if_one_is_left(node_id)
@@ -1438,7 +1437,7 @@ class UnifiedManager:
             else:
                 version_spec = self.resolve_unspecified_version(node_id)
 
-        if version_spec in ('unknown', 'nightly'):
+        if repo_url is None and version_spec in ('unknown', 'nightly'):
             try:
                 repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
             except InvalidChannel as exc:
@@ -1516,9 +1515,11 @@ class UnifiedManager:
     def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False):
         to_path = self._git_install_path(node_id, version_spec, repo_url)
 
+        replaced_version = None
         if version_spec == 'nightly':
             # disable cnr nodes
             if self.is_enabled(node_id, 'cnr'):
+                replaced_version = self.get_cnr_active_version(node_id)
                 res = self.disable_for_replacement(node_id, to_path)
                 if not res.result:
                     return res
@@ -1531,6 +1532,8 @@ class UnifiedManager:
                 cnr_utils.generate_cnr_id(to_path, node_id)
                 self.active_nodes[node_id] = 'nightly', to_path
         else:
+            if replaced_version is not None and not os.path.lexists(to_path):
+                self.unified_enable(node_id, replaced_version)
             return res
 
         return res.with_target(version_spec)
@@ -2284,7 +2287,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
         cnr = unified_manager.get_cnr_by_repo(url)
         if cnr:
             cnr_id = cnr['id']
-            return await unified_manager.install_by_id(cnr_id, version_spec='nightly', channel='default', mode='cache')
+            return await unified_manager.install_by_id(cnr_id, version_spec='nightly', channel='default', mode='cache', instant_execution=instant_execution, no_deps=no_deps, repo_url=url)
         else:
             repo_name = os.path.splitext(os.path.basename(url))[0]
 
