@@ -55,6 +55,30 @@ def _to_https_url(url):
 # Backend selection
 # ---------------------------------------------------------------------------
 
+def environment_with_credentials(credentials):
+    """The environment in which git gives the user and the password of *credentials* to their host, and to no other.
+
+    *credentials* are what `git_utils.credentials_of` returns. git reads the settings from the environment since 2.31.
+    """
+    if credentials is None:
+        return {}
+    origin, user, password = credentials
+    environment = {'CM_GIT_ORIGIN': origin, 'CM_GIT_USER': user}
+    if password is None:
+        settings = [(f'credential.{origin}.username', user)]
+    else:
+        environment['CM_GIT_PASSWORD'] = password
+        # an empty helper takes those of the user off the list: one that stores would keep the password, one with a dialog would ask first
+        settings = [(f'credential.{origin}.helper', ''),
+                    (f'credential.{origin}.helper', '!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" "$CM_GIT_USER" "$CM_GIT_PASSWORD"; }; f')]
+    first = int(os.environ.get('GIT_CONFIG_COUNT') or 0)
+    environment['GIT_CONFIG_COUNT'] = str(first + len(settings))
+    for index, (key, value) in enumerate(settings, first):
+        environment[f'GIT_CONFIG_KEY_{index}'] = key
+        environment[f'GIT_CONFIG_VALUE_{index}'] = value
+    return environment
+
+
 def which_on_path(name):
     """Return the file that the directories of PATH give for a command name.
 
@@ -520,7 +544,7 @@ class _GitPythonRepo(GitRepo):
 # Pygit2 wrapper
 # ===================================================================
 
-def _remote_callbacks():
+def _remote_callbacks(credentials=None):
     """The callbacks of a clone or a fetch, without the one for the progress messages of the server.
 
     pygit2 decodes each piece of such a message as UTF-8 before it calls that one, and a piece can end
@@ -528,11 +552,23 @@ def _remote_callbacks():
     """
     callbacks = _pygit2.RemoteCallbacks()
     callbacks.sideband_progress = None
+    if credentials is not None:
+        origin, user, password = credentials
+        refused = set()
+
+        def answer(url, username_from_url, allowed_types):
+            # pygit2 asks again when the server refuses the answer, and gives the same one fifteen times
+            if not (url + '/').lower().startswith(origin.lower() + '/') or url in refused:
+                raise GitCommandError(f"authentication failed for '{url}'")
+            refused.add(url)
+            return _pygit2.UserPass(user, password or '')
+
+        callbacks.credentials = answer
     return callbacks
 
 
 class _Pygit2Repo(GitRepo):
-    def __init__(self, path):
+    def __init__(self, path, credentials=None):
         repo_path = os.path.abspath(path)
         git_dir = os.path.join(repo_path, '.git')
         for sub in ['refs/heads', 'refs/tags', 'refs/remotes']:
@@ -542,6 +578,7 @@ class _Pygit2Repo(GitRepo):
                 pass
         self._repo = _pygit2.Repository(git_dir)
         self._working_dir = repo_path
+        self._credentials = credentials
 
     def _fetch_remote(self, remote, refspecs=None):
         """Fetch *remote* over the preserved proxy, transparently rewriting an
@@ -910,15 +947,16 @@ class _Pygit2Repo(GitRepo):
                 return
 
         try:
-            oid = _pygit2.Oid(hex=ref)
-            obj = self._repo.get(oid)
-            if obj is not None:
-                commit = obj.peel(_pygit2.Commit)
-                self._repo.checkout_tree(self._repo.get(commit.id))
-                self._repo.set_head(commit.id)
-                return
+            commit = self._repo.revparse_single(ref).peel(_pygit2.Commit)
+            self._repo.checkout_tree(self._repo.get(commit.id))
+            self._repo.set_head(commit.id)
+            return
         except Exception:
             pass
+
+        if self._repo.references.get(f'refs/remotes/origin/{ref}') is not None:
+            self.checkout_new_branch(ref, f'origin/{ref}')
+            return
 
         raise GitCommandError(f"Cannot resolve ref for checkout: {ref}")
 
@@ -998,13 +1036,13 @@ class _Pygit2Repo(GitRepo):
                 if name not in checked_out:
                     # the url that `init` resolved: the one of `.gitmodules` may be relative
                     _pygit2.clone_repository(repo.config[f'submodule.{name}.url'], os.path.join(repo.workdir, submodule.path),
-                                             proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+                                             proxy=_HTTP_PROXY, callbacks=_remote_callbacks(self._credentials))
                 else:
                     cloned = submodule.open()
                     if submodule.head_id not in cloned:
-                        cloned.remotes['origin'].fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
-        if names:
-            repo.submodules.update(names, callbacks=_remote_callbacks())
+                        cloned.remotes['origin'].fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks(self._credentials))
+        for name in names:
+            repo.submodules.update([name], callbacks=_remote_callbacks(self._credentials))
 
         for name in names:
             self._update_submodules(repo.submodules[name].open(), init)
@@ -1016,7 +1054,7 @@ class _Pygit2Repo(GitRepo):
             try:
                 result = subprocess.run(
                     ['git', 'submodule', 'update', *(['--init'] if init else []), '--recursive'],
-                    cwd=self._working_dir,
+                    cwd=self._working_dir, env={**os.environ, **environment_with_credentials(self._credentials)},
                     capture_output=True, timeout=120,
                 )
             except FileNotFoundError:
@@ -1070,29 +1108,38 @@ def open_repo(path) -> GitRepo:
         return _GitPythonRepo(path)
 
 
-def clone_repo(url, dest, progress=None):
+def clone_repo(url, dest, progress=None, credentials=None):
     """Clone a repository from *url* into *dest*.
 
     Returns a repo wrapper that the caller can use for post-clone operations
     (checkout, clear_cache, close, etc.).
+
+    *credentials*, what `git_utils.credentials_of` returns, are given to the host apart from the URL, also for the
+    submodules: the clone does not keep them.
     """
     if USE_PYGIT2:
+        if credentials is None and 'CM_GIT_ORIGIN' in os.environ:
+            # in the helper script: git reads by itself what `environment_with_credentials` gave this process
+            credentials = os.environ['CM_GIT_ORIGIN'], os.environ['CM_GIT_USER'], os.environ.get('CM_GIT_PASSWORD')
         # The proxy= kwarg requires pygit2>=1.18; omit it when no proxy is
         # configured so proxy-less installs keep working on older pygit2.
         # (A configured proxy still needs >=1.18 — see requirements.txt.)
         if _HTTP_PROXY is not None:
-            _pygit2.clone_repository(_to_https_url(url), dest, proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+            _pygit2.clone_repository(_to_https_url(url), dest, proxy=_HTTP_PROXY, callbacks=_remote_callbacks(credentials))
         else:
-            _pygit2.clone_repository(_to_https_url(url), dest, callbacks=_remote_callbacks())
-        repo = _Pygit2Repo(dest)
+            _pygit2.clone_repository(_to_https_url(url), dest, callbacks=_remote_callbacks(credentials))
+        repo = _Pygit2Repo(dest, credentials)
         repo.submodule_update()
         return repo
     else:
+        environment = environment_with_credentials(credentials)
         if progress is None:
-            r = _git.Repo.clone_from(url, dest, recursive=True)
+            r = _git.Repo.clone_from(url, dest, recursive=True, env=environment)
         else:
-            r = _git.Repo.clone_from(url, dest, recursive=True, progress=progress)
-        return _GitPythonRepo(r.working_dir)
+            r = _git.Repo.clone_from(url, dest, recursive=True, progress=progress, env=environment)
+        repo = _GitPythonRepo(r.working_dir)
+        repo._repo.git.update_environment(**environment)
+        return repo
 
 
 def setup_git_environment(git_exe):

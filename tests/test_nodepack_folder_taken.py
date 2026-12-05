@@ -255,7 +255,7 @@ def test_cm_cli_install_reports_an_enable_that_failed(core, custom_nodes):  # no
     (custom_nodes / 'ComfyUI-Bar').mkdir()
     out = io.StringIO()
     install_node = cm_cli_function('install_node', {
-        'asyncio': asyncio, 'core': core, 'unified_manager': manager, 'print': lambda *objects, **kwargs: print(*objects, file=out),
+        'asyncio': asyncio, 'core': core, 'glob_core': core, 'unified_manager': manager, 'print': lambda *objects, **kwargs: print(*objects, file=out),
         'cmd_ctx': SimpleNamespace(channel=core.DEFAULT_CHANNEL, mode='cache', no_deps=False), 'NodeInstallError': NodeInstallError})
 
     with pytest.raises(NodeInstallError):

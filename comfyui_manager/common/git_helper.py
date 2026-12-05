@@ -127,7 +127,8 @@ def gitclone(custom_nodes_path, url, target_hash=None, repo_path=None):
     if target_hash is not None:
         print(f"CHECKOUT: {repo_name} [{target_hash}]")
         repo.checkout(target_hash)
-            
+        repo.submodule_update()
+
     repo.clear_cache()
     repo.close()
 
@@ -549,7 +550,7 @@ try:
         if len(sys.argv) > 4:
             repo_path = sys.argv[4]
 
-        gitclone(sys.argv[2], sys.argv[3], repo_path=repo_path)
+        gitclone(sys.argv[2], sys.argv[3], target_hash=sys.argv[5] if len(sys.argv) > 5 else None, repo_path=repo_path)
     elif sys.argv[1] == "--check":
         gitcheck(sys.argv[2], False)
     elif sys.argv[1] == "--fetch":
