@@ -48,8 +48,26 @@ def test_map_order_kept_without_a_record(resolvers):
 
 
 def test_recorded_aux_id_is_case_and_slash_tolerant(resolvers):
-    candidates = ["https://github.com/Twri/SDXL_Prompt_Styler/"]
-    assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == candidates
+    """Competing candidates, wrong one first: the mixed-case, trailing-slash
+    record still wins."""
+    candidates = [ADHERENCE, "https://github.com/Twri/SDXL_Prompt_Styler/"]
+    assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == [
+        "https://github.com/Twri/SDXL_Prompt_Styler/"
+    ]
+
+
+def test_recorded_cnr_id_resolves_through_the_registry_map(resolvers):
+    """A node saved with only `cnr_id` (the frontend writes `aux_id` only when
+    there is no registry id) resolves through the CNR map's repository."""
+    cnr_map = {"sdxl_prompt_styler": {"name": "SDXL Prompt Styler", "repository": "https://github.com/twri/sdxl_prompt_styler"}}
+    candidates = [ADHERENCE, TWRI]
+    assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "sdxl_prompt_styler"}, cnr_map) == [TWRI]
+
+
+def test_recorded_cnr_id_without_map_entry_keeps_map_order(resolvers):
+    cnr_map = {"other_pack": {"repository": "https://github.com/other/pack"}}
+    candidates = [ADHERENCE, TWRI]
+    assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "sdxl_prompt_styler"}, cnr_map) == candidates
 
 
 def test_single_candidate_is_returned_untouched(resolvers):

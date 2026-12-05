@@ -3073,12 +3073,26 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
         return path
 
 
-def prefer_recorded_extension(candidates, node_props):
+def prefer_recorded_extension(candidates, node_props, cnr_map=None):
     """Several packs register the same node type: the extension-node-map's
     order then decides and misattributes the node. The workflow records where
-    each node came from, so prefer the candidate that matches (issue #2666)."""
-    aux_id = (node_props or {}).get('aux_id')
-    if aux_id and len(candidates) > 1:
+    each node came from, so prefer the candidate that matches (issue #2666):
+    the registry id resolves through the CNR map's repository, and the github
+    identity is compared directly."""
+    if not node_props or len(candidates) <= 1:
+        return candidates
+
+    cnr_id = node_props.get('cnr_id')
+    if cnr_id and cnr_map:
+        repository = (cnr_map.get(cnr_id) or {}).get('repository')
+        if repository:
+            repository = str(repository).lower().rstrip('/')
+            for candidate in candidates:
+                if candidate.lower().rstrip('/') == repository:
+                    return [candidate]
+
+    aux_id = node_props.get('aux_id')
+    if aux_id:
         want = 'https://github.com/' + str(aux_id).strip().lower()
         for candidate in candidates:
             if candidate.lower().rstrip('/') == want:
@@ -3086,7 +3100,7 @@ def prefer_recorded_extension(candidates, node_props):
     return candidates
 
 
-def resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns):
+def resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, cnr_map=None):
     """Which extension provides `node_name`: the preemption map, the packs
     registering the type (disambiguated by the properties the workflow
     recorded for the node), then the node-name patterns."""
@@ -3094,7 +3108,7 @@ def resolve_node_extension(node_name, node_props, rext_map, preemption_map, patt
     if ext is None:
         candidates = rext_map.get(node_name)
         if candidates is not None:
-            ext = prefer_recorded_extension(candidates, node_props)[0]
+            ext = prefer_recorded_extension(candidates, node_props, cnr_map)[0]
     if ext is None:
         for pat_ext in patterns:
             if re.search(pat_ext[0], node_name):
@@ -3194,7 +3208,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
     unknown_nodes = set()
 
     for node_name, node_props in used_nodes.items():
-        ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns)
+        ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, unified_manager.cnr_map)
 
         if ext == 'https://github.com/comfyanonymous/ComfyUI':
             pass
