@@ -67,6 +67,21 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A nightly install over an enabled version of the registry enables that
+  version again when the clone fails. The version was disabled first, and the
+  nodepack was left with no enabled version. This was so for
+  `cm-cli install <url>` of a repository that the registry lists, for
+  **Install via Git URL** of the legacy UI, and for an install of `nightly`
+  over a version.
+- `cm-cli install <url>` and **Install via Git URL** of the legacy UI clone
+  the URL that was given when the registry lists the repository. They cloned
+  the repository that the channel has under the name of the nodepack, which is
+  another repository when the channel lists two of that name.
+- `cm-cli install <url> --no-deps` leaves the requirements of a repository
+  that the registry lists. The install of such a repository by its URL dropped
+  `--no-deps`, and installed the requirements. `cm-cli install-deps` passes
+  its flags the same way, and they were dropped as well.
+
 - A list request without `mode` is answered. `GET /v2/customnode/getmappings`
   and, with the legacy UI, `/v2/customnode/getlist` and
   `/v2/externalmodel/getlist` answered 500 with `KeyError: 'mode'` when the
