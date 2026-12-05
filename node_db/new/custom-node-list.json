@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "GenMagic",
+            "title": "GenMagic (450+ AI Models: Image, Video, Speech, Music & Text)",
+            "id": "genmagic",
+            "reference": "https://github.com/yumaheymans/comfyui-genmagic",
+            "files": [
+                "https://github.com/yumaheymans/comfyui-genmagic"
+            ],
+            "install_type": "git-clone",
+            "description": "Five ComfyUI nodes (GenMagicImage, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Veo 3.1, Seedance, Wan 3.0, Nano Banana, GPT Image, FLUX, Lyria 3, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image and image-to-video; requests are sent to genmagic.co/api/v1."
+        },
+        {
             "author": "kama0630-cmyk",
             "title": "Wan 2.2 5B Video Studio (Auto-Ratio TI2V, FunControl & 3-Stage Polish)",
             "id": "wan22-5b-video-studio",
