@@ -846,6 +846,65 @@ finally:
         self.assertEqual(p2['sha'], self.first_sha)
         self.assertTrue(p2['detached'])
 
+    def test_checkout_branch_of_the_remote_after_a_clone(self):
+        snippet = """
+import tempfile, shutil
+dest = tempfile.mkdtemp()
+try:
+    repo = clone_repo(REPO_PATH, os.path.join(dest, 'cloned'))
+    repo.checkout('feature-branch')
+    print(json.dumps({"sha": repo.head_commit_hexsha, "detached": repo.head_is_detached, "branch": repo.active_branch_name}))
+    repo.close()
+finally:
+    shutil.rmtree(dest, ignore_errors=True)
+"""
+        branch_sha = subprocess.run(['git', 'rev-parse', 'feature-branch'], cwd=self.repo_path, capture_output=True, text=True, check=True).stdout.strip()
+        for result in _run_both(snippet, self.repo_path):
+            self.assertEqual(result, {'sha': branch_sha, 'detached': False, 'branch': 'feature-branch'})
+
+    def test_checkout_of_a_name_that_is_a_tag_and_a_branch_of_the_remote_takes_the_tag(self):
+        origin = os.path.join(self._tmpdir, 'tag_and_branch')
+        os.makedirs(origin)
+
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@test.com', *args], cwd=origin, capture_output=True, text=True, check=True).stdout.strip()
+
+        git('init', '-b', 'master')
+        git('commit', '--allow-empty', '-m', 'tagged')
+        git('tag', 'both')
+        tagged = git('rev-parse', 'HEAD')
+        git('checkout', '-b', 'both')
+        git('commit', '--allow-empty', '-m', 'on the branch')
+        git('checkout', 'master')
+        snippet = """
+import tempfile, shutil
+dest = tempfile.mkdtemp()
+try:
+    repo = clone_repo(REPO_PATH, os.path.join(dest, 'cloned'))
+    repo.checkout('both')
+    print(json.dumps({"sha": repo.head_commit_hexsha, "detached": repo.head_is_detached}))
+    repo.close()
+finally:
+    shutil.rmtree(dest, ignore_errors=True)
+"""
+        for result in _run_both(snippet, origin):
+            self.assertEqual(result, {'sha': tagged, 'detached': True})
+
+    def test_checkout_by_short_sha(self):
+        snippet = f"""
+import tempfile, shutil
+dest = tempfile.mkdtemp()
+try:
+    repo = clone_repo(REPO_PATH, os.path.join(dest, 'cloned'))
+    repo.checkout({self.first_sha[:8]!r})
+    print(json.dumps({{"sha": repo.head_commit_hexsha, "detached": repo.head_is_detached}}))
+    repo.close()
+finally:
+    shutil.rmtree(dest, ignore_errors=True)
+"""
+        for result in _run_both(snippet, self.repo_path):
+            self.assertEqual(result, {'sha': self.first_sha, 'detached': True})
+
     # === list_remotes fetch routing (pygit2) ===
 
     def test_list_remotes_fetch_routing_pygit2(self):

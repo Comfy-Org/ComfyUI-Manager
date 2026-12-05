@@ -44,7 +44,7 @@ def cm_cli(manager, core, monkeypatch):  # noqa: F811
             'app': SimpleNamespace(command=lambda *args, **kwargs: lambda function: function),
             'typer': typer, 'Annotated': Annotated, 'List': List, 'Optional': Optional, 'asyncio': asyncio, 'os': os, 'sys': sys,
             'json': json, 'threading': threading, 'concurrent': concurrent,
-            'traceback': traceback, 'core': core,
+            'traceback': traceback, 'core': core, 'glob_core': core,
             'NodeInstallError': type('NodeInstallError', (Exception,), {}),
             'cmd_ctx': Mock(no_deps=False, channel='default', mode='cache'), 'unified_manager': manager, 'auto_save_snapshot': AsyncMock(),
             'manager_util': Mock(), 'context': Mock(), 'comfy_path': '', '_finalize_resolve': Mock(), **more,

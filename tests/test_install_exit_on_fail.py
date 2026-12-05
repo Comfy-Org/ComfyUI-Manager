@@ -26,7 +26,7 @@ def install(node, exit_on_fail):
         'typer': typer, 'Annotated': Annotated, 'List': List, 'Optional': Optional,
         'asyncio': asyncio, 'sys': sys, 'traceback': traceback, 'print': lambda *objects, style=None: print(*objects), 'NodeInstallError': NodeInstallError,
         'cmd_ctx': Mock(no_deps=False), 'comfy_path': '', 'context': Mock(), 'manager_util': Mock(),
-        'core': SimpleNamespace(is_valid_url=lambda spec: False), 'unified_manager': unified_manager,
+        'glob_core': SimpleNamespace(is_valid_url=lambda spec: False), 'unified_manager': unified_manager,
     })['install']([node], None, None, False, False, None, exit_on_fail)
 
 
