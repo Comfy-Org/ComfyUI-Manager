@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### An install by a git URL clones the repository, also one that the registry lists
+
+`cm-cli install <url>` and **Install via Git URL** did not clone a repository
+that the registry lists: they asked the registry for the latest version of
+that nodepack and unpacked its archive, and said `[INSTALLED] <url>` as for a
+clone. The folder had no `.git`, and what the repository got after that
+version was not in it. The same URL with `@<commit>` was cloned.
+
+The URL without a commit is now cloned as well, as the nightly of the
+nodepack, and the clone is of the URL that was given. A registry version of
+the nodepack that is enabled is disabled for that clone. A nightly of the
+nodepack that is already installed is kept as it is, and nothing is cloned. A
+URL with `@<commit>` is cloned as before. The install also takes `--no-deps`
+for such a repository now.
+
+A nightly install over an enabled version disabled that version first, and
+left the nodepack with no enabled version when the repository could not be
+cloned. The version is now enabled again in that case. A clone that arrives
+and whose install script then fails stays in place with the version disabled,
+as before. This is also so for `cm-cli install <id>@nightly` and for a switch
+to `nightly` in **Custom Nodes Manager**.
+
+A nightly install of a nodepack that the registry lists and the channel does
+not failed with `Node '<id>@nightly' not found` (#1812). That is why the
+install by a URL was moved to the registry version in 3.32. The repository of
+such a nodepack is now taken from the registry: `cm-cli install <id>@nightly`
+installs it, and `cm-cli reinstall` of its nightly clone clones it again,
+where it said `not found` and left the clone.
+
 ### A folder can be a channel of a private network
 
 With `network_mode = private`, a line of `channels.list` can name a folder,
