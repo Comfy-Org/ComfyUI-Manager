@@ -2222,9 +2222,12 @@ async def default_cache_update():
             await core.unified_manager.reload(
                 ManagerDatabaseSource.remote.value, dont_wait=False
             )
-            await core.unified_manager.get_custom_nodes(
-                channel_url, ManagerDatabaseSource.remote.value
-            )
+            try:
+                await core.unified_manager.get_custom_nodes(
+                    channel_url, ManagerDatabaseSource.remote.value
+                )
+            except core.InvalidChannel as e:
+                logging.warning(f"[ComfyUI-Manager] {e.reason}")
     else:
         await core.unified_manager.reload(
             ManagerDatabaseSource.remote.value, dont_wait=False, update_cnr_map=False

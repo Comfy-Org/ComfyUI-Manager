@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
+- A folder can be a channel of a private network. With
+  `network_mode = private`, a line of `channels.list` can name a folder, such
+  as `private::\\NAS\comfy\channel` or `private::/srv/comfy/channel`. Such a
+  line was refused with `An invalid channel was used`: the channel was in the
+  Channel menu of the legacy UI, and its list did not load. The folder is now
+  read as a channel, so a closed network needs no web server for its own
+  `custom-node-list.json`. As for every channel but the default one, its
+  lists are read at the start with `default_cache_as_channel_url = True`, or
+  with the database mode `remote`. Only a folder that is written in
+  `channels.list` is a channel, and only on a private network. A folder that
+  a request names, or that only `channel_url` of `config.ini` names, is
+  refused as before.
+
+  With another `network_mode` the folder is refused, and the refusal names the
+  channel as `channels.list` names it and the setting that it needs, not the
+  folder. The legacy Custom Nodes Manager shows it in place of `Failed to get
+  custom node list.`, an install from that channel reports it, `cm-cli show`
+  prints it in place of a traceback, and the start logs it as a warning. A
+  refused channel no longer stops the tasks of the start with a traceback. For
+  a channel that `channels.list` does not have, the legacy Custom Nodes
+  Manager, `cm-cli` and an install say that a channel has to be in
+  `channels.list`, without its URL or folder.
+
 - An aria2 on the same machine can be the downloader. With aria2 as the
   downloader, the Manager asks aria2 to save a file into `/models/...` or
   `/custom_nodes`, which is where the container of `docs/en/use_aria2.md`

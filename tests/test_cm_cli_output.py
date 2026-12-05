@@ -348,3 +348,15 @@ def test_restore_dependencies_runs_for_the_nodepacks_only(cm_cli, manager, folde
 
     assert [line for line in cm_cli.said() if line.startswith('Restoring')] == [f'Restoring [1/1]: {folder}{os.sep}a-pack']
     assert [call.args[1] for call in manager.execute_install_script.call_args_list] == [os.path.join(folder, 'a-pack')]
+
+
+def test_a_list_of_a_refused_channel_says_why_and_fails(cm_cli, manager, core, monkeypatch):  # noqa: F811
+    async def refused(channel, mode):
+        raise core.InvalidChannel('/srv/channel', 'the reason [of it]')
+
+    monkeypatch.setattr(manager, 'get_custom_nodes', refused)
+
+    with pytest.raises(typer.Exit) as stop:
+        cm_cli('show_list')['show_list']('all')
+
+    assert (cm_cli.said(), stop.value.exit_code) == (['ERROR: the reason [of it]'], 1)
