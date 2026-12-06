@@ -67,6 +67,40 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- An install by a git URL takes a commit, and a URL with a user. `cm-cli
+  install <url>` and **Install via Git URL** of the legacy UI cloned the whole
+  text as the URL, so `https://host/owner/repo@<commit>` failed, where `main`
+  installs that commit. They now clone the repository and check out what
+  follows the last `@` of the path, a commit, a tag or a branch such as
+  `feature/x`. The `@` of a user is not that one:
+  `git@host:owner/repo.git`, `ssh://git@host/owner/repo.git` and
+  `https://user:token@host/owner/repo.git` are cloned whole, and each takes
+  `@<commit>` after it (#3627, as #3628 for `main`). An install whose commit
+  is not in the repository fails and leaves no clone. With the pygit2 backend,
+  a branch of the repository and a short commit id are checked out as well.
+
+  An SSH URL of a host other than GitHub, `git@host:owner/repo.git`, was
+  cloned from `https://github.com/git@host:owner/repo.git` and failed: a text
+  with one `/` was read as the short `owner/repo` of a GitHub repository. A
+  text with a `:` is no longer read that way. A URL is taken for a GitHub
+  repository by its host: a URL of another host with the word `github` in its
+  user or its path, such as `https://gitlab.example.com/owner/github-tools.git`,
+  was cloned from `https://github.com/owner/github-tools`.
+
+  The user and the password of an `http` or `https` URL are given to git apart
+  from the URL, for the host of that URL only, and the repository is cloned
+  from the URL without them. A clone from the URL with them kept them in the
+  URL of `origin`, from where a snapshot took them, and in the URL of a
+  submodule with a relative URL, and the install and git printed them. A
+  credential helper of the user is not asked for them and is not given them.
+  An update of such a nodepack asks the credential helper of git. A GitHub URL
+  with a user and a token is cloned without them, as before: a token of GitHub
+  is for the credential helper of git. A user without a password is the user
+  that git asks the credential helper for. git reads this from its environment
+  since 2.31, and an older git clones without the user and the password. The
+  pygit2 backend asks no credential helper, and it also gives the user and the
+  password to a host that the host of the URL sends the first request on to.
+  A clone that a snapshot restores is made as before.
 - A nightly install over an enabled version of the registry enables that
   version again when the clone fails. The version was disabled first, and the
   nodepack was left with no enabled version. This was so for

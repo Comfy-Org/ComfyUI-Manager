@@ -44,7 +44,7 @@ def cm_cli(manager, core, monkeypatch):  # noqa: F811
             'app': SimpleNamespace(command=lambda *args, **kwargs: lambda function: function),
             'typer': typer, 'Annotated': Annotated, 'List': List, 'Optional': Optional, 'asyncio': asyncio, 'os': os, 'sys': sys,
             'json': json, 'threading': threading, 'concurrent': concurrent,
-            'traceback': traceback, 'core': core,
+            'traceback': traceback, 'core': core, 'glob_core': core, 'git_utils': core.git_utils,
             'NodeInstallError': type('NodeInstallError', (Exception,), {}),
             'cmd_ctx': Mock(no_deps=False, channel='default', mode='cache'), 'unified_manager': manager, 'auto_save_snapshot': AsyncMock(),
             'manager_util': Mock(), 'context': Mock(), 'comfy_path': '', '_finalize_resolve': Mock(), **more,
@@ -112,6 +112,28 @@ def test_url_that_is_not_installed_says_why(cm_cli, core, git_pack, monkeypatch)
     cm_cli('install_node')['install_node'](git_pack[0], cnt_msg='1/1')
 
     assert cm_cli.said() == ['cannot clone [the reason]', "ERROR: An error occurred while installing 'https://example.invalid/git-pack'."]
+
+
+def test_url_with_a_user_and_a_password_is_named_without_them(cm_cli, core, monkeypatch):  # noqa: F811
+    install_node = cm_cli('install_node')['install_node']
+
+    for result in (core.ManagedResult('install-git'), core.ManagedResult('install-git').fail('cannot clone')):
+        monkeypatch.setattr(core, 'gitclone_install', AsyncMock(return_value=result))
+        install_node('https://user:token@example.invalid/git-pack', cnt_msg='1/1')
+
+    assert cm_cli.said() == ['1/1 [INSTALLED] https://example.invalid/git-pack', 'cannot clone',
+                             "ERROR: An error occurred while installing 'https://example.invalid/git-pack'."]
+
+
+def test_url_with_a_user_and_a_password_that_fails_is_listed_without_them(cm_cli):
+    scope = cm_cli('for_each_nodes')
+
+    def act(node_spec_str, **kwargs):
+        raise scope['NodeInstallError'](node_spec_str)
+
+    command(scope, 'for_each_nodes', nodes=['https://user:token@example.invalid/git-pack'], act=act)
+
+    assert cm_cli.said() == ['Failed nodes (1/1): https://example.invalid/git-pack']
 
 
 def test_install_of_an_id_that_no_list_has_says_where_it_was_looked_for(cm_cli):

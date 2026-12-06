@@ -139,7 +139,7 @@ class ManagerFuncsInComfyUI(core.ManagerFuncs):
             'NodeVersionStatusFlagged', core.get_config()['allow_flagged_nodepack_install'], args.listen,
             node_id=node_id, manager_files_path=context.manager_files_path)
 
-    def run_script(self, cmd, cwd="."):
+    def run_script(self, cmd, cwd=".", env=None):
         if len(cmd) > 0 and cmd[0].startswith("#"):
             logging.error(f"[ComfyUI-Manager] Unexpected behavior: `{cmd}`")
             return 0
@@ -151,7 +151,7 @@ class ManagerFuncsInComfyUI(core.ManagerFuncs):
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
-            env=core.get_script_env(),
+            env={**core.get_script_env(), **(env or {})},
         )
 
         stdout_thread = threading.Thread(
