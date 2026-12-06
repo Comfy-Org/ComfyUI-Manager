@@ -25,7 +25,7 @@ def cm_cli(*names, width=1000, color_system=None, **more):
     rich.reconfigure(file=out, width=width, color_system=color_system, no_color=False)
     scope = {'typer': typer, 'List': List, 'Annotated': Annotated, 'Optional': Optional, 'asyncio': asyncio, 'traceback': traceback,
              'os': os, 'sys': sys, 'json': json, 'threading': threading, 'concurrent': concurrent,
-             'core': core, 'cnr_utils': cnr_utils,
+             'core': core, 'cnr_utils': cnr_utils, 'git_utils': core.git_utils,
              'cmd_ctx': Mock(no_deps=False, channel='default', mode='cache'), 'unified_manager': manager,
              'auto_save_snapshot': AsyncMock(), 'manager_util': Mock(), 'comfy_path': tmp, **more}
     exec(compile(ast.Module(body=found, type_ignores=[]), 'cm-cli.py', 'exec'), scope)
@@ -85,6 +85,16 @@ core.gitclone_install = AsyncMock(return_value=core.ManagedResult('install-git')
 scope, lines = cm_cli('install_node')
 scope['install_node'](GIT_PACK[0], cnt_msg='1/1')
 ''') == ['cannot clone [the reason]', "ERROR: An error occurred while installing 'https://example.invalid/git-pack'."]
+
+
+def test_url_with_a_user_and_a_password_is_named_without_them():
+    assert said('''
+scope, lines = cm_cli('install_node')
+for result in (core.ManagedResult('install-git'), core.ManagedResult('install-git').fail('cannot clone')):
+    core.gitclone_install = AsyncMock(return_value=result)
+    scope['install_node']('https://user:token@example.invalid/git-pack', cnt_msg='1/1')
+''') == ['1/1 [INSTALLED] https://example.invalid/git-pack', 'cannot clone',
+         "ERROR: An error occurred while installing 'https://example.invalid/git-pack'."]
 
 
 def test_install_of_an_id_that_no_list_has_says_where_it_was_looked_for():
