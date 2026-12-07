@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A nightly install is checked by the repository that the Manager finds
+
+Choosing `nightly` in **Custom Nodes Manager** for a nodepack of the registry
+that has no repository said `A security error has occurred`, and the log
+asked for `allow_git_url_install`. With that setting on, the install was
+queued and failed with `Invalid git url:`. The check that was to refuse it
+compared a list with `None`, and never held. The answer is now `Following
+node pack doesn't provide `nightly` version: <id>`.
+
+The security check of a nightly install read the repository from the
+request, and the install clones the repository that the Manager finds for the
+nodepack in the channel or in the registry. The check now takes the
+repository that the Manager finds when the request arrives, whatever the
+request says. A request for a channel that is not allowed is refused with the
+reason of the channel.
+
 ### The log file keeps the traceback of `logging.exception`
 
 A record logged with its exception, by `logging.exception` or

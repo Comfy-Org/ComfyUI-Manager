@@ -1557,7 +1557,7 @@ class UnifiedManager:
 
         if repo_url is None and version_spec in ('unknown', 'nightly'):
             try:
-                repo_url = await self._get_git_install_url(node_id, version_spec, channel, mode)
+                repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
             except InvalidChannel as exc:
                 return ManagedResult('fail').fail(exc.reason)
             except LookupError as exc:
@@ -1607,11 +1607,13 @@ class UnifiedManager:
 
         return res
 
-    async def _get_git_install_url(self, node_id, version_spec, channel, mode):
+    async def get_git_install_url(self, node_id, version_spec, channel, mode):
         custom_nodes = await self.get_custom_nodes(channel, mode)
         node = custom_nodes.get(node_id)
         if node is not None:
-            return node['files'][0] if version_spec == 'unknown' else node['repository']
+            repo_url = node['files'][0] if version_spec == 'unknown' else node['repository']
+            if repo_url:
+                return repo_url
         if version_spec == 'nightly':
             cnr = self.cnr_map.get(node_id)
             if cnr is not None and cnr.get('repository'):
@@ -1654,7 +1656,7 @@ class UnifiedManager:
         if version_spec in ('unknown', 'nightly'):
             if repo_url is None:
                 try:
-                    repo_url = await self._get_git_install_url(node_id, version_spec, channel, mode)
+                    repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
                 except InvalidChannel as exc:
                     return ManagedResult('fail').fail(exc.reason)
                 except LookupError as exc:
