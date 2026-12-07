@@ -1422,9 +1422,10 @@ INSTALLED_BEFORE_A_REINSTALL = {
 }
 
 
-def cm_cli_reinstall(installed, spec):
+def cm_cli_reinstall(installed, spec, before=''):
     data = run(f'''
 import io
+{before}
 {INSTALLED_BEFORE_A_REINSTALL[installed]}
 registry_with_every_version()
 clone_stand_in()
@@ -1451,23 +1452,13 @@ def test_cm_cli_reinstall_without_a_version_clones_the_nightly_that_is_installed
     assert cm_cli_reinstall(installed, spec) == ('[NIGHTLY]', 'the clone')
 
 
+NODE_LIST_LACKS_IT = "NODE_LIST[:] = [x for x in NODE_LIST if x['reference'] != FOO_URL]"
+
+
 @pytest.mark.parametrize('installed', ['the_nightly_clone', 'a_disabled_nightly_clone'])
 @pytest.mark.parametrize('spec', ['comfyui-foo', 'https://github.com/example/ComfyUI-Foo'], ids=['by-id', 'by-url'])
-def test_cm_cli_reinstall_without_a_version_keeps_a_nightly_clone_that_the_node_list_lacks(spec, installed):
-    data = run(f'''
-import io
-NODE_LIST[:] = [x for x in NODE_LIST if x['reference'] != FOO_URL]
-{INSTALLED_BEFORE_A_REINSTALL[installed]}
-registry_with_every_version()
-clone_stand_in()
-reload()
-before = files(nodes)
-out = io.StringIO()
-cm_cli_reinstall_node(out)({spec!r})
-emit({{'out': out.getvalue(), 'same': before == files(nodes)}})
-''')
-    assert "Node 'comfyui-foo@nightly' not found" in data['out']
-    assert data['same']
+def test_cm_cli_reinstall_without_a_version_clones_a_nightly_that_only_the_registry_lists(spec, installed):
+    assert cm_cli_reinstall(installed, spec, before=NODE_LIST_LACKS_IT) == ('[NIGHTLY]', 'the clone')
 
 
 def test_cm_cli_reinstall_without_a_version_keeps_a_version_that_the_registry_no_longer_has():

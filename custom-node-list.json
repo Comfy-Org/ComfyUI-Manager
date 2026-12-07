@@ -61408,6 +61408,26 @@
             "description": "Extract reference frames from previously generated video to maintain visual consistency across sequential MiniMax H3 video generations"
         },
         {
+            "author": "BSAI",
+            "title": "BSAI-ComfyUI-H3-Film-Factory",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-H3-Film-Factory",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-H3-Film-Factory"
+            ],
+            "install_type": "git-clone",
+            "description": "Complete film production toolkit for MiniMax H3: asset library, storyboard clip management, subtitle rendering, media combining, and contextual frame extraction"
+        },
+        {
+            "author": "BSAI",
+            "title": "BSAI_Premiere_Pro",
+            "reference": "https://github.com/xm6018924/BSAI_Premiere_Pro",
+            "files": [
+                "https://github.com/xm6018924/BSAI_Premiere_Pro"
+            ],
+            "install_type": "git-clone",
+            "description": "BSAI Premiere Pro - Timeline-based video editing node for ComfyUI with auto-import, transitions, trim, audio replacement, and ffmpeg merge"
+        },
+        {
             "author": "Strix-3D",
             "title": "ComfyUI-DLSS5-Enhancer-v15",
             "reference": "https://github.com/Strix-3D/ComfyUI-DLSS5-Enhancer-v15",
@@ -62851,6 +62871,72 @@
             ],
             "install_type": "git-clone",
             "description": "ValiTools node collection: VSmartPrompt (Dynamic Prompts with a rich-text editor, reusable variables, switcher conditions, chaining inputs and post-run selection highlighting), VFileRandom (no-repeat random image loader), VRandomSelector (lazy random passthrough of N same-type inputs) and VWaitForVRAM (hold execution until enough VRAM is free)."
+        },
+        {
+            "author": "kama0630-cmyk",
+            "title": "Krea 2 Studio Pack (Multi-Character & Factory)",
+            "id": "krea2-studio-pack",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-Krea2-Studio-Pack",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-Krea2-Studio-Pack"
+            ],
+            "install_type": "git-clone",
+            "description": "All-in-one ComfyUI custom nodes and workflows for Krea 2: Multi-Character Reference (Face/Outfit separation + Identity Edit V2), 4-Mode Character Factory, 4-Stage Fast Preview & Polish Studio Controllers, and non-destructive V2 RoPE runtime patch."
+        },
+        {
+            "author": "kama0630-cmyk",
+            "title": "SDXL Pro Studio (Fast Preview, Polish & Fooocus Controls)",
+            "id": "sdxl-pro-studio",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-SDXL-Pro-Studio",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-SDXL-Pro-Studio"
+            ],
+            "install_type": "git-clone",
+            "description": "All-in-one ComfyUI custom nodes and workflow for SDXL: 4-Stage Fast Preview & Polish Switch, 5-part selective SAM detailers, 1.5x refiner & quality finisher, and optional zero-overhead Fooocus 4-in-1 controls."
+        },
+        {
+            "author": "kama0630-cmyk",
+            "title": "FLUX Pro Studio (Fast Preview, Polish & Detail Daemon)",
+            "id": "flux-pro-studio",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-FLUX-Pro-Studio",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-FLUX-Pro-Studio"
+            ],
+            "install_type": "git-clone",
+            "description": "All-in-one ComfyUI custom nodes and workflows (safetensors & GGUF) for FLUX.1: 4-Stage Fast Preview & Polish Switch, 16-channel resolution presets, Flow-Matching Detail Daemon, 5-part selective SAM detailers, 1.5x refiner & quality finisher, and built-in VRAM cleanup."
+        },
+        {
+            "author": "kama0630-cmyk",
+            "title": "Z-Image Pro Studio (Fast Preview, Polish & Detail Daemon)",
+            "id": "z-image-pro-studio",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-Z-Image-Pro-Studio",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-Z-Image-Pro-Studio"
+            ],
+            "install_type": "git-clone",
+            "description": "All-in-one ComfyUI custom nodes and workflows (safetensors & GGUF) for Z-Image: 4-Stage Fast Preview & Polish Switch, 16-channel resolution presets, AuraFlow Flow-Matching Detail Daemon, 5-part selective SAM detailers, 1.5x refiner & quality finisher, and built-in VRAM cleanup."
+        },
+        {
+            "author": "kama0630-cmyk",
+            "title": "Wan 2.2 5B Video Studio (Auto-Ratio TI2V, FunControl & 3-Stage Polish)",
+            "id": "wan22-5b-video-studio",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-Wan22-5B-Video-Studio",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-Wan22-5B-Video-Studio"
+            ],
+            "install_type": "git-clone",
+            "description": "All-in-one ComfyUI custom nodes and unified workflow for Wan 2.2 5B: aspect-ratio auto-sizing (4n+1 frames), lazy Standard TI2V / FunControl mode router, temporal MKL color matching, 3-stage preview-to-2x-48fps polish pipeline, and SageAttention safe fallback."
+        },
+        {
+            "author": "GenMagic",
+            "title": "GenMagic (450+ AI Models: Image, Video, Speech, Music & Text)",
+            "id": "genmagic",
+            "reference": "https://github.com/yumaheymans/comfyui-genmagic",
+            "files": [
+                "https://github.com/yumaheymans/comfyui-genmagic"
+            ],
+            "install_type": "git-clone",
+            "description": "Five ComfyUI nodes (GenMagicImage, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Veo 3.1, Seedance, Wan 3.0, Nano Banana, GPT Image, FLUX, Lyria 3, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image and image-to-video; requests are sent to genmagic.co/api/v1."
         },
         {
             "author": "ntdviet",
