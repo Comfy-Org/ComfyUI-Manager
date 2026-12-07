@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The log file keeps the traceback of `logging.exception`
+
+A record logged with its exception, by `logging.exception` or
+`exc_info=True`, reached the log file, `comfyui.log` in the user directory,
+as its message alone: `Failed to prepare ...: [Errno 13] Permission denied`,
+with no traceback and no file or line that raised it, while the console
+showed the traceback. The log file now has the traceback after the message,
+and the stack of a record logged with `stack_info=True`, as a `Formatter`
+writes them.
+
 ### `cm-cli deps-in-workflow` names the nodepack that the workflow records
 
 For a node type that several nodepacks register, such as `SDXLPromptStyler`,
