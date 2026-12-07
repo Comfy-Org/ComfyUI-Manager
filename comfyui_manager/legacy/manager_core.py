@@ -40,6 +40,7 @@ from ..common import cnr_utils
 from ..common import manager_util
 from ..common import manager_security
 from ..common import git_utils
+from ..common import workflow_deps
 from ..common.git_compat import environment_with_credentials
 from ..common import manager_downloader
 from ..common.node_package import InstalledNodePackage, InvalidInstallation, is_link
@@ -2904,7 +2905,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
         exit(-1)
 
     # extract nodes
-    used_nodes = set()
+    node_identities = {}
 
     def extract_nodes(sub_workflow):
         for x in sub_workflow['nodes']:
@@ -2915,7 +2916,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
                 continue
 
             if node_name is not None and not (node_name.startswith('workflow/') or node_name.startswith('workflow>')):
-                used_nodes.add(node_name)
+                node_identities.setdefault(node_name, set()).add(workflow_deps.recorded_identity(x))
 
     if 'nodes' in workflow:
         extract_nodes(workflow)
@@ -2960,26 +2961,16 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
     used_exts = set()
     unknown_nodes = set()
 
-    for node_name in used_nodes:
-        ext = preemption_map.get(node_name)
+    for node_name, identities in node_identities.items():
+        for cnr_id, aux_id in identities:
+            ext = workflow_deps.resolve_node_extension(node_name, cnr_id, aux_id, rext_map, preemption_map, patterns, unified_manager.cnr_map)
 
-        if ext is None:
-            ext = rext_map.get(node_name)
-            if ext is not None:
-                ext = ext[0]
-
-        if ext is None:
-            for pat_ext in patterns:
-                if re.search(pat_ext[0], node_name):
-                    ext = pat_ext[1]
-                    break
-
-        if ext == 'https://github.com/comfyanonymous/ComfyUI':
-            pass
-        elif ext is not None:
-            used_exts.add(ext)
-        else:
-            unknown_nodes.add(node_name)
+            if ext == 'https://github.com/comfyanonymous/ComfyUI':
+                pass
+            elif ext is not None:
+                used_exts.add(ext)
+            else:
+                unknown_nodes.add(node_name)
 
     return used_exts, unknown_nodes
 
