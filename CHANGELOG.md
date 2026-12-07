@@ -67,6 +67,18 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- `cm-cli deps-in-workflow` names the nodepack that the workflow records for
+  a node. For a node type that several nodepacks register, such as
+  `SDXLPromptStyler`, it named the first of them in `extension-node-map.json`,
+  whatever the workflow said, so the dependencies file could install another
+  nodepack than the one the workflow was made with. A node of a workflow has
+  the registry id of its nodepack as `cnr_id`, or its GitHub repository as
+  `aux_id`: of the nodepacks that register the type, the one with that
+  repository is named, by `cnr_id` first. Two nodes of one type that record
+  two nodepacks give both. A node that records neither, or a nodepack that
+  does not register the type, is the first nodepack as before. A `cnr_id` is
+  looked up in the list of the registry that the command has, which with
+  `--mode cache` is the cache of the Manager (#2666, as #3658 for `main`).
 - An install by a git URL takes a commit, and a URL with a user. `cm-cli
   install <url>` and **Install via Git URL** of the legacy UI cloned the whole
   text as the URL, so `https://host/owner/repo@<commit>` failed, where `main`
