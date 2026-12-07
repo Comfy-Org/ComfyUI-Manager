@@ -67,6 +67,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- Choosing `nightly` in **Custom Nodes Manager** of the legacy UI for a
+  nodepack of the registry that has no repository is refused as a nodepack
+  that has no nightly. It failed before as well, but the log asked for
+  `allow_git_url_install`, and with that setting on the install was let into
+  the queue and failed there. The list of that page keeps such a nodepack
+  with an empty repository, and the lookup of the repository of a nightly
+  gave that empty text for one. It finds none now, in both cores (as #3660
+  for `main`).
 - The log file keeps the traceback of `logging.exception`. A record logged
   with its exception, by `logging.exception` or `exc_info=True`, reached the
   log file, `comfyui.log` in the user directory, as its message alone:

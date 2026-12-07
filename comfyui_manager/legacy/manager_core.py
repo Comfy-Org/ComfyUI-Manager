@@ -1494,7 +1494,9 @@ class UnifiedManager:
         custom_nodes = await self.get_custom_nodes(channel, mode)
         node = custom_nodes.get(node_id)
         if node is not None:
-            return node['files'][0] if version_spec == 'unknown' else node['repository']
+            repo_url = node['files'][0] if version_spec == 'unknown' else node['repository']
+            if repo_url:
+                return repo_url
         if version_spec == 'nightly':
             cnr = self.cnr_map.get(node_id)
             if cnr is not None and cnr.get('repository'):
