@@ -62939,6 +62939,17 @@
             "description": "Five ComfyUI nodes (GenMagicImage, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Veo 3.1, Seedance, Wan 3.0, Nano Banana, GPT Image, FLUX, Lyria 3, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image and image-to-video; requests are sent to genmagic.co/api/v1."
         },
         {
+            "author": "Giky API",
+            "title": "Giky API Catalog Pricing",
+            "id": "giky-api-comfyui-catalog",
+            "reference": "https://github.com/shisan12323/giky-api-comfyui-catalog",
+            "files": [
+                "https://github.com/shisan12323/giky-api-comfyui-catalog"
+            ],
+            "install_type": "git-clone",
+            "description": "Filter saved public https://gikyapi.com/ catalog JSON for image and video model prices. Optional live lookup may return HTTP 403 in some environments. No API key, generation, or extra dependencies."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",

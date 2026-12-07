@@ -1532,7 +1532,7 @@ class UnifiedManager:
         else:
             return self.cnr_switch_version(node_id, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall).with_ver('cnr')
 
-    async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, instant_execution=False, no_deps=False, return_postinstall=False):
+    async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, instant_execution=False, no_deps=False, return_postinstall=False, repo_url=None):
         """
         priority if version_spec == None
         1. CNR latest
@@ -1544,7 +1544,6 @@ class UnifiedManager:
         if 'comfyui-manager' in node_id.lower():
             return ManagedResult('skip').fail(f"ignored: installing '{node_id}'")
 
-        repo_url = None
         if version_spec is None:
             if node_id in self.cnr_map:
                 self.forget_gone_disabled_versions_if_one_is_left(node_id)
@@ -1556,7 +1555,7 @@ class UnifiedManager:
             else:
                 version_spec = self.resolve_unspecified_version(node_id)
 
-        if version_spec in ('unknown', 'nightly'):
+        if repo_url is None and version_spec in ('unknown', 'nightly'):
             try:
                 repo_url = await self._get_git_install_url(node_id, version_spec, channel, mode)
             except InvalidChannel as exc:
@@ -1611,9 +1610,13 @@ class UnifiedManager:
     async def _get_git_install_url(self, node_id, version_spec, channel, mode):
         custom_nodes = await self.get_custom_nodes(channel, mode)
         node = custom_nodes.get(node_id)
-        if node is None:
-            raise LookupError(f"Node '{node_id}@{version_spec}' not found in [{channel}, {mode}]")
-        return node['files'][0] if version_spec == 'unknown' else node['repository']
+        if node is not None:
+            return node['files'][0] if version_spec == 'unknown' else node['repository']
+        if version_spec == 'nightly':
+            cnr = self.cnr_map.get(node_id)
+            if cnr is not None and cnr.get('repository'):
+                return cnr['repository']
+        raise LookupError(f"Node '{node_id}@{version_spec}' not found in [{channel}, {mode}]")
 
     def _git_install_path(self, node_id):
         return os.path.abspath(os.path.join(get_default_custom_nodes_path(), node_id))
@@ -1621,9 +1624,11 @@ class UnifiedManager:
     def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False):
         to_path = self._git_install_path(node_id)
 
+        replaced_version = None
         if version_spec == 'nightly':
             # disable cnr nodes
             if self.is_enabled(node_id, 'cnr'):
+                replaced_version = self.get_cnr_active_version(node_id)
                 res = self.disable_for_replacement(node_id, to_path)
                 if not res.result:
                     return res
@@ -1636,6 +1641,8 @@ class UnifiedManager:
                 cnr_utils.generate_cnr_id(to_path, node_id)
                 self.active_nodes[node_id] = 'nightly', to_path
         else:
+            if replaced_version is not None and not os.path.lexists(to_path):
+                self.unified_enable(node_id, replaced_version)
             return res
 
         return res.with_target(version_spec)
@@ -1932,12 +1939,12 @@ class ManagerFuncs:
     def get_current_preview_method(self):
         return "none"
 
-    def run_script(self, cmd, cwd='.'):
+    def run_script(self, cmd, cwd='.', env=None):
         if len(cmd) > 0 and cmd[0].startswith("#"):
             print(f"[ComfyUI-Manager] Unexpected behavior: `{cmd}`")
             return 0
 
-        subprocess.check_call(cmd, cwd=cwd, env=get_script_env())
+        subprocess.check_call(cmd, cwd=cwd, env={**get_script_env(), **(env or {})})
 
         return 0
 
@@ -2479,8 +2486,16 @@ def is_valid_url(url):
     return False
 
 
+# what comes before the path of a git url: `https://user:token@host/`, `ssh://git@host/` or `git@host:`
+# (a repository served at the root of its host, `https://user:token@host`, has no path at all)
+_GIT_URL_HOST_PATTERN = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/]*(?:/|$)|[^/@:]+@[^/@:]+:)')
+
+
 def extract_url_and_commit_id(s):
-    index = s.rfind('@')
+    # the '@' of a user, as in `git@github.com:owner/repo.git`, is not the one that names a commit
+    host = _GIT_URL_HOST_PATTERN.match(s)
+    start = host.end() if host else 0
+    index = s.rfind('@', start)
     if index == -1:
         return (s, '')
     else:
@@ -2489,6 +2504,8 @@ def extract_url_and_commit_id(s):
 async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=False):
     await unified_manager.reload('cache')
     await unified_manager.get_custom_nodes('default', 'cache')
+
+    given_url, url = url, git_utils.url_without_credentials(url)
 
     print(f"{msg_prefix}Install: {url}")
 
@@ -2503,7 +2520,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
         cnr = unified_manager.get_cnr_by_repo(url)
         if cnr:
             cnr_id = cnr['id']
-            return await unified_manager.install_by_id(cnr_id, version_spec=None, channel='default', mode='cache')
+            return await unified_manager.install_by_id(cnr_id, version_spec='nightly', channel='default', mode='cache', instant_execution=instant_execution, no_deps=no_deps, repo_url=url)
         else:
             new_url, commit_id = extract_url_and_commit_id(url)
             if commit_id != "":
@@ -2533,13 +2550,14 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
 
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
+            credentials = git_utils.credentials_of(given_url)
 
             if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
+                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else []), cwd=get_default_custom_nodes_path(), env=git_utils.environment_with_credentials(credentials))
                 if res != 0:
                     return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
             else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress())
+                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress(), env=git_utils.environment_with_credentials(credentials))
                 if commit_id!= "":
                     repo.git.checkout(commit_id)
                     repo.git.submodule('update', '--init', '--recursive')
@@ -3073,6 +3091,54 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
         return path
 
 
+def _repository_key(url):
+    return url.lower().rstrip('/').removesuffix('.git')
+
+
+def prefer_recorded_extension(candidates, node_props, cnr_map=None):
+    """Several packs register the same node type: the extension-node-map's
+    order then decides and misattributes the node. The workflow records where
+    each node came from, so prefer the candidate that matches (issue #2666):
+    the registry id resolves through the CNR map's repository, and the github
+    identity is compared directly."""
+    if not node_props or len(candidates) <= 1:
+        return candidates
+
+    cnr_id = node_props.get('cnr_id')
+    if cnr_id and cnr_map:
+        repository = (cnr_map.get(cnr_id) or {}).get('repository')
+        if repository:
+            repository = _repository_key(str(repository))
+            for candidate in candidates:
+                if _repository_key(candidate) == repository:
+                    return [candidate]
+
+    aux_id = node_props.get('aux_id')
+    if aux_id:
+        want = _repository_key('https://github.com/' + str(aux_id).strip())
+        for candidate in candidates:
+            if _repository_key(candidate) == want:
+                return [candidate]
+    return candidates
+
+
+def resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, cnr_map=None):
+    """Which extension provides `node_name`: the preemption map, the packs
+    registering the type (disambiguated by the properties the workflow
+    recorded for the node), then the node-name patterns."""
+    ext = preemption_map.get(node_name)
+    if ext is None:
+        candidates = rext_map.get(node_name)
+        if candidates is not None:
+            ext = prefer_recorded_extension(candidates, node_props, cnr_map)[0]
+    if ext is None:
+        for pat_ext in patterns:
+            if re.search(pat_ext[0], node_name):
+                ext = pat_ext[1]
+                break
+    return ext
+
+
 async def extract_nodes_from_workflow(filepath, mode='local', channel_url='default'):
     # prepare json data
     workflow = None
@@ -3102,7 +3168,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
         exit(-1)
 
     # extract nodes
-    used_nodes = set()
+    used_nodes = {}   # node type -> distinct property records, one per instance
 
     def extract_nodes(sub_workflow):
         for x in sub_workflow['nodes']:
@@ -3113,7 +3179,18 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
                 continue
 
             if node_name is not None and not (node_name.startswith('workflow/') or node_name.startswith('workflow>')):
-                used_nodes.add(node_name)
+                record = {}
+                props = x.get('properties') if isinstance(x, dict) else None
+                if isinstance(props, dict):
+                    for k in ('cnr_id', 'aux_id'):
+                        if props.get(k) and isinstance(props[k], str):
+                            record[k] = props[k]
+                records = used_nodes.setdefault(node_name, [])
+                # two instances of a type registered by several packs may carry
+                # different identities; each record is resolved, so neither
+                # dependency is lost to whichever instance came last
+                if record not in records:
+                    records.append(record)
 
     if 'nodes' in workflow:
         extract_nodes(workflow)
@@ -3158,26 +3235,16 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
     used_exts = set()
     unknown_nodes = set()
 
-    for node_name in used_nodes:
-        ext = preemption_map.get(node_name)
+    for node_name, records in used_nodes.items():
+        for node_props in records:
+            ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, unified_manager.cnr_map)
 
-        if ext is None:
-            ext = rext_map.get(node_name)
-            if ext is not None:
-                ext = ext[0]
-
-        if ext is None:
-            for pat_ext in patterns:
-                if re.search(pat_ext[0], node_name):
-                    ext = pat_ext[1]
-                    break
-
-        if ext == 'https://github.com/comfyanonymous/ComfyUI':
-            pass
-        elif ext is not None:
-            used_exts.add(ext)
-        else:
-            unknown_nodes.add(node_name)
+            if ext == 'https://github.com/comfyanonymous/ComfyUI':
+                pass
+            elif ext is not None:
+                used_exts.add(ext)
+            else:
+                unknown_nodes.add(node_name)
 
     return used_exts, unknown_nodes
 
