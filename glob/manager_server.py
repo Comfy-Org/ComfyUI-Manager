@@ -1571,15 +1571,14 @@ async def _queue_node_install(request, operation):
             node_spec_str = f"{cnr_id}@{selected_version}"
         else:
             node_spec_str = f"{cnr_id}@nightly"
-            repository = json_data.get('repository')
-            if repository is None:
-                # the guard this replaces tested a list literal, which is never
-                # None, so a nightly install of a pack without a repository
-                # slipped past it into the unknown-URL security gate instead
-                # of the refusal below
+            try:
+                git_url = [await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])]
+            except core.InvalidChannel as e:
+                logging.warning(f"[ComfyUI-Manager] {e.reason}")
+                return web.Response(status=404, text=e.reason)
+            except LookupError:
                 logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: {cnr_id}")
                 return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: {cnr_id}")
-            git_url = [repository]
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
         return web.Response(status=400, text="Invalid installation request")
