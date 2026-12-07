@@ -3091,6 +3091,54 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
         return path
 
 
+def _repository_key(url):
+    return url.lower().rstrip('/').removesuffix('.git')
+
+
+def prefer_recorded_extension(candidates, node_props, cnr_map=None):
+    """Several packs register the same node type: the extension-node-map's
+    order then decides and misattributes the node. The workflow records where
+    each node came from, so prefer the candidate that matches (issue #2666):
+    the registry id resolves through the CNR map's repository, and the github
+    identity is compared directly."""
+    if not node_props or len(candidates) <= 1:
+        return candidates
+
+    cnr_id = node_props.get('cnr_id')
+    if cnr_id and cnr_map:
+        repository = (cnr_map.get(cnr_id) or {}).get('repository')
+        if repository:
+            repository = _repository_key(str(repository))
+            for candidate in candidates:
+                if _repository_key(candidate) == repository:
+                    return [candidate]
+
+    aux_id = node_props.get('aux_id')
+    if aux_id:
+        want = _repository_key('https://github.com/' + str(aux_id).strip())
+        for candidate in candidates:
+            if _repository_key(candidate) == want:
+                return [candidate]
+    return candidates
+
+
+def resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, cnr_map=None):
+    """Which extension provides `node_name`: the preemption map, the packs
+    registering the type (disambiguated by the properties the workflow
+    recorded for the node), then the node-name patterns."""
+    ext = preemption_map.get(node_name)
+    if ext is None:
+        candidates = rext_map.get(node_name)
+        if candidates is not None:
+            ext = prefer_recorded_extension(candidates, node_props, cnr_map)[0]
+    if ext is None:
+        for pat_ext in patterns:
+            if re.search(pat_ext[0], node_name):
+                ext = pat_ext[1]
+                break
+    return ext
+
+
 async def extract_nodes_from_workflow(filepath, mode='local', channel_url='default'):
     # prepare json data
     workflow = None
@@ -3120,7 +3168,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
         exit(-1)
 
     # extract nodes
-    used_nodes = set()
+    used_nodes = {}   # node type -> distinct property records, one per instance
 
     def extract_nodes(sub_workflow):
         for x in sub_workflow['nodes']:
@@ -3131,7 +3179,18 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
                 continue
 
             if node_name is not None and not (node_name.startswith('workflow/') or node_name.startswith('workflow>')):
-                used_nodes.add(node_name)
+                record = {}
+                props = x.get('properties') if isinstance(x, dict) else None
+                if isinstance(props, dict):
+                    for k in ('cnr_id', 'aux_id'):
+                        if props.get(k) and isinstance(props[k], str):
+                            record[k] = props[k]
+                records = used_nodes.setdefault(node_name, [])
+                # two instances of a type registered by several packs may carry
+                # different identities; each record is resolved, so neither
+                # dependency is lost to whichever instance came last
+                if record not in records:
+                    records.append(record)
 
     if 'nodes' in workflow:
         extract_nodes(workflow)
@@ -3176,26 +3235,16 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
     used_exts = set()
     unknown_nodes = set()
 
-    for node_name in used_nodes:
-        ext = preemption_map.get(node_name)
+    for node_name, records in used_nodes.items():
+        for node_props in records:
+            ext = resolve_node_extension(node_name, node_props, rext_map, preemption_map, patterns, unified_manager.cnr_map)
 
-        if ext is None:
-            ext = rext_map.get(node_name)
-            if ext is not None:
-                ext = ext[0]
-
-        if ext is None:
-            for pat_ext in patterns:
-                if re.search(pat_ext[0], node_name):
-                    ext = pat_ext[1]
-                    break
-
-        if ext == 'https://github.com/comfyanonymous/ComfyUI':
-            pass
-        elif ext is not None:
-            used_exts.add(ext)
-        else:
-            unknown_nodes.add(node_name)
+            if ext == 'https://github.com/comfyanonymous/ComfyUI':
+                pass
+            elif ext is not None:
+                used_exts.add(ext)
+            else:
+                unknown_nodes.add(node_name)
 
     return used_exts, unknown_nodes
 

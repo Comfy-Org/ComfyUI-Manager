@@ -12,6 +12,22 @@ showed the traceback. The log file now has the traceback after the message,
 and the stack of a record logged with `stack_info=True`, as a `Formatter`
 writes them.
 
+### `cm-cli deps-in-workflow` names the nodepack that the workflow records
+
+For a node type that several nodepacks register, such as `SDXLPromptStyler`,
+`cm-cli deps-in-workflow` named the first of them in
+`extension-node-map.json`, whatever the workflow said, so the dependencies
+file could install another nodepack than the one the workflow was made with
+(#2666).
+
+A node of a workflow has the registry id of its nodepack as `cnr_id`, or its
+GitHub repository as `aux_id`. Of the nodepacks that register the type, the
+one with that repository is named now, by `cnr_id` first. Two nodes of one
+type that record two nodepacks give both. A node that records neither, or a
+nodepack that does not register the type, is the first nodepack as before. A
+`cnr_id` is looked up in the list of the registry that the command has, which
+with `--mode cache` is the cache of the Manager.
+
 ### Install via Git URL takes an SSH or token URL
 
 Installing a nodepack by a git URL read the part after the last `@` as a commit,
