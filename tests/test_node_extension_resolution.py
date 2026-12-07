@@ -21,7 +21,7 @@ def resolvers():
     """Compile the resolution helpers from the real manager_core source."""
     path = GLOB_DIR / "manager_core.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = {"prefer_recorded_extension", "resolve_node_extension"}
+    names = {"_repository_key", "prefer_recorded_extension", "resolve_node_extension"}
     functions = [node for node in tree.body
                  if isinstance(node, ast.FunctionDef) and node.name in names]
     assert len(functions) == len(names), "resolution helpers not found in manager_core"
@@ -62,6 +62,26 @@ def test_recorded_cnr_id_resolves_through_the_registry_map(resolvers):
     cnr_map = {"sdxl_prompt_styler": {"name": "SDXL Prompt Styler", "repository": "https://github.com/twri/sdxl_prompt_styler"}}
     candidates = [ADHERENCE, TWRI]
     assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "sdxl_prompt_styler"}, cnr_map) == [TWRI]
+
+
+def test_recorded_cnr_id_wins_over_a_recorded_aux_id(resolvers):
+    cnr_map = {"sdxl_prompt_styler": {"repository": TWRI}}
+    candidates = [ADHERENCE, TWRI]
+    props = {"cnr_id": "sdxl_prompt_styler", "aux_id": "regiellis/ComfyUI-SDXL-Adherence"}
+    assert resolvers["prefer_recorded_extension"](candidates, props, cnr_map) == [TWRI]
+
+
+def test_registry_repository_that_ends_in_dot_git_is_the_candidate(resolvers):
+    cnr_map = {"sdxl_prompt_styler": {"repository": "https://github.com/twri/sdxl_prompt_styler.git"}}
+    candidates = [ADHERENCE, TWRI]
+    assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "sdxl_prompt_styler"}, cnr_map) == [TWRI]
+
+
+def test_candidate_that_ends_in_dot_git_is_the_recorded_repository(resolvers):
+    candidates = [ADHERENCE, TWRI + ".git"]
+    cnr_map = {"sdxl_prompt_styler": {"repository": TWRI}}
+    assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == [TWRI + ".git"]
+    assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "sdxl_prompt_styler"}, cnr_map) == [TWRI + ".git"]
 
 
 def test_recorded_cnr_id_without_map_entry_keeps_map_order(resolvers):

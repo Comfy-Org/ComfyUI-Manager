@@ -3091,6 +3091,10 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
         return path
 
 
+def _repository_key(url):
+    return url.lower().rstrip('/').removesuffix('.git')
+
+
 def prefer_recorded_extension(candidates, node_props, cnr_map=None):
     """Several packs register the same node type: the extension-node-map's
     order then decides and misattributes the node. The workflow records where
@@ -3104,16 +3108,16 @@ def prefer_recorded_extension(candidates, node_props, cnr_map=None):
     if cnr_id and cnr_map:
         repository = (cnr_map.get(cnr_id) or {}).get('repository')
         if repository:
-            repository = str(repository).lower().rstrip('/')
+            repository = _repository_key(str(repository))
             for candidate in candidates:
-                if candidate.lower().rstrip('/') == repository:
+                if _repository_key(candidate) == repository:
                     return [candidate]
 
     aux_id = node_props.get('aux_id')
     if aux_id:
-        want = 'https://github.com/' + str(aux_id).strip().lower()
+        want = _repository_key('https://github.com/' + str(aux_id).strip())
         for candidate in candidates:
-            if candidate.lower().rstrip('/') == want:
+            if _repository_key(candidate) == want:
                 return [candidate]
     return candidates
 
@@ -3179,7 +3183,7 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
                 props = x.get('properties') if isinstance(x, dict) else None
                 if isinstance(props, dict):
                     for k in ('cnr_id', 'aux_id'):
-                        if props.get(k):
+                        if props.get(k) and isinstance(props[k], str):
                             record[k] = props[k]
                 records = used_nodes.setdefault(node_name, [])
                 # two instances of a type registered by several packs may carry

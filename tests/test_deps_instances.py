@@ -77,3 +77,19 @@ def test_unidentified_instance_still_resolves_by_map_order(extract):
     # the recorded identity wins for its instance; the unidentified one keeps
     # the map-order candidate, which is also ADHERENCE here
     assert used == {TWRI, ADHERENCE}
+
+
+def test_cnr_id_of_a_registry_repository_that_ends_in_dot_git(extract, monkeypatch):
+    monkeypatch.setattr(sys.modules["manager_core"].unified_manager, "cnr_map", {"sdxl_prompt_styler": {"repository": TWRI + ".git"}})
+    workflow = {"nodes": [{"type": "SDXLPromptStyler", "properties": {"cnr_id": "sdxl_prompt_styler"}}]}
+    used, unknown = extract(workflow)
+    assert used == {TWRI}
+    assert unknown == set()
+
+
+def test_property_that_is_no_text_is_no_identity(extract, monkeypatch):
+    monkeypatch.setattr(sys.modules["manager_core"].unified_manager, "cnr_map", {"sdxl_prompt_styler": {"repository": TWRI}})
+    workflow = {"nodes": [{"type": "SDXLPromptStyler", "properties": {"cnr_id": ["sdxl_prompt_styler"], "aux_id": {"twri": "sdxl_prompt_styler"}}}]}
+    used, unknown = extract(workflow)
+    assert used == {ADHERENCE}
+    assert unknown == set()
