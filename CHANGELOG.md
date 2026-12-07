@@ -12,6 +12,125 @@ showed the traceback. The log file now has the traceback after the message,
 and the stack of a record logged with `stack_info=True`, as a `Formatter`
 writes them.
 
+### Install via Git URL takes an SSH or token URL
+
+Installing a nodepack by a git URL read the part after the last `@` as a commit,
+so the user of `git@github.com:owner/repo.git`, `ssh://git@host/owner/repo.git`
+or `https://user:token@host/owner/repo.git` was read as one. The install cloned
+`git`, `ssh://git` or `https://user:token`, into a folder of that name, and
+failed. Only an `@` in the path, as in `https://github.com/owner/repo@<commit>`,
+names a commit now, also after such a URL.
+
+A URL is taken for a GitHub repository by its host. A URL of another host
+with the word `github` in its user or its path, such as
+`https://gitlab.example.com/owner/github-tools.git`, was cloned from
+`https://github.com/owner/github-tools`.
+
+The user and the password of an `http` or `https` URL are given to git apart
+from the URL, for the host of that URL only, and the repository is cloned from
+the URL without them. A clone from the URL with them keeps them in the URL of
+`origin`, from where a snapshot takes them, and in the URL of a submodule with
+a relative URL, and the install and git print them. A credential helper of the
+user is not asked for them and is not given them. An update of such a nodepack
+asks the credential helper of git. A GitHub URL with a user and a token is
+cloned without them, as before: a token of GitHub is for the credential helper
+of git. A user without a password is the user that git asks the credential
+helper for. git reads this from its environment since 2.31, and an older git
+clones without the user and the password. A clone that a snapshot restores is
+made as before.
+
+On Windows an install of `<url>@<commit>` ended at the tip of the default
+branch, also for a commit that the repository does not have: the helper script
+that clones there was not given the commit. It is given the commit, checks it
+out and brings the submodules to it.
+
+### An install by a git URL clones the repository, also one that the registry lists
+
+`cm-cli install <url>` and **Install via Git URL** did not clone a repository
+that the registry lists: they asked the registry for the latest version of
+that nodepack and unpacked its archive, and said `[INSTALLED] <url>` as for a
+clone. The folder had no `.git`, and what the repository got after that
+version was not in it. The same URL with `@<commit>` was cloned.
+
+The URL without a commit is now cloned as well, as the nightly of the
+nodepack, and the clone is of the URL that was given. A registry version of
+the nodepack that is enabled is disabled for that clone. A nightly of the
+nodepack that is already installed is kept as it is, and nothing is cloned. A
+URL with `@<commit>` is cloned as before. The install also takes `--no-deps`
+for such a repository now.
+
+A nightly install over an enabled version disabled that version first, and
+left the nodepack with no enabled version when the repository could not be
+cloned. The version is now enabled again in that case. A clone that arrives
+and whose install script then fails stays in place with the version disabled,
+as before. This is also so for `cm-cli install <id>@nightly` and for a switch
+to `nightly` in **Custom Nodes Manager**.
+
+A nightly install of a nodepack that the registry lists and the channel does
+not failed with `Node '<id>@nightly' not found` (#1812). That is why the
+install by a URL was moved to the registry version in 3.32. The repository of
+such a nodepack is now taken from the registry: `cm-cli install <id>@nightly`
+installs it, and `cm-cli reinstall` of its nightly clone clones it again,
+where it said `not found` and left the clone.
+
+### A folder can be a channel of a private network
+
+With `network_mode = private`, a line of `channels.list` can name a folder,
+such as `private::\\NAS\comfy\channel` or `private::/srv/comfy/channel`. Such a
+line was refused with `An invalid channel was used`: the channel was in the
+Channel menu, and its list did not load. The folder is now read as a channel,
+so a closed network needs no web server for its own `custom-node-list.json`.
+Only a folder that is written in `channels.list` is a channel, and only on a
+private network. A folder that a request names, or that only `channel_url` of
+`config.ini` names, is refused as before.
+
+With another `network_mode` the folder is refused, and the refusal names the
+channel as `channels.list` names it and the setting that it needs, not the
+folder. The Custom Nodes Manager shows it in place of
+`Failed to get custom node list.`, an install from that channel reports it,
+`cm-cli show` prints it in place of a traceback, and the start logs it as a
+warning. A refused channel no longer stops the tasks of the start with a
+traceback. For a channel that `channels.list` does not have, the Custom Nodes
+Manager, `cm-cli` and an install say that a channel has to be in
+`channels.list`, without its URL or folder.
+
+### A list request without `mode` is answered
+
+`GET /customnode/getlist`, `/customnode/getmappings` and
+`/externalmodel/getlist` answered 500 with `KeyError: 'mode'` when the
+request had no `mode` (#2740). Such a request is now answered as one with
+`mode=cache`. The pages of the Manager always send `mode`, so nothing changes
+for them.
+
+### The Version column no longer shows an older registry version as an update
+
+The Version column of the Custom Nodes Manager showed `[↑<version>]` whenever
+the installed version was not the latest version of the registry, so a
+nodepack installed at 1.78.1 showed `[↑1.47.0]` when the registry had 1.47.0
+as its latest (#3272). The arrow is now shown only when the version of the
+registry is newer. For a version that is not only numbers, such as
+`2.0.0rc1`, an enabled nodepack shows the arrow when an update is offered for
+it, and a disabled one is as before. The **Update** button is not changed: it
+was already offered only for a newer version.
+
+### aria2 does not download a file that is already there
+
+With aria2 as the downloader, an install of a model whose file was already in
+its folder downloaded the model once more. aria2 saved the download next to
+the file under another name (`<name>.1.<ext>`), and the install was reported
+as done. Nothing is downloaded now and the file that is there is kept, as
+with an install without aria2. A part of a file that aria2 keeps a control
+file for (`<name>.aria2`) is still continued.
+
+### An aria2 on the same machine can be the downloader
+
+With aria2 as the downloader, the Manager asks aria2 to save a file into
+`/models/...` or `/custom_nodes`, which is where the container of
+`docs/en/use_aria2.md` sees the folders of ComfyUI. An aria2 that runs on the
+same machine without a container cannot write there, and its downloads failed
+(#2999). With `COMFYUI_MANAGER_ARIA2_SAME_PATHS=true` the Manager gives aria2
+each folder as ComfyUI sees it. Without the variable nothing changes.
+
 ### A download through aria2 that fails is reported as failed
 
 With `COMFYUI_MANAGER_ARIA2_SERVER` set, the Manager did not look at what
