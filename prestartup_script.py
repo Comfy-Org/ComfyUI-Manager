@@ -520,8 +520,6 @@ try:
                     is_start_mode = False
                     finalize_startup()
 
-            # logging.exception's traceback rides beside the message, as exc_info, and a stack as
-            # stack_info: the log file keeps them after the message, as a Formatter writes them
             try:
                 if record.exc_info and not record.exc_text:
                     record.exc_text = logging.Formatter().formatException(record.exc_info)

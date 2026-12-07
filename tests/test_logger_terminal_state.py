@@ -12,6 +12,7 @@ import io
 import logging
 import os
 import re
+import sys
 import textwrap
 import threading
 from pathlib import Path
@@ -434,7 +435,6 @@ def raised(error):
     try:
         raise error
     except type(error):
-        import sys
         return sys.exc_info()
 
 
@@ -463,3 +463,14 @@ def test_record_with_its_stack_keeps_the_stack_in_the_log_file():
     handler.emit(record)
 
     assert "".join(log_file.written) == "slow\nStack (most recent call last):\n  here\n"
+
+
+def test_record_whose_traceback_cannot_be_formatted_is_logged_and_does_not_fail():
+    console, shown = recording_stream()
+    log_file = LogFile()
+    handler = logging_handler(console, log_file)
+
+    handler.emit(logging.LogRecord("root", logging.ERROR, "a_node.py", 7, "Failed to prepare", (), True))
+
+    assert log_file.written == ["Failed to prepare\n<<logging error>>: the traceback of a_node.py:7 - TypeError\n"]
+    assert shown == []
