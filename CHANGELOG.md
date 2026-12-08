@@ -179,17 +179,23 @@ ComfyUI reads it, as when aria2 does not see the ComfyUI folder as `/`
 When the download of the archive of a registry nodepack fails, the part that
 was downloaded and the control file of aria2 no longer stay in `custom_nodes`.
 
-### A nodepack that two node mappings name shows all its nodes, and the list is drawn
+### The list of the Custom Nodes Manager is drawn when two node mappings name one nodepack, and a nodepack lists its own nodes
 
-Two node mappings can name one nodepack, one by its id or git URL and one by
-its `title_aux`. In the Custom Nodes Manager the second mapping replaced the
-nodes of the first. When another nodepack had a node of the first mapping,
-the page failed with `TypeError: Cannot read properties of undefined (reading
-'conflicts')` and drew no list (#2502). A node that both mappings name showed
-a conflict with no other nodepack, or each other nodepack twice. The Nodes
-column and the node list of such a nodepack now have the nodes of both
-mappings, and each conflict names each other nodepack once. A row can
-therefore list more nodes than before.
+A node mapping is put on a nodepack by its id or the URL of its repository,
+and also when the last part of its git URL or its `title_aux` is the name of
+the nodepack. So two node mappings can name one nodepack. In the Custom Nodes
+Manager the second mapping replaced the nodes of the first. When another
+nodepack had a node of the first mapping, the page failed with `TypeError:
+Cannot read properties of undefined (reading 'conflicts')` and drew no list
+(#2502). A node that both mappings name showed a conflict with no other
+nodepack, or each other nodepack twice. The list is now drawn, and each
+conflict names each other nodepack once.
+
+A nodepack that has nodes in a mapping of its own, by its id or by the URL of
+its repository, lists the nodes of those mappings. A mapping that only names
+it, by the last part of a git URL of another repository or by `title_aux`,
+is left out for it. A nodepack without nodes of its own lists the nodes of
+the mappings that name it.
 
 ### The Model Manager finds a model in a subfolder of an extra model path
 
