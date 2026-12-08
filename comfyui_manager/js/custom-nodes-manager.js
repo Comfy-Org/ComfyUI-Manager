@@ -1405,6 +1405,18 @@ export class CustomNodesManager {
 			return node_packs[title];
 		}
 
+		const repositoryKey = (url) => url.toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
+		const isOwnMapping = (k, item) => k == item.key || (item.repository && repositoryKey(item.repository) == repositoryKey(k));
+
+		const packsWithOwnMapping = new Set();
+		Object.keys(data).forEach(k => {
+			const [nodes, metadata] = data[k];
+			const nodeItem = nodes?.length && findNode(k, metadata?.title_aux);
+			if (nodeItem && isOwnMapping(k, nodeItem)) {
+				packsWithOwnMapping.add(nodeItem);
+			}
+		});
+
 		const conflictsMap = {};
 		const nodesMapByPack = new Map();
 
@@ -1414,7 +1426,7 @@ export class CustomNodesManager {
 			if (nodes?.length) {
 				const title = metadata?.title_aux;
 				const nodeItem = findNode(k, title);
-				if (nodeItem) {
+				if (nodeItem && (isOwnMapping(k, nodeItem) || !packsWithOwnMapping.has(nodeItem))) {
 
 					// deduped
 					const eList = Array.from(new Set(nodes));
