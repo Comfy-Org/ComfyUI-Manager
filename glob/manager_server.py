@@ -654,7 +654,15 @@ async def task_worker():
 
         return f"Model installation error: {model_url}"
 
+    def installed_folders():
+        try:
+            return dict(core.installed_pack_entries())
+        except Exception:
+            traceback.print_exc()
+            return None
+
     stats = {}
+    any_restart_required = False
 
     while True:
         done_count = len(nodepack_result) + len(model_result)
@@ -667,6 +675,7 @@ async def task_worker():
             PromptServer.instance.send_sync("cm-queue-status",
                                             {'status': 'done',
                                              'nodepack_result': nodepack_result, 'model_result': model_result,
+                                             'restart_required': any_restart_required,
                                              'total_count': total_count, 'done_count': done_count})
             nodepack_result = {}
             task_queue = queue.Queue()
@@ -679,6 +688,9 @@ async def task_worker():
         # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
+
+        failure_shows_in_installed = kind in ('install', 'disable')
+        installed = installed_folders() if failure_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -723,10 +735,16 @@ async def task_worker():
                 nodepack_result[ui_id] = msg
                 ui_target = "nodepack_manager"
 
+        if installed is not None and nodepack_result[ui_id] != 'success':
+            restart_required = installed_folders() != installed
+        else:
+            restart_required = ui_target == "nodepack_manager"
+
+        any_restart_required = any_restart_required or restart_required
         stats[kind] = stats.get(kind, 0) + 1
 
         PromptServer.instance.send_sync("cm-queue-status",
-                                        {'status': 'in_progress', 'target': item[0], 'ui_target': ui_target,
+                                        {'status': 'in_progress', 'target': item[0], 'ui_target': ui_target, 'restart_required': restart_required,
                                          'total_count': total_count, 'done_count': done_count})
 
 
@@ -1556,12 +1574,14 @@ async def _queue_node_install(request, operation):
                     {'status': 'in_progress',
                      'target': ui_id,
                      'ui_target': 'nodepack_manager',
+                     'restart_required': True,
                      'total_count': 1, 'done_count': 0})
                 PromptServer.instance.send_sync(
                     "cm-queue-status",
                     {'status': 'done',
                      'nodepack_result': {ui_id: 'success'},
                      'model_result': {},
+                     'restart_required': True,
                      'total_count': 1, 'done_count': 1})
                 return web.Response(status=200)
         elif selected_version is None:
