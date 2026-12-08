@@ -1763,15 +1763,14 @@ def add_installed_pack(res, entry):
         res[name] = pack
 
 
-def get_installed_node_packs():
-    res = {}
-
+def installed_pack_entries():
     for x in get_custom_nodes_paths():
         for y in os.listdir(x):
             if y == '__pycache__' or y == '.disabled':
                 continue
 
-            add_installed_pack(res, installed_pack_entry(os.path.join(x, y), not y.endswith('.disabled')))
+            fullpath = os.path.join(x, y)
+            yield fullpath, installed_pack_entry(fullpath, not y.endswith('.disabled'))
 
         disabled_dirs = os.path.join(x, '.disabled')
         if os.path.exists(disabled_dirs):
@@ -1779,7 +1778,15 @@ def get_installed_node_packs():
                 if y == '__pycache__':
                     continue
 
-                add_installed_pack(res, installed_pack_entry(os.path.join(disabled_dirs, y), False))
+                fullpath = os.path.join(disabled_dirs, y)
+                yield fullpath, installed_pack_entry(fullpath, False)
+
+
+def get_installed_node_packs():
+    res = {}
+
+    for _, entry in installed_pack_entries():
+        add_installed_pack(res, entry)
 
     return res
 

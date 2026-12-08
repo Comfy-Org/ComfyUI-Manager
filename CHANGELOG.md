@@ -90,6 +90,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   with an empty repository, and the lookup of the repository of a nightly
   gave that empty text for one. It finds none now, in both cores (as #3660
   for `main`).
+- A failed install that installed nothing no longer leaves its row at
+  `Restart Required` in the legacy Custom Nodes Manager. Every task that ended
+  marked its row `Restart Required`, and the end of the queue showed the
+  Restart button and `To apply the installed/updated/disabled/enabled custom
+  node, please restart ComfyUI.` So an install whose clone failed asked for a
+  restart with nothing installed. The legacy server now tells the page for
+  each task, and again at the end of the batch, whether a restart is needed.
+  An install, an enable or a disable that failed and left the installed
+  nodepacks as they were needs none: the row goes back to its button, and the
+  Restart button is shown only when a task of the batch needs it. Every other
+  task asks for a restart as before, also a failed fix, uninstall, update or
+  reinstall, which can have changed what the list of installed nodepacks does
+  not show.
 - The log file keeps the traceback of `logging.exception`. A record logged
   with its exception, by `logging.exception` or `exc_info=True`, reached the
   log file, `comfyui.log` in the user directory, as its message alone:

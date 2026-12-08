@@ -1805,10 +1805,17 @@ export class CustomNodesManager {
 		if(event.detail.status == 'in_progress' && event.detail.ui_target == 'nodepack_manager') {
 			const hash = event.detail.target;
 
+			if(event.detail.restart_required) {
+				self.restartMap[hash] = true;
+			}
+
 			const item = self.grid.getRowItemBy("hash", hash);
 
-			item.restart = true;
-			self.restartMap[item.hash] = true;
+			if (!item) {
+				return;
+			}
+
+			item.restart = self.restartMap[hash];
 			self.grid.updateCell(item, "action");
 			self.grid.setRowSelected(item, false);
 		}
@@ -1883,8 +1890,10 @@ export class CustomNodesManager {
 			self.showStatus(`${label} ${Object.keys(result).length} custom node(s) successfully`);
 		}
 
-		self.showRestart();
-		self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+		if(info.restart_required) {
+			self.showRestart();
+			self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+		}
 
 		infoToast(`[ComfyUI-Manager] All node pack tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		self.install_context = undefined;

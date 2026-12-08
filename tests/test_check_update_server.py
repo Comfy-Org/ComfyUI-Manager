@@ -2,16 +2,19 @@ import ast
 import asyncio
 import logging
 import os
+import subprocess
+import sys
 import threading
 import traceback
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from legacy_html_testutil import PACKAGE
-from test_invalid_installation import BAR_URL, FOO_URL, NODE_LIST, core, custom_nodes, pack  # noqa: F401 -- fixtures
+from test_invalid_installation import BAR_URL, FOO_URL, NODE_LIST, cannot_delete, core, custom_nodes, pack, registry_api  # noqa: F401 -- fixtures
 
 pytestmark = pytest.mark.parametrize('core', ['legacy'], indirect=True)
 
@@ -396,3 +399,264 @@ def test_the_request_that_fetched_inside_itself_is_gone(core, custom_nodes, fetc
 
     assert asyncio.run(handler(request(query={'mode': 'cache'}))) == (410, True)
     assert fetched == []
+
+
+
+@pytest.fixture
+def origins(tmp_path, monkeypatch, listed):
+    folder = tmp_path / 'origins'
+    gitconfig = tmp_path / 'gitconfig'
+    gitconfig.write_text(f'[url "{folder.as_posix()}/"]\n\tinsteadOf = https://github.com/example/\n[user]\n\tname = t\n\temail = t@example.invalid\n', encoding='utf-8')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(gitconfig))
+
+    def origin(name, commits=1):
+        path = folder / name
+        path.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', '-b', 'main'], cwd=path, check=True)
+        for version in range(1, commits + 1):
+            (path / '__init__.py').write_text(f'VERSION = {version}\n')
+            subprocess.run(['git', 'add', '.'], cwd=path, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', f'version {version}'], cwd=path, check=True)
+        return listed(name)
+
+    return origin
+
+
+def install(row, name):
+    return ('install', (row, f'{name}@unknown', 'default', 'cache', False, None))
+
+
+def reports(reader, monkeypatch, *tasks, **server_names):
+    events = []
+    scratch = Path(reader.get_default_custom_nodes_path()).parent
+    reader.get_config()['model_download_by_agent'] = True
+    monkeypatch.setattr(reader, 'update_path', lambda path: 'skipped')
+    no_check = threading.Event()
+    no_check.set()
+    namespace = server({'task_worker', 'TaskBatch'}, core=reader, logging=logging, traceback=traceback, os=os,
+                       folder_paths=SimpleNamespace(__file__=str(scratch / 'folder_paths.py')),
+                       get_model_path=lambda data: str(scratch / data['filename']), download_url_with_agent=lambda url, path: False,
+                       manager_util=SimpleNamespace(clear_pip_cache=lambda: None), replaces_cnr_with_nightly=lambda node_id: False,
+                       is_allowed_security_level=lambda level: True, update_check_done=no_check, tasks_in_progress=set(),
+                       task_worker_lock=threading.Lock(), SECURITY_MESSAGE_MIDDLE_P='',
+                       PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    namespace.update(server_names)
+    namespace['task_batch_queue'] = deque([namespace['TaskBatch'](None, list(tasks), None)])
+    asyncio.run(namespace['task_worker']())
+    return events
+
+
+def ended(reader, monkeypatch, *tasks, **server_names):
+    events = reports(reader, monkeypatch, *tasks, **server_names)
+    done = next(event for event in events if event['status'] == 'batch-done')
+    results = {**done['nodepack_result'], **done['model_result']}
+    return {event['target']: [results.get(event['target']), event['restart_required']]
+            for event in events if event['status'] == 'in_progress'}
+
+
+MODEL = ('install-model', ('a-model', {'name': 'a', 'url': 'https://example.invalid/a.safetensors', 'filename': 'a.safetensors'}))
+
+
+def test_an_ended_task_asks_for_a_restart_when_it_succeeded_or_changed_what_is_installed(
+        core, custom_nodes, origins, listed, monkeypatch):  # noqa: F811
+    origins('zz-ok')
+    listed('zz-gone')
+
+    result = ended(core, monkeypatch, install('ok', 'zz-ok'), install('gone', 'zz-gone'), MODEL, ('update-comfyui', ('comfyui', False)))
+
+    assert result['ok'] == ['success', True]
+    assert result['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
+    assert result['gone'][1] is False
+    assert result['a-model'] == ['Model installation error: https://example.invalid/a.safetensors', False]
+    assert result['comfyui'] == ['skip', False]
+    assert sorted(path.name for path in custom_nodes.iterdir()) == ['zz-ok']
+
+
+@pytest.mark.parametrize('ok, restart', [(True, True), (False, False)], ids=['one-task-asks', 'no-task-asks'])
+def test_the_end_of_a_batch_asks_for_a_restart_when_one_of_its_tasks_does(core, custom_nodes, origins, listed, monkeypatch, ok, restart):  # noqa: F811
+    origins('zz-ok')
+    listed('zz-gone')
+    tasks = [install('ok', 'zz-ok')] * ok + [install('gone', 'zz-gone'), MODEL]
+
+    done = next(event for event in reports(core, monkeypatch, *tasks) if event['status'] == 'batch-done')
+
+    assert done['restart_required'] is restart
+
+
+@pytest.mark.parametrize('readable', [0, 1], ids=['before-the-task', 'after-the-task'])
+def test_a_failed_install_asks_for_a_restart_when_the_installed_nodepacks_cannot_be_read(core, custom_nodes, listed, monkeypatch, readable):  # noqa: F811
+    listed('zz-gone')
+    scans = [list(core.installed_pack_entries())] * readable + [PermissionError(13, 'Permission denied')] * 2
+    monkeypatch.setattr(core, 'installed_pack_entries', Mock(side_effect=scans))
+
+    result = ended(core, monkeypatch, install('gone', 'zz-gone'), MODEL)
+
+    assert result['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
+    assert result['gone'][1] is True
+    assert result['a-model'] == ['Model installation error: https://example.invalid/a.safetensors', False]
+
+
+def test_a_failed_install_that_left_its_clone_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    origins('zz-deps')
+    core.unified_manager.execute_install_script = Mock(return_value=False)
+
+    assert ended(core, monkeypatch, install('deps', 'zz-deps')) == {
+        'deps': ['Failed to execute install script: https://github.com/example/zz-deps', True]}
+    assert sorted(path.name for path in custom_nodes.iterdir()) == ['zz-deps']
+
+
+@pytest.mark.parametrize('scripts, result', [(True, 'success'), (False, 'Failed to execute install script: https://github.com/example/zz-upd')],
+                         ids=['it-succeeded', 'its-install-script-failed-after-the-pull'])
+def test_an_update_that_moved_the_commit_asks_for_a_restart(core, custom_nodes, origins, monkeypatch, scripts, result):  # noqa: F811
+    url = origins('zz-upd', commits=2)
+    subprocess.run(['git', 'clone', '-q', url, str(custom_nodes / 'zz-upd')], check=True)
+    subprocess.run(['git', 'reset', '-q', '--hard', 'HEAD~1'], cwd=custom_nodes / 'zz-upd', check=True)
+    before = core.git_utils.get_commit_hash(str(custom_nodes / 'zz-upd'))
+    core.unified_manager.execute_install_script = Mock(return_value=scripts)
+
+    assert ended(core, monkeypatch, ('update', ('upd', 'zz-upd', 'unknown'))) == {'upd': [result, True]}
+    assert core.git_utils.get_commit_hash(str(custom_nodes / 'zz-upd')) != before
+
+
+def test_an_update_with_nothing_to_do_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-tip'), str(custom_nodes / 'zz-tip')], check=True)
+
+    assert ended(core, monkeypatch, ('update', ('tip', 'zz-tip', 'unknown'))) == {'tip': ['skip', True]}
+
+
+def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-snap', commits=2), str(custom_nodes / 'zz-snap')], check=True)
+    subprocess.run(['git', 'checkout', '-q', '--detach', 'HEAD~1'], cwd=custom_nodes / 'zz-snap', check=True)
+    assert (custom_nodes / 'zz-snap/__init__.py').read_text() == 'VERSION = 1\n'
+
+    assert ended(core, monkeypatch, ('update', ('snap', 'zz-snap', 'unknown'))) == {'snap': ['skip', True]}
+    assert (custom_nodes / 'zz-snap/__init__.py').read_text() == 'VERSION = 2\n'
+
+
+def test_a_failed_install_that_left_a_folder_without_git_or_tracking_asks_for_a_restart(core, custom_nodes, monkeypatch):  # noqa: F811
+    registry_api(monkeypatch, core)
+
+    def fails_midway(archive, to):
+        Path(to, 'half_written.py').write_text('')
+        raise OSError(28, 'No space left on device')
+
+    monkeypatch.setattr(core.manager_util, 'extract_package_as_zip', fails_midway)
+    scheduled = cannot_delete(monkeypatch, core, lambda path: path == str(custom_nodes / 'comfyui-foo'))
+
+    result = ended(core, monkeypatch, ('install', ('row', 'comfyui-foo@1.0.1', 'default', 'cache', False, None)))
+
+    assert result['row'][0].startswith('Failed to extract archive: comfyui-foo@1.0.1: [Errno 28] No space left on device')
+    assert result['row'][1] is True
+    assert [command[0] for command in scheduled] == ['#LAZY-DELETE-NODEPACK']
+    assert sorted(path.name for path in (custom_nodes / 'comfyui-foo').iterdir()) == ['half_written.py']
+    assert core.get_installed_node_packs()['comfyui-foo'] == {
+        'ver': 'unknown', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True, 'invalid_installation': True}
+
+
+def test_a_fix_that_succeeded_asks_for_a_restart_though_the_folders_did_not_change(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-fix'), str(custom_nodes / 'zz-fix')], check=True)
+
+    assert ended(core, monkeypatch, ('fix', ('fix', 'zz-fix', 'unknown'))) == {'fix': ['success', True]}
+
+
+
+def under(root, name):
+    return sorted(path.relative_to(root).as_posix() for path in root.glob(f'**/{name}*'))
+
+
+@pytest.mark.parametrize('kind', ['disable', 'enable', 'enable-by-install', 'uninstall'])
+def test_a_disable_enable_or_uninstall_that_succeeded_asks_for_a_restart(core, custom_nodes, origins, monkeypatch, kind):  # noqa: F811
+    folder = custom_nodes / ('.disabled/zz-pack' if kind.startswith('enable') else 'zz-pack')
+    subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(folder)], check=True)
+    task = {'disable': ('disable', ('row', 'zz-pack', True)), 'uninstall': ('uninstall', ('row', 'zz-pack', True)),
+            'enable': ('enable', ('row', 'zz-pack')), 'enable-by-install': install('row', 'zz-pack')}[kind]
+
+    assert ended(core, monkeypatch, task) == {'row': ['success', True]}
+    assert under(custom_nodes, 'zz-pack') == {'disable': ['.disabled/zz-pack'], 'uninstall': []}.get(kind, ['zz-pack'])
+
+
+def test_a_failed_disable_that_moved_nothing_asks_for_no_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(custom_nodes / 'zz-pack')], check=True)
+    (custom_nodes / '.disabled/zz-pack').mkdir(parents=True)
+
+    assert ended(core, monkeypatch, ('disable', ('row', 'zz-pack', True))) == {'row': ["Failed to disable: 'zz-pack'", False]}
+    assert under(custom_nodes, 'zz-pack') == ['.disabled/zz-pack', 'zz-pack']
+
+
+def test_a_failed_enable_that_moved_nothing_asks_for_no_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(custom_nodes / '.disabled/zz-pack')], check=True)
+
+    assert ended(core, monkeypatch, ('enable', ('row', 'zz-pack')), replaces_cnr_with_nightly=lambda node_id: True,
+                 is_allowed_security_level=lambda level: level != 'middle+') == {'row': ['failed', False]}
+    assert under(custom_nodes, 'zz-pack') == ['.disabled/zz-pack']
+
+
+half_done_move = pytest.mark.skipif(os.name == 'nt' or sys.platform == 'darwin' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                                    reason='needs a folder that a move copies and then cannot delete')
+
+
+@half_done_move
+def test_a_failed_enable_that_moved_a_folder_asks_for_a_restart(core, custom_nodes, monkeypatch):  # noqa: F811
+    pack(custom_nodes / 'comfyui-foo', 'comfyui-foo', version='1.0.1', tracking=True)
+    nightly = pack(custom_nodes / '.disabled/comfyui-foo@nightly', git_url=FOO_URL)
+    nightly.chmod(0o555)  # its move out of .disabled is refused, and so is the deletion of its files after the copy
+
+    result = ended(core, monkeypatch, ('install', ('row', 'comfyui-foo@nightly', 'default', 'cache', False, FOO_URL)))
+
+    assert result['row'][0] != 'success'
+    assert result['row'][1] is True
+    assert under(custom_nodes, 'comfyui-foo') == ['.disabled/comfyui-foo@1_0_1', '.disabled/comfyui-foo@nightly', 'comfyui-foo']
+
+
+@half_done_move
+def test_a_failed_enable_that_left_the_folder_in_both_places_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    disabled = custom_nodes / '.disabled/zz-pack'
+    subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(disabled)], check=True)
+    for folder in [disabled, *disabled.rglob('*')]:
+        if folder.is_dir():
+            folder.chmod(0o555)  # its move out of .disabled is refused, and after the copy none of its files can be deleted
+
+    try:
+        result = ended(core, monkeypatch, ('enable', ('row', 'zz-pack')))
+    finally:
+        for folder in custom_nodes.rglob('*'):  # the copy has the modes of its source
+            if folder.is_dir():
+                folder.chmod(0o755)
+
+    assert result['row'][0] != 'success'
+    assert result['row'][1] is True
+    assert under(custom_nodes, 'zz-pack') == ['.disabled/zz-pack', 'zz-pack']
+
+
+def test_a_failed_fix_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-fix'), str(custom_nodes / 'zz-fix')], check=True)
+    core.unified_manager.execute_install_script = Mock(return_value=False)
+
+    assert ended(core, monkeypatch, ('fix', ('fix', 'zz-fix', 'unknown'))) == {'fix': ["An error occurred while fixing 'zz-fix@unknown'.", True]}
+
+
+def test_a_failed_uninstall_that_deleted_nothing_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(custom_nodes / 'zz-pack')], check=True)
+
+    def locked(path):
+        raise PermissionError(13, 'Permission denied', path)
+
+    monkeypatch.setattr(core, 'rmtree', locked)
+
+    assert ended(core, monkeypatch, ('uninstall', ('row', 'zz-pack', True))) == {'row': ["An error occurred while uninstalling 'zz-pack'.", True]}
+    assert (custom_nodes / 'zz-pack/__init__.py').exists()
+
+
+def test_a_failed_update_that_changed_nothing_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-local'), str(custom_nodes / 'zz-local')], check=True)
+    subprocess.run(['git', 'checkout', '-q', '-b', 'zz-local-work'], cwd=custom_nodes / 'zz-local', check=True)
+    before = core.git_utils.get_commit_hash(str(custom_nodes / 'zz-local'))
+
+    assert ended(core, monkeypatch, ('update', ('row', 'zz-local', 'unknown'))) == {'row': ['Not updatable branch: zz-local-work', True]}
+    assert core.git_utils.get_commit_hash(str(custom_nodes / 'zz-local')) == before
+
+
+def test_an_install_of_a_nodepack_that_is_already_installed_asks_for_a_restart_as_before(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+    subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(custom_nodes / 'zz-pack')], check=True)
+
+    assert ended(core, monkeypatch, install('row', 'zz-pack')) == {'row': ['success', True]}
