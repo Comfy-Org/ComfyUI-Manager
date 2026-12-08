@@ -463,7 +463,7 @@ async def task_worker():
     await core.unified_manager.reload('cache')
 
     async def do_install(item, operation) -> str:
-        ui_id, node_spec_str, channel, mode, skip_post_install = item
+        ui_id, node_spec_str, channel, mode, skip_post_install, nightly_url = item
 
         try:
             node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
@@ -478,9 +478,9 @@ async def task_worker():
                 logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
                 return 'Installation blocked by security policy'
             if operation == 'reinstall':
-                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode)
+                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode, repo_url=nightly_url)
             else:
-                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install)
+                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install, repo_url=nightly_url)
 
             if res.action not in ['skip', 'enable', 'install-git', 'install-cnr', 'switch-cnr']:
                 logging.error(f"[ComfyUI-Manager] Installation failed:\n{res.msg}")
@@ -1529,6 +1529,7 @@ async def _queue_node_install(json_data, operation):
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
     git_url = None
+    nightly_url = None
 
     selected_version = json_data.get('selected_version')
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
@@ -1547,7 +1548,8 @@ async def _queue_node_install(json_data, operation):
         else:
             node_spec_str = f"{cnr_id}@nightly"
             try:
-                git_url = [await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])]
+                nightly_url = await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])
+                git_url = [nightly_url]
             except (LookupError, core.InvalidChannel):
                 logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
                 return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
@@ -1583,7 +1585,7 @@ async def _queue_node_install(json_data, operation):
         logging.error(SECURITY_MESSAGE_GENERAL)
         return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
     temp_queue_batch.append((operation, install_item))
 
     return web.Response(status=200)

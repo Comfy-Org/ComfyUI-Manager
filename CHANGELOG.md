@@ -67,6 +67,21 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The nightly of a registry nodepack is cloned from the repository of the
+  registry. A channel entry of a repository that the registry does not list
+  is known by the name of its repository. When that name is the id of a
+  registry nodepack of another repository, a nightly install of the id on the
+  default channel took the channel entry: `cm-cli install <id>@nightly`
+  cloned the other repository as the nodepack, and the Custom Nodes Manager
+  of the legacy UI cloned it or the repository of the registry, depending on
+  whether its list had been loaded. The nightly is now cloned from the
+  repository that the registry gives for the nodepack, in both cores. A
+  nightly install that the legacy Custom Nodes Manager queued is cloned from
+  the repository that its request found, also when the registry gives another
+  one by the time the queue runs. A registry nodepack that has no repository
+  has no nightly, also when a channel entry has its name. On another channel,
+  such as `forked`, the entry of that channel with the name is used as before,
+  and so is the lookup of an `unknown` install.
 - Choosing `nightly` in **Custom Nodes Manager** of the legacy UI for a
   nodepack of the registry that has no repository is refused as a nodepack
   that has no nightly. It failed before as well, but the log asked for

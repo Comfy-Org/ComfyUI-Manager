@@ -302,7 +302,7 @@ def lists(ms, monkeypatch):
         return {"custom_nodes": [bar]}
 
     async def custom_nodes(channel, mode):
-        return {"comfyui-bar": fork if channel == "forks" else bar}
+        return {"comfyui-bar": fork if channel == "forked" else bar}
 
     monkeypatch.setattr(ms.core, "get_data_by_mode", node_list)
     monkeypatch.setattr(ms.core.unified_manager, "get_custom_nodes", custom_nodes)
@@ -318,6 +318,12 @@ def nightly_install(ms, node_id, repository, channel="default"):
         "id": node_id, "version": "1.0.1", "selected_version": "nightly", "repository": repository, "pip": [],
         "ui_id": "u", "channel": channel, "mode": "cache"}, "install"))
     return resp.status, [item[1] for _, item in ms.temp_queue_batch]
+
+
+def queued(ms, **body):
+    """The whole batch the handler queued: the worker reads every value of an item from it."""
+    resp = _run(ms._queue_node_install({"ui_id": "u", "channel": "default", "mode": "cache", "pip": [], **body}, "install"))
+    return resp.status, list(ms.temp_queue_batch)
 
 
 @pytest.mark.parametrize("repository", [FOO_URL, BAR_URL], ids=["its-repository", "the-repository-of-another-nodepack"])
@@ -341,12 +347,37 @@ def test_the_nightly_of_a_nodepack_of_the_node_list_is_queued(ms, gate, lists):
 
 def test_the_nightly_is_looked_up_in_the_node_list_of_the_channel_of_the_request(ms, gate, lists):
     gate("normal", is_local_mode=True)
-    assert nightly_install(ms, "comfyui-bar", BAR_URL, channel="forks") == (404, [])
+    assert nightly_install(ms, "comfyui-bar", BAR_URL, channel="forked") == (404, [])
 
 
 def test_the_nightly_of_a_nodepack_that_no_list_has_is_not_queued(ms, gate, lists):
     gate("normal", is_local_mode=True)
     assert nightly_install(ms, "comfyui-baz", BAR_URL) == (404, [])
+
+
+def test_the_queued_nightly_carries_the_address_the_request_was_checked_with(ms, gate, lists):
+    gate("normal", is_local_mode=True)
+    assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="nightly") == (
+        200, [("install", ("u", "comfyui-bar@nightly", "default", "cache", None, BAR_URL))])
+
+
+def test_the_queued_registry_version_carries_no_address(ms, gate, lists):
+    gate("normal", is_local_mode=True)
+    assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="1.0.1") == (
+        200, [("install", ("u", "comfyui-bar@1.0.1", "default", "cache", None, None))])
+
+
+def test_the_queued_unknown_install_carries_no_address(ms, gate, lists):
+    gate("normal", is_local_mode=True)
+    assert queued(ms, id=None, version="unknown", selected_version="unknown", files=[BAR_URL]) == (
+        200, [("install", ("u", "ComfyUI-Bar@unknown", "default", "cache", None, None))])
+
+
+def test_the_queued_enable_is_the_row_and_the_nodepack_alone(ms, gate, lists, monkeypatch):
+    gate("normal", is_local_mode=True)
+    monkeypatch.setattr(ms.core.unified_manager, "cnr_inactive_nodes", {"comfyui-bar": {"1.0.1": "a folder"}})
+    assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="1.0.1", skip_post_install=True) == (
+        200, [("enable", ("u", "comfyui-bar"))])
 
 
 def test_p3_comfyui_switch_version_denies_high_plus_403(ms, gate):
