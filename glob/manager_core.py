@@ -1609,15 +1609,14 @@ class UnifiedManager:
 
     async def get_git_install_url(self, node_id, version_spec, channel, mode):
         custom_nodes = await self.get_custom_nodes(channel, mode)
-        node = custom_nodes.get(node_id)
-        if node is not None:
-            repo_url = node['files'][0] if version_spec == 'unknown' else node['repository']
-            if repo_url:
-                return repo_url
-        if version_spec == 'nightly':
-            cnr = self.cnr_map.get(node_id)
-            if cnr is not None and cnr.get('repository'):
-                return cnr['repository']
+        cnr = self.cnr_map.get(node_id) if version_spec == 'nightly' else None
+        # An entry of the default channel with the name of a registry nodepack can be of another repository. A channel such as `forked` lists its fork under that name.
+        if cnr is None or normalize_channel(channel) not in (None, DEFAULT_CHANNEL):
+            node = custom_nodes.get(node_id)
+            if node is not None:
+                return node['files'][0] if version_spec == 'unknown' else node['repository']
+        if cnr is not None and cnr.get('repository'):
+            return cnr['repository']
         raise LookupError(f"Node '{node_id}@{version_spec}' not found in [{channel}, {mode}]")
 
     def _git_install_path(self, node_id):
