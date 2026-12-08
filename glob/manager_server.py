@@ -464,7 +464,7 @@ async def task_worker():
     global tasks_in_progress
 
     async def do_install(item, operation) -> str:
-        ui_id, node_spec_str, channel, mode, skip_post_install = item
+        ui_id, node_spec_str, channel, mode, skip_post_install, nightly_url = item
 
         try:
             node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
@@ -474,9 +474,9 @@ async def task_worker():
 
             node_name, version_spec, is_specified = node_spec
             if operation == 'reinstall':
-                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode)
+                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode, repo_url=nightly_url)
             else:
-                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install)
+                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install, repo_url=nightly_url)
             # discard post install if skip_post_install mode
 
             if res.action not in ['skip', 'enable', 'install-git', 'install-cnr', 'switch-cnr']:
@@ -1533,6 +1533,7 @@ async def _queue_node_install(request, operation):
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
     git_url = None
+    nightly_url = None
 
     selected_version = json_data.get('selected_version')
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
@@ -1572,7 +1573,8 @@ async def _queue_node_install(request, operation):
         else:
             node_spec_str = f"{cnr_id}@nightly"
             try:
-                git_url = [await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])]
+                nightly_url = await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])
+                git_url = [nightly_url]
             except core.InvalidChannel as e:
                 logging.warning(f"[ComfyUI-Manager] {e.reason}")
                 return web.Response(status=404, text=e.reason)
@@ -1609,7 +1611,7 @@ async def _queue_node_install(request, operation):
         logging.error(SECURITY_MESSAGE_BLOCKED_RISK)
         return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
     task_queue.put((operation, install_item))
 
     return web.Response(status=200)

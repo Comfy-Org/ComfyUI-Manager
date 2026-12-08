@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### The nightly of a registry nodepack is cloned from the repository of the registry
+
+A channel entry of a repository that the registry does not list is known by
+the name of its repository. When that name is the id of a registry nodepack
+of another repository, a nightly install of the id on the default channel
+took the channel entry: `cm-cli install <id>@nightly` cloned the other
+repository as the nodepack, and **Custom Nodes Manager** cloned it or the
+repository of the registry, depending on whether its list had been loaded. The
+nightly of a registry nodepack is now cloned from the repository that the
+registry gives for it, on both paths. A nightly install that **Custom Nodes
+Manager** queued is cloned from the repository that its request found, also
+when the registry gives another one by the time the queue runs. A registry
+nodepack that has no repository has no nightly, also when a channel entry has
+its name. On another channel, such as `forked`, the entry of that channel with
+the name is used as before, and so is the lookup of an `unknown` install.
+
 ### A nightly install is checked by the repository that the Manager finds
 
 Choosing `nightly` in **Custom Nodes Manager** for a nodepack of the registry

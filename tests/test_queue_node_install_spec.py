@@ -112,10 +112,7 @@ def test_nightly_with_repository_is_queued(said):
     response = run(handler, base_body(**said))
 
     assert response.status == 200
-    assert len(queued) == 1
-    operation, item = queued[0]
-    assert operation == "install"
-    assert item[1] == "some-pack@nightly"
+    assert queued == [("install", ("ui-1", "some-pack@nightly", "default", "cache", None, UNLISTED))]
 
 
 def test_pinned_version_is_queued_as_low_risk():
@@ -123,7 +120,15 @@ def test_pinned_version_is_queued_as_low_risk():
     response = run(handler, base_body(selected_version="1.2.3", repository=None))
 
     assert response.status == 200
-    assert queued[0][1][1] == "some-pack@1.2.3"
+    assert queued == [("install", ("ui-1", "some-pack@1.2.3", "default", "cache", None, None))]
+
+
+def test_unknown_install_is_queued_without_an_address():
+    handler, queued = load_queue_node_install()
+    response = run(handler, base_body(version="unknown", selected_version="unknown", files=[LISTED]))
+
+    assert response.status == 200
+    assert queued == [("install", ("ui-1", "pack@unknown", "default", "cache", None, None))]
 
 
 def test_nightly_is_judged_by_the_repository_the_server_finds():
