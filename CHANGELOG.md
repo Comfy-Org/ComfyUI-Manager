@@ -227,17 +227,22 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `Failed to enable: '<id>'`, and the terminal says
   `Specified inactive node not exists: <id>`.
 
-- A nodepack that two node mappings name shows all its nodes in the legacy
-  Custom Nodes Manager, and the list is drawn. Two node mappings can name one
-  nodepack, one by its id or git URL and one by its `title_aux`. The second
-  mapping replaced the nodes of the first. When another nodepack had a node
-  of the first mapping, the page failed with `TypeError: Cannot read
-  properties of undefined (reading 'conflicts')` and drew no list (#2502). A
-  node that both mappings name showed a conflict with no other nodepack, or
-  each other nodepack twice. The Nodes column and the node list of such a
-  nodepack now have the nodes of both mappings, and each conflict names each
-  other nodepack once. A row can therefore list more nodes than before. The
-  Nodes Manager does not run this code.
+- The list of the legacy Custom Nodes Manager is drawn when two node mappings
+  name one nodepack, and a nodepack lists its own nodes. A node mapping is put
+  on a nodepack by its id or the URL of its repository, and also when the last
+  part of its git URL or its `title_aux` is the name of the nodepack. So two
+  node mappings can name one nodepack. The second mapping replaced the nodes
+  of the first. When another nodepack had a node of the first mapping, the
+  page failed with `TypeError: Cannot read properties of undefined (reading
+  'conflicts')` and drew no list (#2502). A node that both mappings name
+  showed a conflict with no other nodepack, or each other nodepack twice. The
+  list is now drawn, and each conflict names each other nodepack once. A
+  nodepack that has nodes in a mapping of its own, by its id or by the URL of
+  its repository, lists the nodes of those mappings. A mapping that only
+  names it, by the last part of a git URL of another repository or by
+  `title_aux`, is left out for it. A nodepack without nodes of its own lists
+  the nodes of the mappings that name it. The Nodes Manager does not run this
+  code.
 
 - An install from a Git URL installs the dependencies when Windows cannot
   read `requirements.txt`. An install of a nodepack from a Git URL
