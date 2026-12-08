@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "Fablun",
+            "title": "Fablun AI Video & Image (H3 Pro Swap)",
+            "id": "comfyui-fablun",
+            "reference": "https://github.com/Crimson-Pass/ComfyUI-Fablun",
+            "files": [
+                "https://github.com/Crimson-Pass/ComfyUI-Fablun"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI custom nodes for Fablun AI Video & Image API: H3 Pro Object & Character Video Swap ($0.025/s), H3 Max, MAGI-2, Seedance 2.5, Kling 4.0, Veo 3.1, FLUX 3, GPT Image 2, video frame extraction, and zero-cost USD quoting."
+        },
+        {
             "author": "Giky API",
             "title": "Giky API Catalog Pricing",
             "id": "giky-api-comfyui-catalog",
