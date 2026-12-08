@@ -392,6 +392,7 @@ class TaskBatch:
         self.stats = {}
         self.failed = failed if failed is not None else set()
         self.is_aborted = False
+        self.restart_required = False
 
     def is_done(self):
         return len(self.tasks) <= self.current_index
@@ -680,6 +681,13 @@ async def task_worker():
 
         return f"Model installation error: {model_url}"
 
+    def installed_folders():
+        try:
+            return dict(core.installed_pack_entries())
+        except Exception:
+            traceback.print_exc()
+            return None
+
     while True:
         with task_worker_lock:
             if len(task_batch_queue) > 0:
@@ -700,6 +708,7 @@ async def task_worker():
             res = {'status': 'batch-done',
                    'nodepack_result': cur_batch.nodepack_result,
                    'model_result': cur_batch.model_result,
+                   'restart_required': cur_batch.restart_required,
                    'total_count': cur_batch.total_count(),
                    'done_count': cur_batch.done_count(),
                    'batch_id': cur_batch.batch_id,
@@ -717,6 +726,9 @@ async def task_worker():
         # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
+
+        failure_shows_in_installed = kind in ('install', 'enable', 'disable')
+        installed = installed_folders() if failure_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -763,6 +775,12 @@ async def task_worker():
             cur_batch.nodepack_result[ui_id] = msg
             ui_target = "nodepack_manager"
 
+        if installed is not None and cur_batch.nodepack_result[ui_id] != 'success':
+            restart_required = installed_folders() != installed
+        else:
+            restart_required = ui_target == "nodepack_manager"
+
+        cur_batch.restart_required = cur_batch.restart_required or restart_required
         cur_batch.stats[kind] = cur_batch.stats.get(kind, 0) + 1
 
         PromptServer.instance.send_sync("cm-queue-status",
@@ -770,6 +788,7 @@ async def task_worker():
                                          'target': item[0],
                                          'batch_id': cur_batch.batch_id,
                                          'ui_target': ui_target,
+                                         'restart_required': restart_required,
                                          'total_count': cur_batch.total_count(),
                                          'done_count': cur_batch.done_count()})
 
