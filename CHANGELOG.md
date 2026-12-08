@@ -34,6 +34,20 @@ repository that the Manager finds when the request arrives, whatever the
 request says. A request for a channel that is not allowed is refused with the
 reason of the channel.
 
+### A failed install that installed nothing no longer leaves its row at Restart Required
+
+In **Custom Nodes Manager** every task that ended marked its row `Restart
+Required`, and the end of the queue showed the Restart button and `To apply
+the installed/updated/disabled/enabled custom node, please restart ComfyUI.`
+So an install whose clone failed asked for a restart with nothing installed.
+The server now tells the page for each task, and again at the end of the
+queue, whether a restart is needed. An install or a disable that failed and
+left the installed nodepacks as they were needs none: the row goes back to
+its button, and the Restart button is shown only when a task of the queue
+needs it. Every other task asks for a restart as before, also a failed fix,
+uninstall, update or reinstall, which can have changed what the list of
+installed nodepacks does not show.
+
 ### The log file keeps the traceback of `logging.exception`
 
 A record logged with its exception, by `logging.exception` or
