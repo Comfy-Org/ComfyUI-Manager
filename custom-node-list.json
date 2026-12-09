@@ -8,7 +8,7 @@
                 "https://github.com/DutchProcrastinator/comfyui-realistic-prompt-generator"
             ],
             "install_type": "git-clone",
-            "description": "Generate natural-language Flux and tag-based Pony prompts with configurable scene, subject, and optional reference-image inputs."
+            "description": "Generate natural-language Flux and tag-based Pony prompts with configurable scene and subject controls. Optional reference images are loaded from local folders (not image input sockets) and returned on IMAGE outputs."
         },
         {
             "author": "Carasibana",
