@@ -742,6 +742,9 @@ app.loadGraphData = async function () {
 		return await loadGraphData.apply(this, arguments);
 
 	let graphData = arguments[0];
+	if(!graphData)
+		return await loadGraphData.apply(this, arguments);
+
 	let groupNodes = graphData.extra?.groupNodes;
 	let res = getChangedVersion(groupNodes);
 
