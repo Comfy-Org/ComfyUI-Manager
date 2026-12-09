@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The Manager uses pip when `use_uv` is on and uv is not installed
+
+With `use_uv = True` in `config.ini`, pip in the Python of ComfyUI and no uv,
+neither as a module of that Python nor as a command on the `PATH`, such as a
+new venv that kept the old `config.ini`, the start of ComfyUI stopped the
+startup script of the Manager with `Neither python -m pip nor uv are
+available`, and every pip command of the Manager failed the same way. The
+Manager now warns `` `uv` not available. Falling back to `python -m pip`. ``
+and uses pip.
+
 ### A snapshot that cannot be restored, removed or saved says why
 
 When **Restore** or **Remove** of a snapshot failed, the message gave
