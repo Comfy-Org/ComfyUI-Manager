@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### An update whose fetch fails is reported as failed
+
+When the fetch of an update failed, for example because the origin of a
+nodepack could not be reached, the update compared the nodepack with what the
+last fetch had brought and reported it as up to date: **Update All** said `You
+are already up to date.`, and `cm-cli update` said `Up to date`. An update of
+ComfyUI with the `nightly` update policy said `ComfyUI is already up to date.`
+the same way. Such an update now
+fails: **Update All** lists the nodepack under `The update for the following
+custom nodes has failed:`, **Custom Nodes Manager** shows `Failed to fetch:`
+with the path of the nodepack and the error of git, `cm-cli update` reports an
+error, and an update of ComfyUI reports that it failed.
+
 ### An install by git URL is cloned into the folder of the whole repository name
 
 **Install via Git URL** and `cm-cli install <git url>` named the folder of the
