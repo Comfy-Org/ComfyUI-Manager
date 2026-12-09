@@ -58,7 +58,7 @@ def load_queue_node_install(found=None, git_url_install_allowed=True):
         "task_queue": FakeQueue(),
         "_reject_non_json_content_type": reject,
         "is_allowed_security_level": lambda level: True,
-        "is_dedicated_install_allowed": lambda flag, listen: git_url_install_allowed,
+        "is_dedicated_install_allowed": lambda flag, listen, request=None: git_url_install_allowed,
         "get_risky_level": get_risky_level,
         "SECURITY_MESSAGE_FLAG_GIT_URL": "{listen}",
         "SECURITY_MESSAGE_BLOCKED_RISK": "blocked",
