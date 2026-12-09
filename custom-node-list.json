@@ -63178,6 +63178,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "wyun100",
+            "title": "WanYou Multimodal Video & Image API (lxmone.xyz)",
+            "id": "comfyui-wanyou-api",
+            "reference": "https://github.com/wyun100/ComfyUI-WanYou-API",
+            "files": [
+                "https://github.com/wyun100/ComfyUI-WanYou-API"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for unified multimodal AI video & image generation via lxmone.xyz: Seedance 2.5, Wan 3.0, MiniMax H3, Kling 4.0, Grok Imagine Video, GPT Image 2, Seedream 5.0 Pro, live model catalog sync, and shot-to-shot last-frame chaining."
         }
     ]
 }
