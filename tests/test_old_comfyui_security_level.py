@@ -12,8 +12,9 @@ from manager_test_utils import GLOB_DIR
 
 LEVELS = ["strong", "normal", "normal-", "weak"]
 SOURCE = (GLOB_DIR / "manager_server.py").read_text(encoding="utf-8")
-GATE = next(node for node in ast.parse(SOURCE).body
-            if isinstance(node, ast.FunctionDef) and node.name == "is_allowed_security_level")
+GATE = [node for node in ast.parse(SOURCE).body
+        if isinstance(node, ast.FunctionDef) and node.name in
+        {"is_loopback", "is_loopback_request", "is_allowed_security_level"}]
 
 
 def allowed(needed, security_level, loopback, has_system_user_api):
@@ -22,7 +23,7 @@ def allowed(needed, security_level, loopback, has_system_user_api):
         "core": SimpleNamespace(get_config=lambda: {"security_level": security_level}),
         "manager_migration": SimpleNamespace(has_system_user_api=lambda: has_system_user_api),
     }
-    exec(compile(ast.Module(body=[GATE], type_ignores=[]), "manager_server.py", "exec"), namespace)
+    exec(compile(ast.Module(body=GATE, type_ignores=[]), "manager_server.py", "exec"), namespace)
     return namespace["is_allowed_security_level"](needed)
 
 
