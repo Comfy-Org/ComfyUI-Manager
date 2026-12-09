@@ -99,6 +99,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The start reads the installed packages when `pip list` ends with a color
+  reset. On some consoles the output of `pip list` ends with a line that holds
+  only the color reset `ESC[0m`. The startup script of the Manager failed on
+  that line with `IndexError: list index out of range` when it read the
+  installed packages. A line of that output that has no version is now
+  skipped.
 - The Manager uses pip when `use_uv` is on and uv is not installed. With
   `use_uv = True` in `config.ini`, pip in the Python of ComfyUI and no uv,
   neither as a module of that Python nor as a command on the `PATH`, such as
