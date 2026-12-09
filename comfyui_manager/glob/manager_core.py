@@ -2724,7 +2724,7 @@ def update_to_stable_comfyui(repo_path):
     try:
         with open_repo(repo_path) as repo:
             try:
-                repo.checkout(repo.get_head_by_name('master'))
+                repo.checkout('master')
             except Exception:
                 logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
                 for branch in repo.list_branches():

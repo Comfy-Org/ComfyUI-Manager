@@ -2609,7 +2609,8 @@ def update_to_stable_comfyui(repo_path):
     try:
         repo = git.Repo(repo_path)
         try:
-            repo.git.checkout(repo.heads.master)
+            # without a local 'master', git creates it from the remote's
+            repo.git.checkout('master')
         except Exception:
             logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
             for branch in repo.branches:

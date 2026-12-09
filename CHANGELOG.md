@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A stable update of ComfyUI works on a clone without a local `master`
+  branch. A ComfyUI clone whose HEAD is detached at a tag and that has only
+  `origin/master` is how the portable build ships. Updating ComfyUI there with
+  the `stable` update policy failed: the log said `Failed to checkout 'master'
+  branch.` and the update of ComfyUI was reported as failed, in the new UI and
+  in the legacy UI. The update now creates `master` from the remote's branch,
+  as git does, and checks out the latest stable tag.
 - An install by git URL is cloned into the folder of the whole repository
   name. **Install via Git URL** of the legacy UI and `cm-cli install <git url>`
   named the folder after the repository name up to its last dot:
