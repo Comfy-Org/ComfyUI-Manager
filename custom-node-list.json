@@ -63181,14 +63181,14 @@
         },
         {
             "author": "wyun100",
-            "title": "WanYou Multimodal Video & Image API (lxmone.xyz)",
+            "title": "WanYou Video & Image API (Seedance 2.5, Wan 3.0, MiniMax H3, Kling 4.0, GPT-Image-2)",
             "id": "comfyui-wanyou-api",
             "reference": "https://github.com/wyun100/ComfyUI-WanYou-API",
             "files": [
                 "https://github.com/wyun100/ComfyUI-WanYou-API"
             ],
             "install_type": "git-clone",
-            "description": "ComfyUI custom nodes for unified multimodal AI video & image generation via lxmone.xyz: Seedance 2.5, Wan 3.0, MiniMax H3, Kling 4.0, Grok Imagine Video, GPT Image 2, Seedream 5.0 Pro, live model catalog sync, and shot-to-shot last-frame chaining."
+            "description": "Unified AI video & image nodes via lxmone.xyz: Seedance 2.5 / 2.0 (即梦/豆包), Wan 3.0 (万相), MiniMax H3 (海螺), Kling 4.0 (可灵), Grok Video, GPT-Image-2 / GPT Image 2, Seedream 5.0 Pro, Nano Banana, live model catalog & shot chaining."
         }
     ]
 }
