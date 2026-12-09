@@ -362,12 +362,18 @@ def extract_nodes_from_repo(repo_path: Path, verbose: bool = False, force_rescan
     py_files = list(repo_path.rglob("*.py"))
 
     # Filter out __pycache__, .git, and other hidden directories
+    # Dev-only directories never ship as nodes: ComfyUI only loads what the
+    # pack's __init__ imports, so registrations found under tests/, test/
+    # or tools/ are probes and fixtures, not real nodes (see #3256).
+    dev_only_dirs = {'tests', 'test', 'tools'}
     filtered_files = []
     for f in py_files:
         try:
             rel_path = f.relative_to(repo_path)
-            # Skip __pycache__, .git, and any directory starting with .
-            if '__pycache__' not in str(rel_path) and not any(part.startswith('.') for part in rel_path.parts):
+            # Skip __pycache__, .git, dev-only dirs, and any directory starting with .
+            if ('__pycache__' not in str(rel_path)
+                    and not any(part.startswith('.') for part in rel_path.parts)
+                    and not any(part in dev_only_dirs for part in rel_path.parts[:-1])):
                 filtered_files.append(f)
         except:
             continue
@@ -1125,11 +1131,15 @@ def scan_in_file(filename, is_builtin=False):
 
 def get_py_file_paths(dirname):
     file_paths = []
-    
+
+    # Dev-only directories never ship as nodes (see extract_nodes_from_repo).
+    dev_only_dirs = {'tests', 'test', 'tools'}
+
     for root, dirs, files in os.walk(dirname):
         if ".git" in root or "__pycache__" in root:
             continue
 
+        dirs[:] = [d for d in dirs if d not in dev_only_dirs]
         for file in files:
             if file.endswith(".py"):
                 file_path = os.path.join(root, file)
