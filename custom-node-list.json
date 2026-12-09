@@ -46130,6 +46130,17 @@
             "description": "Load INT8 ConvRot (.comfy_quant) quantized ControlNet and model-patch files in stock ComfyUI loaders. No new nodes; patches ControlNetLoader, DiffControlNetLoader and ModelPatchLoader."
         },
         {
+            "author": "0xBeycan",
+            "title": "ComfyUI-BCTerminal",
+            "id": "comfyui-bcterminal",
+            "reference": "https://github.com/0xBeycan/ComfyUI-BCTerminal",
+            "files": [
+                "https://github.com/0xBeycan/ComfyUI-BCTerminal"
+            ],
+            "install_type": "git-clone",
+            "description": "A terminal in the ComfyUI frontend's bottom panel, like VS Code's. Local by default; reached from other machines only with a password or a login proxy. Adds no nodes."
+        },
+        {
             "author": "nic-schi",
             "title": "Open Images for ComfyUI",
             "id": "openimage",
