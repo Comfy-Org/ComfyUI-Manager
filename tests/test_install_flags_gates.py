@@ -380,13 +380,13 @@ class HighArmRequestTest(unittest.TestCase):
     counts as local even when the listener is public (0.0.0.0)."""
 
     def test_loopback_peer_allows_on_public_listener(self):
-        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal"))
+        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal-"))
         self.assertFalse(NS["is_local_mode"])
         self.assertTrue(IAS("high", _StubRequest("127.0.0.1")))
         self.assertTrue(IAS("high", _StubRequest("::1")))
 
     def test_remote_peer_denies_on_public_listener(self):
-        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal"))
+        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal-"))
         self.assertFalse(NS["is_local_mode"])
         self.assertFalse(IAS("high", _StubRequest("192.168.1.5")))
         self.assertFalse(IAS("high"))
@@ -394,7 +394,7 @@ class HighArmRequestTest(unittest.TestCase):
 
     def test_loopback_listener_unchanged(self):
         """Loopback-bound server keeps the old allow, request or not."""
-        _apply_env(GateEnv(listen="127.0.0.1", security_level="normal"))
+        _apply_env(GateEnv(listen="127.0.0.1", security_level="normal-"))
         self.assertTrue(NS["is_local_mode"])
         self.assertTrue(IAS("high"))
         self.assertTrue(IAS("high", _StubRequest("192.168.1.5")))
