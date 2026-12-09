@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- An update whose fetch fails is reported as failed. When the fetch of an
+  update failed, for example because the origin of a nodepack could not be
+  reached, the update compared the nodepack with what the last fetch had
+  brought and reported it as up to date: the task of the queue ended as
+  skipped, **Update All** of the legacy UI said `You are already up to
+  date.`, and `cm-cli update` said `Up to date`. An update of ComfyUI with the
+  `nightly` update policy was reported as up to date the same way. Such an
+  update now ends as an error with `Failed to fetch:`, the path of the
+  nodepack and the error of git, in the new UI and in the legacy UI, and
+  `cm-cli update` reports an error.
 - An install by git URL is cloned into the folder of the whole repository
   name. **Install via Git URL** of the legacy UI and `cm-cli install <git url>`
   named the folder after the repository name up to its last dot:
