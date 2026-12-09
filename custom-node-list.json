@@ -63178,6 +63178,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "thieuhoangviet",
+            "title": "ComfyUI-XAPIKEY (Unified LLM, 4K Image & XVoice TTS)",
+            "id": "comfyui-xapikey",
+            "reference": "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY",
+            "files": [
+                "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY"
+            ],
+            "install_type": "git-clone",
+            "description": "Unified ComfyUI custom nodes for X-APIKEY (x-apikey.com): OpenAI-compatible LLM prompt enhancer, native 4K image generator, XVoice Studio MP3 text-to-speech, and live VND/USD catalog inspector using one self-serve Pay-As-You-Go XAPIKEY_API_KEY (starting from ~$1 USD, 1 credit = 1,000 VND, no monthly lock-in, 100% auto-refund on upstream failure)."
         }
     ]
 }
