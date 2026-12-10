@@ -2,7 +2,7 @@ import os
 import configparser
 import logging
 import re
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
 
 GITHUB_ENDPOINT = os.getenv('GITHUB_ENDPOINT')
@@ -153,37 +153,35 @@ def normalize_url(url) -> str:
 
 
 _HOST_OF_GIT_URL = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://)?(?:[^/@]*@)?([^/:]*)')
+# what comes before the URL that a proxy has in its path, as `https://mirror.example/` of `https://mirror.example/https://github.com/owner/repo`
+_PROXY_OF_URL = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*://[^/]*/+(?=https?://)', re.IGNORECASE)
+
+
+def _behind_mirror(url):
+    """The URL of GitHub that a URL of the mirror of GITHUB_ENDPOINT or of a proxy stands for, and any other URL as it is.
+
+    A clone through the mirror has the mirror and `/owner/repo` as its origin, and one through a proxy the URL of GitHub
+    after the proxy, whatever GITHUB_ENDPOINT is now."""
+    mirror = (GITHUB_ENDPOINT or '').rstrip('/')
+    if mirror and url.startswith(mirror + '/'):
+        url = 'https://github.com' + url[len(mirror):]
+    return _PROXY_OF_URL.sub('', url, count=1)
 
 
 def normalize_to_github_id(url) -> str:
-    if 'github' in _HOST_OF_GIT_URL.match(url).group(1).lower() or (GITHUB_ENDPOINT is not None and GITHUB_ENDPOINT in url):
-        # a trailing '/' used to leave the repository name empty ('repo/'), and
-        # the '@' of a user in the authority is not the author: an ssh origin
-        # on POSIX yielded 'ssh://git@github.com' as the author. The owner and
-        # the repository are the first two segments of the git path, whatever
-        # scheme carries them and whatever trail the URL ends with.
-        url = url.strip().rstrip('/')
-        parsed = urlparse(url)
-        path = parsed.path if parsed.scheme else url.partition(':')[2]
-        segments = [s for s in path.split('/') if s]
-        if len(segments) >= 2:
-            repo_name = segments[-1]
-            if repo_name.endswith('.git'):
-                repo_name = repo_name[:-4]
-            return f"{segments[0]}/{repo_name}"
+    """The `owner/name` of the repository of GitHub that a git URL names, or None for a URL of another host or of a file."""
+    url = _behind_mirror(url)
+    host = _HOST_OF_GIT_URL.match(url)
+    host_name = host.group(1).lower()
+    if 'github' not in host_name or host_name == 'gist.github.com' or host_name.endswith('githubusercontent.com'):
+        return None
+    path = url[host.end():]
+    # after the host comes the port of a URL with a scheme, and the path of `git@github.com:owner/repo`
+    path = path.partition('/')[2] if '://' in url[:host.end()] else path.lstrip(':')
 
-        # fewer than two segments: keep the previous name composition
-        author = os.path.basename(os.path.dirname(url))
-
-        if ':' in author:
-            author = author.rsplit(':', 1)[1]
-
-        repo_name = os.path.basename(url)
-        if repo_name.endswith('.git'):
-            repo_name = repo_name[:-4]
-        return f"{author}/{repo_name}"
-
-    return None
+    parts = [x for x in re.split('[?#]', path)[0].split('/') if x]
+    # what follows the name, as `/tree/main` or `/raw/main/file.py`, makes it a branch, a folder, a file or a page of the repository
+    return f"{parts[0]}/{parts[1].removesuffix('.git')}" if len(parts) == 2 else None
 
 
 _HTTP_URL_WITH_CREDENTIALS = re.compile(r'^(https?://)([^/]*)@([^/]*)', re.IGNORECASE)
@@ -231,10 +229,10 @@ def environment_with_credentials(credentials):
 
 
 def get_url_for_clone(url):
-    url = normalize_url(url)
+    github_id = normalize_to_github_id(url)
+    # a URL of the mirror or of a proxy is cloned through it, as written
+    if github_id is None or _behind_mirror(url) != url:
+        return url
 
-    if GITHUB_ENDPOINT is not None and url.startswith('https://github.com/'):
-        url = GITHUB_ENDPOINT + url[18:] # url[18:] -> remove `https://github.com`
-
-    return url
+    return f"{(GITHUB_ENDPOINT or '').rstrip('/') or 'https://github.com'}/{github_id}"
     

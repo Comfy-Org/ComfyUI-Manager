@@ -14,6 +14,7 @@ def git(path, *args):
                           cwd=path, check=True, capture_output=True, text=True).stdout.strip()
 
 URL = 'https://github.com/grp/zz.pack'
+SHAPES = [URL + '?tab=readme-ov-file', URL + '#readme', 'git@github.com:grp/zz.pack.git']
 origin = pathlib.Path(tmp) / 'grp' / 'zz.pack'
 origin.mkdir(parents=True)
 git(origin, 'init', '-q')
@@ -74,12 +75,19 @@ asyncio.run(core.unified_manager.install_by_id('zz.pack', 'unknown', core.DEFAUL
 out['the list after the url'] = clones()
 start('zz')
 out['again over the short folder'] = by_url(URL)
+for url in SHAPES:
+    start()
+    out[url] = by_url(url)
+    start('zz')
+    out[url + ' over the short folder'] = by_url(url)
 start()
 out['cm-cli'] = cm_cli_install(URL)
 print(json.dumps(out))
 '''
 
 URL = 'https://github.com/grp/zz.pack'
+# what git is given for them is the URL of the origin of the script
+SHAPES = [URL + '?tab=readme-ov-file', URL + '#readme', 'git@github.com:grp/zz.pack.git']
 
 
 @pytest.fixture(scope='module')
@@ -102,3 +110,13 @@ def test_url_of_the_repository_in_the_folder_of_an_earlier_url_install_is_not_cl
 
 def test_cm_cli_install_of_the_url_clones_into_the_folder_named_after_the_repository(installed):
     assert installed['cm-cli'] == ['zz.pack']
+
+
+@pytest.mark.parametrize('url', SHAPES)
+def test_url_of_another_shape_is_cloned_into_the_folder_named_after_the_repository(installed, url):
+    assert installed[url] == [True, None, ['zz.pack']]
+
+
+@pytest.mark.parametrize('url', SHAPES)
+def test_url_of_another_shape_of_the_repository_in_the_folder_of_an_earlier_url_install_is_not_cloned_again(installed, url):
+    assert installed[url + ' over the short folder'] == [False, "Already exists: '<custom_nodes>/zz'", ['zz']]

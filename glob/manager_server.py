@@ -501,7 +501,7 @@ async def task_worker():
             if res.ver == 'unknown':
                 url = core.unified_manager.unknown_active_nodes.get(node_name, (None,))[0]
                 try:
-                    title = os.path.basename(url)
+                    title = core.unknown_node_id(url)
                 except Exception:
                     title = node_name
             else:
@@ -1606,7 +1606,7 @@ async def _queue_node_install(request, operation):
         return web.Response(status=400, text="Invalid installation request")
     else:
         # unknown
-        unknown_name = os.path.basename(json_data['files'][0])
+        unknown_name = core.unknown_node_id(json_data['files'][0])
         node_spec_str = f"{unknown_name}@unknown"
         git_url = json_data.get('files')
 
@@ -1678,7 +1678,7 @@ async def fix_custom_node(request):
         node_name = node_id
     else:
         # unknown
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, json_data['version']
     task_queue.put(("fix", update_item))
@@ -1759,7 +1759,7 @@ async def uninstall_custom_node(request):
     else:
         # unknown
         is_unknown = True
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     uninstall_item = json_data.get('ui_id'), node_name, is_unknown
     task_queue.put(("uninstall", uninstall_item))
@@ -1784,7 +1784,7 @@ async def update_custom_node(request):
         node_name = node_id
     else:
         # unknown
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, json_data['version']
     task_queue.put(("update", update_item))
@@ -1850,7 +1850,7 @@ async def disable_node(request):
     else:
         # unknown
         is_unknown = True
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, is_unknown
     task_queue.put(("disable", update_item))
