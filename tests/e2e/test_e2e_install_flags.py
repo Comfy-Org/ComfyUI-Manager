@@ -35,8 +35,7 @@ Per-row map (goal60-scenarios.md, 24 rows — spec §3 BINDING):
   SC-33  collection safety by construction: stdlib + pytest + requests
          (via pytest.importorskip) ONLY — no glob/ imports, no server imports,
          HTTP only at test time
-  SC-40  TestPublicListener (opt-in E2E_PUBLIC_LISTEN=1; L-P @ 0.0.0.0,
-         loopback peer -> ALLOW; remote-peer deny pinned at unit level)
+  SC-40  TestPublicListener (opt-in E2E_PUBLIC_LISTEN=1; L-P @ 0.0.0.0)
   SC-41  batch S-C/S-C' E2E — DEFERRED (Q-5; spec FREEZE item 3; recorded here)
   SC-42  TestAllowArms.test_06_requirements_watchdog (L-A launch log)
 
@@ -488,20 +487,9 @@ def public_server(mount_worktree):
         _stop_server(holder)
     finally:
         try:
-            # SC-40 rows now ALLOW from a loopback peer, so the L-P launch
-            # leaves the same residue classes as L-A: sweep them here so
-            # the SC-24 zero-residual sweep stays green.
-            _remove_pack(PACK_NAME)  # defensive re-sweep (primary assert is SC-40)
-            _pip_uninstall()         # defensive (primary assert is SC-40)
-            # Amendment A2: sweep the S-A fixture's transitive-dep residual
-            # class (python-slugify + text-unidecode ride the git
-            # transaction; verified NOT in ComfyUI's own requirements).
-            _run([str(VENV_PY), "-m", "pip", "uninstall", "-y", *TRANSITIVE_DEPS])
+            _reservation_guard()
         finally:
-            try:
-                _reservation_guard()
-            finally:
-                _restore_config()
+            _restore_config()
 
 
 # ---------------------------------------------------------------------------
@@ -701,26 +689,47 @@ class TestAllowArms:
         )
 
 
+def _non_loopback_base_url():
+    """First non-loopback IPv4 address for this host, or None.
+
+    The public-listener server binds 0.0.0.0, so it accepts connections
+    on the host's LAN address too; a request arriving there carries a
+    non-loopback peer, which is the remote-caller arm of the predicate.
+    Reads local state only, sends no traffic.
+    """
+    try:
+        for _family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
+            socket.gethostname(), None, socket.AF_INET
+        ):
+            ip = sockaddr[0]
+            if not ip.startswith("127."):
+                return f"http://{ip}:{PORT}"
+    except OSError:
+        pass
+    return None
+
+
 @pytest.mark.skipif(
     not os.environ.get("E2E_PUBLIC_LISTEN"),
     reason="public-listener row is opt-in (E2E_PUBLIC_LISTEN=1) — Q-7 default-off",
 )
 class TestPublicListener:
-    """E2E-SC-40 (opt-in): flags=true + 0.0.0.0 + loopback peer -> ALLOW on
-    both surfaces. The peer connects via 127.0.0.1, so the loopback-peer
-    term of the predicate (PR #3698) admits it. The remote-peer deny half
-    stays pinned at unit level (test_install_flag_predicate.py truth
-    table: 192.168.1.10 / 10.0.0.5 -> deny) since this fixture has no
-    non-loopback client."""
+    """E2E-SC-40 (opt-in): flags=true + 0.0.0.0 listener.
+
+    New contract after the loopback-peer fix (#2854): the gate reads the
+    request peer, not the bind address. A loopback peer (127.0.0.1) is
+    ALLOWED on both surfaces; a non-loopback peer keeps the 403. The
+    allow half is pinned at handler level by
+    test_install_flags_gates.SCInstallGateMirrorTest
+    .test_public_listener_loopback_peer_allowed; this class proves the
+    same over live HTTP, plus the remote arm."""
 
     def test_00_smoke_manager_version(self, public_server):
         _smoke(public_server)
 
     @needs_network
     def test_01_sa_public_allow(self, public_server):
-        """E2E-SC-40: S-A allow from a loopback peer on a public listener —
-        200 + real clone + clone-target proof. The pack is removed at the
-        end of the row so the SC-24 zero-residual sweep stays green."""
+        """Loopback peer on a public listener: git URL install allowed."""
         _require_smoke(public_server)
         r = requests.post(f"{BASE_URL}/customnode/install/git_url",
                           json={"url": NODEPACK_URL}, timeout=120)
@@ -741,18 +750,10 @@ class TestPublicListener:
         assert remote_url in (expected, expected + ".git"), (
             f"clone targeted the WRONG repo: {remote_url!r} != {expected!r} (SC-40)"
         )
-        # Cleanup: the public fixture has no allow-style sweep of its own
-        # beyond the defensive teardown, so remove the pack here — a
-        # leftover clone would fail SC-24 (TestZeroResidual).
-        _remove_pack(PACK_NAME)
-        assert not _pack_exists(PACK_NAME), "clone dir still present after SC-40 cleanup"
 
     @needs_network
     def test_02_sb_public_allow(self, public_server):
-        """E2E-SC-40: S-B allow from a loopback peer on a public listener —
-        200 = RESERVED, NOT INSTALLED (same VERBATIM oracle as SC-13).
-        The reservation line is cleared by the fixture teardown guard
-        (SC-23), so no restart is needed in this row."""
+        """Loopback peer on a public listener: pip install reserved (200)."""
         _require_smoke(public_server)
         r = requests.post(f"{BASE_URL}/customnode/install/pip",
                           json={"packages": PIP_URL}, timeout=30)
@@ -771,6 +772,33 @@ class TestPublicListener:
             "pip fixture importable right after the 200 — reservation semantics "
             "violated, or a previous run leaked state (SC-40 anti-false-PASS)"
         )
+
+    def test_03_public_remote_deny(self, public_server):
+        """Non-loopback peer on a public listener: 403 on both surfaces,
+        no artifact, no reservation. Skipped when this host exposes no
+        non-loopback address or the address is unreachable here."""
+        _require_smoke(public_server)
+        remote_base = _non_loopback_base_url()
+        if remote_base is None:
+            pytest.skip("no non-loopback address on this host (SC-40 remote arm)")
+        try:
+            probe = requests.get(f"{remote_base}/manager/version", timeout=10)
+        except requests.RequestException:
+            pytest.skip("non-loopback address unreachable in this env (SC-40 remote arm)")
+        assert probe.status_code == 200, "non-loopback smoke failed (SC-40 remote arm)"
+        # Clear the allow half's residue so the deny assertions read clean.
+        _remove_pack(PACK_NAME)
+        _reservation_guard()
+        r = requests.post(f"{remote_base}/customnode/install/git_url",
+                          json={"url": NODEPACK_URL}, timeout=30)
+        assert r.status_code == 403
+        assert r.json() == {"error": "allow_git_url_install"}
+        assert not _pack_exists(PACK_NAME)
+        r = requests.post(f"{remote_base}/customnode/install/pip",
+                          json={"packages": PIP_URL}, timeout=30)
+        assert r.status_code == 403
+        assert r.json() == {"error": "allow_pip_install"}
+        assert _scripts_clean()
 
 
 class TestZeroResidual:
