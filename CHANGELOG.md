@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The Restart button of the Manager menu of the legacy UI restarts also when
+  an extension translates its label. It restarted ComfyUI only when its label
+  read `Restart`. When an extension translated the label, a click asked the
+  queue to stop instead and showed "Remaining tasks will stop after completing
+  the current task.", and ComfyUI kept running. The button now restarts or
+  stops by whether the queue is running, whatever its label says.
 - A dialog of the legacy UI is drawn with a custom theme. A custom theme of
   ComfyUI has an id that its author writes, such as `Dark (Better)`. The
   Custom Nodes Manager and the Model Manager of the legacy UI put that id into
