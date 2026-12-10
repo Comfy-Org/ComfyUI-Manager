@@ -1363,6 +1363,9 @@ class UnifiedManager:
                               "-----------------------------------------------------------------------------------------\n"
                               f'git config --global --add safe.directory "{safedir_path}"\n'
                               "-----------------------------------------------------------------------------------------\n")
+                        return result.fail(f"Failed to fetch: {repo_path}")
+                else:
+                    return result.fail(f"Failed to fetch: {repo_path} / {e}")
 
             commit_hash = repo.head.commit.hexsha
             if f'{remote_name}/{branch_name}' in repo.refs:
@@ -2678,6 +2681,9 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
                       f'git config --global --add safe.directory "{safedir_path}"\n'
                       f"-----------------------------------------------------------------------------------------\n")
                 return "fail"
+        else:
+            print(f"[ComfyUI-Manager] Failed to fetch: {repo_path} / {e}")
+            return "fail"
 
     commit_hash = repo.head.commit.hexsha
 
