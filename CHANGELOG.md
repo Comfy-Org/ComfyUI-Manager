@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The Restart button restarts also when an extension translates its label
+
+The Restart button of the Manager menu restarted ComfyUI only when its label
+read `Restart`. When an extension translated the label, a click asked the
+queue to stop instead and showed "Remaining tasks will stop after completing
+the current task.", and ComfyUI kept running. The button now restarts or stops
+by whether the queue is running, whatever its label says.
+
 ### A Manager dialog is drawn with a custom theme
 
 A custom theme of ComfyUI has an id that its author writes, such as

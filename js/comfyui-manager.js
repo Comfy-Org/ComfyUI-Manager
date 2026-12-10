@@ -223,6 +223,7 @@ var update_comfyui_button = null;
 var switch_comfyui_button = null;
 var update_all_button = null;
 var restart_stop_button = null;
+var inprogress_mode = false;
 var update_policy_combo = null;
 var update_policy_chosen = false;
 
@@ -455,6 +456,7 @@ async function set_inprogress_mode() {
 	switch_comfyui_button.style.backgroundColor = "gray";
 
 	restart_stop_button.innerText = 'Stop';
+	inprogress_mode = true;
 }
 
 
@@ -471,6 +473,7 @@ async function reset_action_buttons() {
 	update_comfyui_button.innerText = "Update ComfyUI";
 	switch_comfyui_button.innerText = "Switch ComfyUI";
 	restart_stop_button.innerText = 'Restart';
+	inprogress_mode = false;
 
 	update_comfyui_button.disabled = false;
 	update_all_button.disabled = false;
@@ -830,7 +833,7 @@ const isOutputNode = (node) => {
 }
 
 function restartOrStop() {
-	if(restart_stop_button.innerText == 'Restart'){
+	if(!inprogress_mode){
 		rebootAPI();
 	}
 	else {
