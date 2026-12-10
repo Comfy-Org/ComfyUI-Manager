@@ -46098,43 +46098,47 @@
         },
         {
             "author": "0xBeycan",
-            "title": "ComfyUI-ImageQualityGate",
-            "reference": "https://github.com/0xBeycan/ComfyUI-ImageQualityGate",
+            "title": "ComfyUI-BCNodes",
+            "id": "comfyui-bcnodes",
+            "reference": "https://github.com/0xBeycan/ComfyUI-BCNodes",
             "files": [
-                "https://github.com/0xBeycan/ComfyUI-ImageQualityGate"
+                "https://github.com/0xBeycan/ComfyUI-BCNodes"
             ],
             "install_type": "git-clone",
-            "description": "Single-node image quality gate for LoRA dataset filtering. Analyzes blur, sharpness, noise, clipping, and entropy with three-tier verdict (PASS/SO-SO/FAIL), center-weighted blur detection, and shot-type presets."
+            "description": "Utility nodes for ComfyUI, mostly for image work: prepare, generate, refine, check and save images, and keep workflows simple. Every node is built to be fast and light on RAM and VRAM."
         },
         {
             "author": "0xBeycan",
-            "title": "ComfyUI-SocialMediaExport",
-            "reference": "https://github.com/0xBeycan/ComfyUI-SocialMediaExport",
+            "title": "ComfyUI-BCVideoNodes",
+            "id": "comfyui-bcvideonodes",
+            "reference": "https://github.com/0xBeycan/ComfyUI-BCVideoNodes",
             "files": [
-                "https://github.com/0xBeycan/ComfyUI-SocialMediaExport"
+                "https://github.com/0xBeycan/ComfyUI-BCVideoNodes"
             ],
             "install_type": "git-clone",
-            "description": "A ComfyUI output node that takes a full-quality master image (any resolution, any aspect ratio) and emits platform-ready derivatives with the minimum possible cropping and a controlled, high-fidelity encode."
+            "description": "Video and audio nodes for ComfyUI: load, prepare, generate, check and save videos of any length, with their speech, voice and sound, from small nodes that work in any video pipeline. Every node is built to be fast and light on RAM and VRAM."
         },
         {
             "author": "0xBeycan",
-            "title": "ComfyUI-PostFx",
-            "reference": "https://github.com/0xBeycan/ComfyUI-PostFx",
+            "title": "ComfyUI-ConvRot-ControlNet",
+            "id": "comfyui-convrot-controlnet",
+            "reference": "https://github.com/0xBeycan/ComfyUI-ConvRot-ControlNet",
             "files": [
-                "https://github.com/0xBeycan/ComfyUI-PostFx"
+                "https://github.com/0xBeycan/ComfyUI-ConvRot-ControlNet"
             ],
             "install_type": "git-clone",
-            "description": "ComfyUI node for postfx library - Theme-based image post-processing & film-emulation pipeline — pure Python, CPU, no GPU."
+            "description": "Load INT8 ConvRot (.comfy_quant) quantized ControlNet and model-patch files in stock ComfyUI loaders. No new nodes; patches ControlNetLoader, DiffControlNetLoader and ModelPatchLoader."
         },
         {
             "author": "0xBeycan",
-            "title": "ComfyUI-PreFlight",
-            "reference": "https://github.com/0xBeycan/ComfyUI-PreFlight",
+            "title": "ComfyUI-BCTerminal",
+            "id": "comfyui-bcterminal",
+            "reference": "https://github.com/0xBeycan/ComfyUI-BCTerminal",
             "files": [
-                "https://github.com/0xBeycan/ComfyUI-PreFlight"
+                "https://github.com/0xBeycan/ComfyUI-BCTerminal"
             ],
             "install_type": "git-clone",
-            "description": "Predict how Instagram, TikTok and X will treat your content before you post it. Local Qwen-VL observation + deterministic rules engine. No API keys, runs fully offline."
+            "description": "A terminal in the ComfyUI frontend's bottom panel, like VS Code's. Local by default; reached from other machines only with a password or a login proxy. Adds no nodes."
         },
         {
             "author": "nic-schi",
