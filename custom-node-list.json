@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "DutchProcrastinator",
+            "title": "ComfyUI Realistic Prompt Generator",
+            "reference": "https://github.com/DutchProcrastinator/comfyui-realistic-prompt-generator",
+            "files": [
+                "https://github.com/DutchProcrastinator/comfyui-realistic-prompt-generator"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate natural-language Flux and tag-based Pony prompts with configurable scene and subject controls. In Flux mode, optional reference images (from local folders or up to 5 optional IMAGE input overrides) are returned on IMAGE outputs and can be encoded with the bundled Realistic Reference Encode node featuring automatic per-image megapixel scaling; reference images are disabled in Pony mode."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
