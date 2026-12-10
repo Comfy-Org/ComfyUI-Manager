@@ -297,7 +297,10 @@ export class ModelManager {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`cmm-manager-${colorPalette}`);
+		// Theme names come from user-installed ComfyUI themes and may contain
+		// spaces or other characters that are not valid in a class token.
+		const themeToken = String(colorPalette).replace(/[^a-zA-Z0-9_-]/g, '-');
+		this.element.classList.add(`cmm-manager-${themeToken}`);
 
 		const options = {
 			theme: colorPalette === "light" ? "" : "dark"
