@@ -40,6 +40,7 @@ import cm_global
 import manager_core as core
 from manager_core import unified_manager
 import cnr_utils
+import git_utils
 
 print = core.print
 
@@ -191,6 +192,7 @@ def install_node(node_spec_str, is_all=False, cnt_msg='', **kwargs):
     if core.is_valid_url(node_spec_str):
         # install via urls
         res = asyncio.run(core.gitclone_install(node_spec_str, no_deps=cmd_ctx.no_deps))
+        node_spec_str = git_utils.url_without_credentials(node_spec_str)
         if not res.result:
             print(res.msg)
             print(f"ERROR: An error occurred while installing '{node_spec_str}'.", style="bold red")

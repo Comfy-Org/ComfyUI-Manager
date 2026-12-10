@@ -9,7 +9,7 @@ import {
 	sanitizeHTML, sanitizeUrl, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
 	showPopover, hidePopover, getWorkflowNodeTypes, findPackageByCnrId, analyzeWorkflowUsage, createFlyover, leven,
-	generateUUID
+	generateUUID, getDialogTheme
 } from  "./common.js";
 
 // https://cenfun.github.io/turbogrid/api.html
@@ -804,17 +804,16 @@ export class CustomNodesManager {
 			borderColor: globalStyle.getPropertyValue('--border-color')
 		}
 
-		const colorPalette = this.app.ui.settings.settingsValues['Comfy.ColorPalette'];
-		this.colorPalette = colorPalette;
+		const theme = getDialogTheme(this.app);
 		Array.from(this.element.classList).forEach(cn => {
 			if (cn.startsWith("cn-manager-")) {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`cn-manager-${colorPalette}`);
+		this.element.classList.add(`cn-manager-${theme}`);
 
 		const options = {
-			theme: colorPalette === "light" ? "" : "dark"
+			theme: theme === "light" ? "" : "dark"
 		};
 
 
@@ -1205,7 +1204,7 @@ export class CustomNodesManager {
 			return;
 		}
 		const html = this.createNodePreview(nodeItem);
-		showPopover(target, html, "cn-preview cn-preview-"+this.colorPalette, {
+		showPopover(target, html, "cn-preview", {
 			positions: ['left'],
 			bgColor: this.colorVars.bgColor,
 			borderColor: this.colorVars.borderColor
@@ -1349,6 +1348,18 @@ export class CustomNodesManager {
 			return node_packs[title];
 		}
 
+		const repositoryKey = (url) => url.toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
+		const isOwnMapping = (k, item) => k == item.key || (item.repository && repositoryKey(item.repository) == repositoryKey(k));
+
+		const packsWithOwnMapping = new Set();
+		Object.keys(data).forEach(k => {
+			const [nodes, metadata] = data[k];
+			const nodeItem = nodes?.length && findNode(k, metadata?.title_aux);
+			if (nodeItem && isOwnMapping(k, nodeItem)) {
+				packsWithOwnMapping.add(nodeItem);
+			}
+		});
+
 		const conflictsMap = {};
 		const nodesMapByPack = new Map();
 
@@ -1358,7 +1369,7 @@ export class CustomNodesManager {
 			if (nodes?.length) {
 				const title = metadata?.title_aux;
 				const nodeItem = findNode(k, title);
-				if (nodeItem) {
+				if (nodeItem && (isOwnMapping(k, nodeItem) || !packsWithOwnMapping.has(nodeItem))) {
 
 					// deduped
 					const eList = Array.from(new Set(nodes));
@@ -1724,14 +1735,17 @@ export class CustomNodesManager {
 		if(event.detail.status == 'in_progress' && event.detail.ui_target == 'nodepack_manager') {
 			const hash = event.detail.target;
 
+			if(event.detail.restart_required) {
+				self.restartMap[hash] = true;
+			}
+
 			const item = self.grid.getRowItemBy("hash", hash);
 
 			if (!item) {
 				return;
 			}
 
-			item.restart = true;
-			self.restartMap[item.hash] = true;
+			item.restart = self.restartMap[hash];
 			self.grid.updateCell(item, "action");
 			self.grid.setRowSelected(item, false);
 		}
@@ -1815,8 +1829,10 @@ export class CustomNodesManager {
 			self.showStatus(`${label} ${Object.keys(result).length} custom node(s) successfully`);
 		}
 
-		self.showRestart();
-		self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+		if(info.restart_required) {
+			self.showRestart();
+			self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+		}
 
 		infoToast(`[ComfyUI-Manager] All node pack tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		self.install_context = undefined;

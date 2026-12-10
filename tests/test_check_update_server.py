@@ -1,3 +1,6 @@
+import os
+import sys
+
 import pytest
 
 from test_invalid_installation import PRELUDE
@@ -348,3 +351,310 @@ handler = server_function('fetch_updates', _reject_non_json_content_type=lambda 
 emit({'answer': asyncio.run(handler(request(body={'mode': 'cache'}))), 'fetched': fetched})
 ''')
     assert data == {'answer': [410, True], 'fetched': []}
+
+
+
+ON_DISK = '''
+import subprocess
+origins = pathlib.Path(tmp) / 'origins'
+os.environ['GIT_CONFIG_GLOBAL'] = str(pathlib.Path(tmp) / 'gitconfig')
+pathlib.Path(os.environ['GIT_CONFIG_GLOBAL']).write_text(
+    f'[url "{origins.as_posix()}/"]\\n\\tinsteadOf = https://github.com/example/\\n[user]\\n\\tname = t\\n\\temail = t@example.invalid\\n', encoding='utf-8')
+
+def origin(name, commits=1):
+    path = origins / name
+    path.mkdir(parents=True)
+    subprocess.run(['git', 'init', '-q', '-b', 'main'], cwd=path, check=True)
+    for version in range(1, commits + 1):
+        (path / '__init__.py').write_text(f'VERSION = {version}\\n')
+        subprocess.run(['git', 'add', '.'], cwd=path, check=True)
+        subprocess.run(['git', 'commit', '-q', '-m', f'version {version}'], cwd=path, check=True)
+    return listed(name)
+
+def a_clone_one_commit_behind(name):
+    url = origin(name, commits=2)
+    subprocess.run(['git', 'clone', '-q', url, str(nodes / name)], check=True)
+    subprocess.run(['git', 'reset', '-q', '--hard', 'HEAD~1'], cwd=nodes / name, check=True)
+
+def install(row, name):
+    return ('install', (row, f'{name}@unknown', 'default', 'cache', False, None))
+
+def reports(*tasks):
+    events = []
+    config['model_download_by_agent'] = True
+    core.update_path = lambda path: 'skipped'
+    task_queue = queue.Queue()
+    for task in tasks:
+        task_queue.put(task)
+    worker = server_function(
+        'task_worker', core=core, logging=logging, traceback=traceback, queue=queue, task_queue=task_queue,
+        update_check_done=update_check_done, nodepack_result={}, model_result={}, tasks_in_progress=set(),
+        task_worker_lock=threading.Lock(), os=os, folder_paths=SimpleNamespace(__file__=str(nodes.parent / 'folder_paths.py')),
+        get_model_path=lambda data: str(nodes.parent / data['filename']), download_url_with_agent=lambda url, path: False,
+        manager_util=SimpleNamespace(clear_pip_cache=lambda: None),
+        PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    asyncio.run(worker())
+    return events
+
+def ended(*tasks):
+    events = reports(*tasks)
+    done = events[-1]
+    return {event['target']: [{**done['nodepack_result'], **done['model_result']}.get(event['target']), event['restart_required']]
+            for event in events if event['status'] == 'in_progress'}
+
+def on_disk():
+    return sorted(path.name for path in nodes.iterdir())
+
+def under(name):
+    return sorted(path.relative_to(nodes).as_posix() for path in nodes.glob(f'**/{name}*'))
+'''
+
+MODEL = ('install-model', ('a-model', {'name': 'a', 'url': 'https://example.invalid/a.safetensors', 'filename': 'a.safetensors'}))
+
+
+def test_an_ended_task_asks_for_a_restart_when_it_succeeded_or_changed_what_is_installed():
+    data = run(ON_DISK + '''
+origin('zz-ok')
+listed('zz-gone')
+emit({'ended': ended(install('ok', 'zz-ok'), install('gone', 'zz-gone'), MODEL, ('update-comfyui', ('comfyui', False))),
+      'on disk': on_disk()})
+'''.replace('MODEL', repr(MODEL)))
+    assert data == {'ended': {'ok': ['success', True],
+                              'gone': [data['ended']['gone'][0], False],
+                              'a-model': ['Model installation error: https://example.invalid/a.safetensors', False],
+                              'comfyui': ['skip', False]},
+                    'on disk': ['zz-ok']}
+    assert data['ended']['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
+
+
+@pytest.mark.parametrize('tasks, restart', [("install('ok', 'zz-ok'), install('gone', 'zz-gone')", True),
+                                            ("install('gone', 'zz-gone'), MODEL", False)],
+                         ids=['one-task-asks', 'no-task-asks'])
+def test_the_end_of_the_queue_asks_for_a_restart_when_one_of_its_tasks_does(tasks, restart):
+    data = run(ON_DISK + f'''
+origin('zz-ok')
+listed('zz-gone')
+emit(reports({tasks})[-1])
+'''.replace('MODEL', repr(MODEL)))
+    assert (data['status'], data['restart_required']) == ('done', restart)
+
+
+@pytest.mark.parametrize('readable', [0, 1], ids=['before-the-task', 'after-the-task'])
+def test_a_failed_install_asks_for_a_restart_when_the_installed_nodepacks_cannot_be_read(readable):
+    data = run(ON_DISK + f'''
+listed('zz-gone')
+core.installed_pack_entries = Mock(side_effect=[list(core.installed_pack_entries())] * {readable} + [PermissionError(13, 'Permission denied')] * 2)
+emit(ended(install('gone', 'zz-gone'), MODEL))
+'''.replace('MODEL', repr(MODEL)))
+    assert data == {'gone': [data['gone'][0], True],
+                    'a-model': ['Model installation error: https://example.invalid/a.safetensors', False]}
+    assert data['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
+
+
+def test_a_failed_install_that_left_its_clone_asks_for_a_restart():
+    data = run(ON_DISK + '''
+origin('zz-deps')
+manager.execute_install_script = Mock(return_value=False)
+emit({'ended': ended(install('deps', 'zz-deps')), 'on disk': on_disk()})
+''')
+    assert data == {'ended': {'deps': ['Failed to execute install script: https://github.com/example/zz-deps', True]},
+                    'on disk': ['zz-deps']}
+
+
+@pytest.mark.parametrize('scripts, result', [(True, 'success'), (False, 'Failed to execute install script: https://github.com/example/zz-upd')],
+                         ids=['it-succeeded', 'its-install-script-failed-after-the-pull'])
+def test_an_update_that_moved_the_commit_asks_for_a_restart(scripts, result):
+    data = run(ON_DISK + f'''
+a_clone_one_commit_behind('zz-upd')
+reload()
+manager.execute_install_script = Mock(return_value={scripts!r})
+before = core.git_utils.get_commit_hash(str(nodes / 'zz-upd'))
+emit({{'ended': ended(('update', ('upd', 'zz-upd', 'unknown'))), 'moved': core.git_utils.get_commit_hash(str(nodes / 'zz-upd')) != before}})
+''')
+    assert data == {'ended': {'upd': [result, True]}, 'moved': True}
+
+
+def test_an_update_with_nothing_to_do_asks_for_a_restart():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-tip'), str(nodes / 'zz-tip')], check=True)
+reload()
+emit(ended(('update', ('tip', 'zz-tip', 'unknown'))))
+''')
+    assert data == {'tip': ['skip', True]}
+
+
+def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-snap', commits=2), str(nodes / 'zz-snap')], check=True)
+subprocess.run(['git', 'checkout', '-q', '--detach', 'HEAD~1'], cwd=nodes / 'zz-snap', check=True)
+reload()
+before = (nodes / 'zz-snap/__init__.py').read_text()
+emit({'ended': ended(('update', ('snap', 'zz-snap', 'unknown'))), 'files': [before, (nodes / 'zz-snap/__init__.py').read_text()]})
+''')
+    assert data == {'ended': {'snap': ['skip', True]}, 'files': ['VERSION = 1\n', 'VERSION = 2\n']}
+
+
+def test_a_failed_install_that_left_a_folder_without_git_or_tracking_asks_for_a_restart():
+    data = run(ON_DISK + '''
+registry_api()
+reload()
+
+def fails_midway(archive, to):
+    pathlib.Path(to, 'half_written.py').write_text('')
+    raise OSError(28, 'No space left on device')
+
+core.manager_util.extract_package_as_zip = fails_midway
+scheduled = cannot_delete(lambda path: path == str(nodes / 'comfyui-foo'))
+emit({'ended': ended(('install', ('row', 'comfyui-foo@1.0.1', 'default', 'cache', False, None))), 'scheduled': scheduled,
+      'left': sorted(path.name for path in (nodes / 'comfyui-foo').iterdir()),
+      'listed': core.get_installed_node_packs().get('comfyui-foo')})
+''')
+    assert data['ended']['row'][0].startswith('Failed to extract archive: comfyui-foo@1.0.1: [Errno 28] No space left on device')
+    assert data['ended']['row'][1] is True
+    assert data['scheduled'] == [['#LAZY-DELETE-NODEPACK', data['scheduled'][0][1]]]
+    assert data['left'] == ['half_written.py']
+    assert data['listed'] == {'ver': 'unknown', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True, 'invalid_installation': True}
+
+
+def test_the_enable_that_the_install_request_does_at_once_asks_for_a_restart():
+    data = run('''
+pack('.disabled/comfyui-foo@1_0_1', 'comfyui-foo', tracking=True)
+reload()
+events = []
+enable = server_function(
+    '_queue_node_install', core=core, logging=logging, _reject_non_json_content_type=lambda request: None,
+    is_allowed_security_level=lambda level: True, web=SimpleNamespace(Response=lambda status=200, text=None: status),
+    PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+
+async def row():
+    return {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': '1.0.1', 'skip_post_install': True, 'ui_id': 'the row'}
+
+emit({'status': asyncio.run(enable(SimpleNamespace(json=row), 'install')), 'events': [[event['status'], event.get('restart_required')] for event in events],
+      'enabled': (nodes / 'comfyui-foo').is_dir()})
+''')
+    assert data == {'status': 200, 'events': [['in_progress', True], ['done', True]], 'enabled': True}
+
+
+def test_a_fix_that_succeeded_asks_for_a_restart_though_the_folders_did_not_change():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-fix'), str(nodes / 'zz-fix')], check=True)
+reload()
+emit(ended(('fix', ('fix', 'zz-fix', 'unknown'))))
+''')
+    assert data == {'fix': ['success', True]}
+
+
+@pytest.mark.parametrize('kind', ['disable', 'enable', 'uninstall'])
+def test_a_disable_enable_or_uninstall_that_succeeded_asks_for_a_restart(kind):
+    data = run(ON_DISK + f'''
+url = origin('zz-pack')
+subprocess.run(['git', 'clone', '-q', url, str(nodes / ('.disabled/zz-pack' if {kind!r} == 'enable' else 'zz-pack'))], check=True)
+reload()
+task = {{'disable': ('disable', ('row', 'zz-pack', True)), 'uninstall': ('uninstall', ('row', 'zz-pack', True)),
+         'enable': install('row', 'zz-pack')}}[{kind!r}]
+emit({{'ended': ended(task), 'on disk': under('zz-pack')}})
+''')
+    assert data == {'ended': {'row': ['success', True]},
+                    'on disk': {'disable': ['.disabled/zz-pack'], 'enable': ['zz-pack'], 'uninstall': []}[kind]}
+
+
+def test_a_failed_disable_that_moved_nothing_asks_for_no_restart():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(nodes / 'zz-pack')], check=True)
+(nodes / '.disabled/zz-pack').mkdir(parents=True)
+reload()
+emit({'ended': ended(('disable', ('row', 'zz-pack', True))), 'on disk': under('zz-pack')})
+''')
+    assert data == {'ended': {'row': ["Failed to disable: 'zz-pack'", False]}, 'on disk': ['.disabled/zz-pack', 'zz-pack']}
+
+
+half_done_move = pytest.mark.skipif(os.name == 'nt' or sys.platform == 'darwin' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                                    reason='needs a folder that a move copies and then cannot delete')
+
+
+@half_done_move
+def test_a_failed_enable_that_moved_a_folder_asks_for_a_restart():
+    data = run(ON_DISK + '''
+pack('comfyui-foo', 'comfyui-foo', version='1.0.1', tracking=True)
+nightly = pack('.disabled/comfyui-foo@nightly', git_url=FOO_URL)
+reload()
+nightly.chmod(0o555)  # its move out of .disabled is refused, and so is the deletion of its files after the copy
+# the child's tmp folder is not removed after the run: a folder left read-only would keep `rm -rf` of TMPDIR from emptying it
+try:
+    result = ended(('install', ('row', 'comfyui-foo@nightly', 'default', 'cache', False, FOO_URL)))
+finally:
+    for path in nodes.rglob('*'):
+        if path.is_dir():
+            path.chmod(0o755)
+emit({'ended': result, 'on disk': under('comfyui-foo')})
+''')
+    assert data['ended']['row'][1] is True
+    assert data['ended']['row'][0] != 'success'
+    assert data['on disk'] == ['.disabled/comfyui-foo@1_0_1', '.disabled/comfyui-foo@nightly', 'comfyui-foo']
+
+
+@half_done_move
+def test_a_failed_enable_that_left_the_folder_in_both_places_asks_for_a_restart():
+    data = run(ON_DISK + '''
+disabled = nodes / '.disabled/zz-pack'
+subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(disabled)], check=True)
+reload()
+for folder in [disabled, *disabled.rglob('*')]:
+    if folder.is_dir():
+        folder.chmod(0o555)  # its move out of .disabled is refused, and after the copy none of its files can be deleted
+# the copy has the modes of its source: both are put back, for the reason above
+try:
+    result = ended(install('row', 'zz-pack'))
+finally:
+    for path in nodes.rglob('*'):
+        if path.is_dir():
+            path.chmod(0o755)
+emit({'ended': result, 'on disk': under('zz-pack')})
+''')
+    assert data['ended']['row'][1] is True
+    assert data['ended']['row'][0] != 'success'
+    assert data['on disk'] == ['.disabled/zz-pack', 'zz-pack']
+
+
+def test_a_failed_fix_asks_for_a_restart():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-fix'), str(nodes / 'zz-fix')], check=True)
+reload()
+manager.execute_install_script = Mock(return_value=False)
+emit(ended(('fix', ('fix', 'zz-fix', 'unknown'))))
+''')
+    assert data == {'fix': ["An error occurred while fixing 'zz-fix@unknown'.", True]}
+
+
+def test_a_failed_uninstall_that_deleted_nothing_asks_for_a_restart():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(nodes / 'zz-pack')], check=True)
+reload()
+
+def locked(path):
+    raise PermissionError(13, 'Permission denied', path)
+
+core.rmtree = locked
+emit({'ended': ended(('uninstall', ('row', 'zz-pack', True))), 'there': (nodes / 'zz-pack/__init__.py').exists()})
+''')
+    assert data == {'ended': {'row': ["An error occurred while uninstalling 'zz-pack'.", True]}, 'there': True}
+
+
+def test_a_failed_update_that_changed_nothing_asks_for_a_restart():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-local'), str(nodes / 'zz-local')], check=True)
+subprocess.run(['git', 'checkout', '-q', '-b', 'zz-local-work'], cwd=nodes / 'zz-local', check=True)
+reload()
+before = core.git_utils.get_commit_hash(str(nodes / 'zz-local'))
+emit({'ended': ended(('update', ('row', 'zz-local', 'unknown'))), 'same': core.git_utils.get_commit_hash(str(nodes / 'zz-local')) == before})
+''')
+    assert data == {'ended': {'row': ['Not updatable branch: zz-local-work', True]}, 'same': True}
+
+
+def test_an_install_of_a_nodepack_that_is_already_installed_asks_for_a_restart_as_before():
+    data = run(ON_DISK + '''
+subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(nodes / 'zz-pack')], check=True)
+reload()
+emit(ended(install('row', 'zz-pack')))
+''')
+    assert data == {'row': ['success', True]}

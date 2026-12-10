@@ -178,12 +178,12 @@ class ManagerFuncsInComfyUI(core.ManagerFuncs):
         else:
             return "none"
 
-    def run_script(self, cmd, cwd='.'):
+    def run_script(self, cmd, cwd='.', env=None):
         if len(cmd) > 0 and cmd[0].startswith("#"):
             logging.error(f"[ComfyUI-Manager] Unexpected behavior: `{cmd}`")
             return 0
 
-        process = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, env=core.get_script_env())
+        process = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, env={**core.get_script_env(), **(env or {})})
 
         stdout_thread = threading.Thread(target=handle_stream, args=(process.stdout, ""))
         stderr_thread = threading.Thread(target=handle_stream, args=(process.stderr, "[!]"))
@@ -464,7 +464,7 @@ async def task_worker():
     global tasks_in_progress
 
     async def do_install(item, operation) -> str:
-        ui_id, node_spec_str, channel, mode, skip_post_install = item
+        ui_id, node_spec_str, channel, mode, skip_post_install, nightly_url = item
 
         try:
             node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
@@ -474,9 +474,9 @@ async def task_worker():
 
             node_name, version_spec, is_specified = node_spec
             if operation == 'reinstall':
-                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode)
+                res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode, repo_url=nightly_url)
             else:
-                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install)
+                res = await core.unified_manager.install_by_id(node_name, version_spec, channel, mode, return_postinstall=skip_post_install, repo_url=nightly_url)
             # discard post install if skip_post_install mode
 
             if res.action not in ['skip', 'enable', 'install-git', 'install-cnr', 'switch-cnr']:
@@ -654,7 +654,15 @@ async def task_worker():
 
         return f"Model installation error: {model_url}"
 
+    def installed_folders():
+        try:
+            return dict(core.installed_pack_entries())
+        except Exception:
+            traceback.print_exc()
+            return None
+
     stats = {}
+    any_restart_required = False
 
     while True:
         done_count = len(nodepack_result) + len(model_result)
@@ -667,6 +675,7 @@ async def task_worker():
             PromptServer.instance.send_sync("cm-queue-status",
                                             {'status': 'done',
                                              'nodepack_result': nodepack_result, 'model_result': model_result,
+                                             'restart_required': any_restart_required,
                                              'total_count': total_count, 'done_count': done_count})
             nodepack_result = {}
             task_queue = queue.Queue()
@@ -679,6 +688,9 @@ async def task_worker():
         # a check fetches the repositories of the nodepacks, which a model download and an update of ComfyUI do not touch
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
+
+        failure_shows_in_installed = kind in ('install', 'disable')
+        installed = installed_folders() if failure_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -723,10 +735,16 @@ async def task_worker():
                 nodepack_result[ui_id] = msg
                 ui_target = "nodepack_manager"
 
+        if installed is not None and nodepack_result[ui_id] != 'success':
+            restart_required = installed_folders() != installed
+        else:
+            restart_required = ui_target == "nodepack_manager"
+
+        any_restart_required = any_restart_required or restart_required
         stats[kind] = stats.get(kind, 0) + 1
 
         PromptServer.instance.send_sync("cm-queue-status",
-                                        {'status': 'in_progress', 'target': item[0], 'ui_target': ui_target,
+                                        {'status': 'in_progress', 'target': item[0], 'ui_target': ui_target, 'restart_required': restart_required,
                                          'total_count': total_count, 'done_count': done_count})
 
 
@@ -1533,6 +1551,7 @@ async def _queue_node_install(request, operation):
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
     git_url = None
+    nightly_url = None
 
     selected_version = json_data.get('selected_version')
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
@@ -1555,12 +1574,14 @@ async def _queue_node_install(request, operation):
                     {'status': 'in_progress',
                      'target': ui_id,
                      'ui_target': 'nodepack_manager',
+                     'restart_required': True,
                      'total_count': 1, 'done_count': 0})
                 PromptServer.instance.send_sync(
                     "cm-queue-status",
                     {'status': 'done',
                      'nodepack_result': {ui_id: 'success'},
                      'model_result': {},
+                     'restart_required': True,
                      'total_count': 1, 'done_count': 1})
                 return web.Response(status=200)
         elif selected_version is None:
@@ -1571,10 +1592,15 @@ async def _queue_node_install(request, operation):
             node_spec_str = f"{cnr_id}@{selected_version}"
         else:
             node_spec_str = f"{cnr_id}@nightly"
-            git_url = [json_data.get('repository')]
-            if git_url is None:
-                logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: ${git_url}")
-                return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
+            try:
+                nightly_url = await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])
+                git_url = [nightly_url]
+            except core.InvalidChannel as e:
+                logging.warning(f"[ComfyUI-Manager] {e.reason}")
+                return web.Response(status=404, text=e.reason)
+            except LookupError:
+                logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: {cnr_id}")
+                return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: {cnr_id}")
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
         return web.Response(status=400, text="Invalid installation request")
@@ -1605,7 +1631,7 @@ async def _queue_node_install(request, operation):
         logging.error(SECURITY_MESSAGE_BLOCKED_RISK)
         return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
     task_queue.put((operation, install_item))
 
     return web.Response(status=200)

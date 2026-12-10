@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 import atexit
@@ -520,6 +519,16 @@ try:
                     is_start_mode = False
                     finalize_startup()
 
+            try:
+                if record.exc_info and not record.exc_text:
+                    record.exc_text = logging.Formatter().formatException(record.exc_info)
+                if record.exc_text:
+                    message += '\n' + record.exc_text
+                if record.stack_info:
+                    message += '\n' + record.stack_info
+            except Exception as e:
+                message += f"\n<<logging error>>: the traceback of {record.pathname}:{record.lineno} - {type(e).__name__}"
+
             if stderr_wrapper:
                 stderr_wrapper.sync_write(message+'\n', file_only=True)
 
@@ -826,7 +835,7 @@ def execute_startup_script():
             return
 
         try:
-            shutil.rmtree(path)
+            manager_util.force_rmtree(path)
             logging.info(f"## ComfyUI-Manager: DELETE => '{path}'")
         except Exception as e:
             logging.error(f"## ComfyUI-Manager: Failed to delete '{path}' ({e})")
