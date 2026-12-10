@@ -63178,6 +63178,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "VideoToken",
+            "title": "ComfyUI-VideoToken (HappyWan, Wan 3.0 & Seedance 2.5 API)",
+            "id": "comfyui-videotoken",
+            "reference": "https://github.com/luow-y/ComfyUI-VideoToken",
+            "files": [
+                "https://github.com/luow-y/ComfyUI-VideoToken"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-VRAM MIT ComfyUI custom nodes for VideoToken AI Video API: Alibaba HappyWan / HappyHorse (50% OFF, 4-45s), Alibaba Wan 3.0 / Prime (55% / 45% OFF, $0.0225-$0.09/s), ByteDance Seedance 2.5 / Flash (50% OFF, 480p-4K Draft Mode, Edit & Extend), and live USD pricing."
         }
     ]
 }
