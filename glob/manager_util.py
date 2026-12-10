@@ -8,6 +8,7 @@ import importlib.metadata
 import traceback
 import ipaddress
 import socket
+import stat
 
 import aiohttp
 import json
@@ -457,6 +458,23 @@ def sanitize_html_fragment(fragment):
         url_schemes=SAFE_URL_SCHEMES,
         set_tag_attribute_values={'a': {'target': '_blank'}},
     )
+
+
+def _clear_read_only(func, path, _):
+    if func not in (os.unlink, os.rmdir):
+        raise
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def force_rmtree(path):
+    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file."""
+    if platform.system() != "Windows":
+        shutil.rmtree(path)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_read_only)
+    else:
+        shutil.rmtree(path, onerror=_clear_read_only)
 
 
 def extract_package_as_zip(file_path, extract_path):
