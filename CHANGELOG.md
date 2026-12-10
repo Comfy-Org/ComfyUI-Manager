@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- An install by git URL is cloned into the folder of the whole repository
+  name. **Install via Git URL** of the legacy UI and `cm-cli install <git url>`
+  named the folder after the repository name up to its last dot:
+  `ComfyUI-Qwen3.5-VL` was cloned into `custom_nodes/ComfyUI-Qwen3`, while an
+  install of the same nodepack from the list clones it into
+  `ComfyUI-Qwen3.5-VL`. A URL that ends in `.git` was not affected. When the
+  list had been loaded before the install by URL, an install of the nodepack
+  from it cloned the repository a second time. A repository that an earlier
+  install by URL cloned into the shorter folder stays there and is still
+  recognised as installed: an install of its URL again is refused with
+  `Already exists:` and that folder, as before.
 - Uninstall deletes a registry or nightly nodepack on Windows. Uninstalling
   one that is a git clone could not delete the files under
   `.git\objects\pack`, which git makes read-only: the folder was moved to
