@@ -22,6 +22,7 @@ import codecs
 import logging
 import platform
 import shlex
+import stat
 import time
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
@@ -366,6 +367,23 @@ async def get_data_with_cache(uri, silent=False, cache_mode=True, dont_wait=Fals
 
 def sanitize_tag(x):
     return x.replace('<', '&lt;').replace('>', '&gt;')
+
+
+def _clear_read_only(func, path, _):
+    if func not in (os.unlink, os.rmdir):
+        raise
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def force_rmtree(path):
+    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file."""
+    if platform.system() != "Windows":
+        shutil.rmtree(path)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_read_only)
+    else:
+        shutil.rmtree(path, onerror=_clear_read_only)
 
 
 def extract_package_as_zip(file_path, extract_path):
