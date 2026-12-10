@@ -2086,7 +2086,7 @@ def try_rmtree(title, fullpath):
     # Tier 1: retry with delay for transient Windows file locks
     for attempt in range(3):
         try:
-            shutil.rmtree(fullpath)
+            manager_util.force_rmtree(fullpath)
             return
         except OSError:
             if attempt < 2:

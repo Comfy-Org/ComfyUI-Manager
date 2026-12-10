@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- Uninstall deletes a registry or nightly nodepack on Windows. Uninstalling
+  one that is a git clone could not delete the files under
+  `.git\objects\pack`, which git makes read-only: the folder was moved to
+  `custom_nodes\.disabled\.trash` with those files left in it. The uninstall
+  now clears the read-only attribute of what Windows refuses to delete and
+  deletes it again, so the folder is deleted at once. The deletion of a
+  nodepack that is scheduled for a restart does the same. What an earlier
+  uninstall left in the trash stays there. This holds for the legacy UI as
+  well.
+
 ## [4.6] - 2026-12-09
 
 ### Added
