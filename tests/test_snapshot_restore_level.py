@@ -9,7 +9,7 @@ from aiohttp import web
 
 from test_comfyui_downgrade_level import LEVELS, functions
 
-SERVER = {"is_allowed_security_level", "security_403_response", "_reject_non_json_content_type", "restore_snapshot"}
+SERVER = {"is_allowed_security_level", "security_403_response", "_reject_non_json_content_type", "restore_snapshot", "is_loopback", "is_loopback_request"}
 
 
 def restore_allowed(security_level, loopback):
