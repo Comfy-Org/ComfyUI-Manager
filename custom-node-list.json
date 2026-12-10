@@ -26112,9 +26112,9 @@
         {
             "author": "mit-han-lab",
             "title": "ComfyUI-nunchaku",
-            "reference": "https://github.com/nunchaku-tech/ComfyUI-nunchaku",
+            "reference": "https://github.com/nunchux-ai/ComfyUI-nunchaku",
             "files": [
-                "https://github.com/nunchaku-tech/ComfyUI-nunchaku"
+                "https://github.com/nunchux-ai/ComfyUI-nunchaku"
             ],
             "install_type": "git-clone",
             "description": "Nunchaku ComfyUI Node. Nunchaku is the inference that supports SVDQuant. SVDQuant is a new post-training training quantization paradigm for diffusion models, which quantize both the weights and activations of FLUX.1 to 4 bits, achieving 3.5× memory and 8.7× latency reduction on a 16GB laptop 4090 GPU. See more details: https://github.com/mit-han-lab/nunchaku"
