@@ -100,7 +100,7 @@ def get_pip_cmd(force_uv=False):
     Get the base pip command, with automatic fallback to uv if pip is unavailable.
 
     Args:
-        force_uv (bool): If True, use uv directly without trying pip
+        force_uv (bool): If True, try uv first and fall back to pip
 
     Returns:
         list: Base command for pip operations
@@ -132,6 +132,15 @@ def get_pip_cmd(force_uv=False):
     if shutil.which('uv'):
         logging.info("[ComfyUI-Manager] Using standalone `uv` for pip operations.")
         return ['uv', 'pip']
+
+    if force_uv:
+        pip_cmd = [sys.executable] + (['-s'] if embedded else []) + ['-m', 'pip']
+        try:
+            subprocess.check_output(pip_cmd + ['--version'], stderr=subprocess.DEVNULL, timeout=5)
+            logging.warning("[ComfyUI-Manager] `uv` not available. Falling back to `python -m pip`.")
+            return pip_cmd
+        except Exception:
+            pass
 
     # Nothing worked
     logging.error("[ComfyUI-Manager] Neither `python -m pip` nor `uv` are available. Cannot proceed with package operations.")

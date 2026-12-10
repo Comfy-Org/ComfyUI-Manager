@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The Manager uses pip when `use_uv` is on and uv is not installed
+
+With `use_uv = True` in `config.ini` and a Python that has pip but no uv,
+such as a new venv that kept the old `config.ini`, the start of ComfyUI
+stopped the startup script of the Manager with `Neither python -m pip nor uv
+are available`, and every pip command of the Manager failed the same way. The
+Manager now warns `` `uv` not available. Falling back to `python -m pip`. ``
+and uses pip.
+
 ### An install by git URL is cloned into the folder of the whole repository name
 
 **Install via Git URL** and `cm-cli install <git url>` named the folder of the
