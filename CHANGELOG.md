@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### An install by git URL is cloned into the folder of the whole repository name
+
+**Install via Git URL** and `cm-cli install <git url>` named the folder of the
+clone after the repository name up to its last dot: `ComfyUI-Qwen3.5-VL` was
+cloned into `custom_nodes/ComfyUI-Qwen3`, while an install of the same
+nodepack from **Custom Nodes Manager** clones it into `ComfyUI-Qwen3.5-VL`. A
+URL that ends in `.git` was not affected. When the list had been loaded before
+the install by URL, an install of the nodepack from it cloned the repository a
+second time. The clone is now in the folder of the whole name, as from the
+list. A repository that an earlier install by URL cloned into the shorter
+folder stays there and is still recognised as installed: an install of its URL
+again is refused with `Already exists:` and that folder, as before.
+
 ### Uninstall deletes a registry or nightly nodepack on Windows
 
 On Windows, uninstalling a registry or nightly nodepack that is a git clone

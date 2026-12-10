@@ -2533,7 +2533,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             new_url, commit_id = extract_url_and_commit_id(url)
             if commit_id != "":
                 url = new_url
-            repo_name = os.path.splitext(os.path.basename(url))[0]
+            repo_name = unknown_node_id(url)
 
             # NOTE: Keep original name as possible if unknown node
             # node_dir = f"{repo_name}@unknown"
@@ -2553,6 +2553,11 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
 
                 if os.path.exists(disabled_repo_path2):
                     return result.fail(f"Already exists (disabled): '{disabled_repo_path2}'")
+
+            # an earlier install of the URL can have cloned it into a folder of another name
+            installed = unified_manager.unknown_folders_of(repo_name)
+            if installed:
+                return result.fail(f"Already exists: '{installed[0]}'")
 
             print(f"CLONE into '{repo_path}'")
 
