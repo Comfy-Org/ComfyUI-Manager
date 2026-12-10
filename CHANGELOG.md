@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The start reads the installed packages when `pip list` ends with a color
+  reset. On some consoles the output of `pip list` ends with a line that holds
+  only the color reset `ESC[0m`. The startup script of the Manager failed on
+  that line with `IndexError: list index out of range` when it read the
+  installed packages. A line of that output that has no version is now
+  skipped.
 - An install by git URL is cloned into the folder of the whole repository
   name. **Install via Git URL** of the legacy UI and `cm-cli install <git url>`
   named the folder after the repository name up to its last dot:

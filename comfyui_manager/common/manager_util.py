@@ -946,7 +946,7 @@ def get_installed_packages(renew=False):
                 x = line.strip()
                 if x:
                     y = line.split()
-                    if y[0] == 'Package' or y[0].startswith('-'):
+                    if len(y) < 2 or y[0] == 'Package' or y[0].startswith('-'):
                         continue
 
                     pip_map[normalize_pip_name(y[0])] = y[1]
