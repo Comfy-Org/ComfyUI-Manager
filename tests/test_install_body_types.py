@@ -32,7 +32,7 @@ def post(name, body):
     namespace = {
         "web": web, "logging": logging, "_reject_non_json_content_type": lambda request: None,
         "routes": SimpleNamespace(post=lambda path: lambda handler: handler),
-        "is_dedicated_install_allowed": lambda flag, listen: True,
+        "is_dedicated_install_allowed": lambda flag, listen, request=None: True,
         "args": SimpleNamespace(listen="127.0.0.1"),
         "core": SimpleNamespace(get_config=lambda: {"allow_git_url_install": True, "allow_pip_install": True},
                                 gitclone_install=gitclone_install, pip_install=asked.append),

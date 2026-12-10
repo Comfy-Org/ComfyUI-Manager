@@ -106,7 +106,7 @@ def press_install(body, operation='install'):
     handler = server_function(
         '_queue_node_install', core=core, os=os, logging=logging, web=web, task_queue=task_queue,
         args=SimpleNamespace(listen='127.0.0.1'), _reject_non_json_content_type=lambda request: None,
-        is_allowed_security_level=lambda level: True, is_dedicated_install_allowed=lambda flag, listen: flag,
+        is_allowed_security_level=lambda level: True, is_dedicated_install_allowed=lambda flag, listen, request=None: flag,
         get_risky_level=server_function('get_risky_level', core=core),
         SECURITY_MESSAGE_MIDDLE_OR_BELOW='', SECURITY_MESSAGE_FLAG_GIT_URL='{listen}', SECURITY_MESSAGE_BLOCKED_RISK='',
         PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: None)))

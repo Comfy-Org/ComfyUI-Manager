@@ -88,7 +88,22 @@ def is_loopback(address):
         return False
 
 
-def is_dedicated_install_allowed(flag_value: bool, listen_address: str) -> bool:
+def is_loopback_request(request) -> bool:
+    """True when the request arrived over a loopback connection.
+
+    The peer address comes from the transport, not from any header, so a
+    client cannot spoof it. A request without a peer (or without a remote
+    attribute, e.g. a test stub) reads as non-loopback.
+    """
+    if request is None:
+        return False
+    remote = getattr(request, "remote", None)
+    if not remote:
+        return False
+    return is_loopback(remote)
+
+
+def is_dedicated_install_allowed(flag_value: bool, listen_address: str, request=None) -> bool:
     """P-direct predicate (adopter-degraded form): flag AND loopback.
 
     Pure helper for the dedicated install flags
@@ -96,8 +111,13 @@ def is_dedicated_install_allowed(flag_value: bool, listen_address: str) -> bool:
     flag value from their own config read and the listener address
     from the CLI arguments (request-time evaluation; the import-time
     snapshot above is NOT consulted).
+
+    Loopback means the listener is loopback-bound OR the request
+    arrived from a loopback peer. A server bound to 0.0.0.0 (the
+    ComfyUI Desktop default) still serves local callers, while a
+    remote caller keeps the deny: its peer address is not loopback.
     """
-    return bool(flag_value) and is_loopback(listen_address)
+    return bool(flag_value) and (is_loopback(listen_address) or is_loopback_request(request))
 
 
 is_local_mode = is_loopback(args.listen)
@@ -124,14 +144,17 @@ model_dir_name_map = {
 }
 
 
-def is_allowed_security_level(level):
+def is_allowed_security_level(level, request=None):
     if not manager_migration.has_system_user_api():
         return False
 
     if level == 'block':
         return False
     elif level == 'high':
-        if is_local_mode:
+        # Local means loopback-bound OR a loopback peer: a server bound
+        # to 0.0.0.0 (ComfyUI Desktop default) still serves callers on
+        # this machine, while a remote caller stays on the strict arm.
+        if is_local_mode or is_loopback_request(request):
             return core.get_config()['security_level'] in ['weak', 'normal-']
         else:
             return core.get_config()['security_level'] == 'weak'
@@ -1299,7 +1322,7 @@ async def restore_snapshot(request):
     if resp is not None:
         return resp
 
-    if not is_allowed_security_level('high'):
+    if not is_allowed_security_level('high', request):
         logging.error(SECURITY_MESSAGE_NORMAL_MINUS)
         return security_403_response()
 
@@ -1622,7 +1645,7 @@ async def _queue_node_install(request, operation):
         # (flag AND loopback, evaluated at request time). The loopback
         # term is load-bearing here — the 'middle' entry gate above has
         # no network-position term.
-        if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen):
+        if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen, request):
             logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(listen=args.listen))
             return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
     elif not is_allowed_security_level(risky_level):
@@ -1692,7 +1715,7 @@ async def install_custom_node_git_url(request):
     if resp is not None:
         return resp
 
-    if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen):
+    if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen, request):
         logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(listen=args.listen))
         return security_403_response(flag_token='allow_git_url_install')
 
@@ -1724,7 +1747,7 @@ async def install_custom_node_pip(request):
     if resp is not None:
         return resp
 
-    if not is_dedicated_install_allowed(core.get_config()['allow_pip_install'], args.listen):
+    if not is_dedicated_install_allowed(core.get_config()['allow_pip_install'], args.listen, request):
         logging.error(SECURITY_MESSAGE_FLAG_PIP.format(listen=args.listen))
         return security_403_response(flag_token='allow_pip_install')
 
@@ -1822,7 +1845,7 @@ async def comfyui_switch_version(request):
     try:
         json_data = await request.json()
         if "ver" in json_data:
-            if core.is_comfyui_downgrade(json_data['ver']) and not is_allowed_security_level('high'):
+            if core.is_comfyui_downgrade(json_data['ver']) and not is_allowed_security_level('high', request):
                 logging.error(SECURITY_MESSAGE_NORMAL_MINUS)
                 return security_403_response()
 
@@ -1891,7 +1914,7 @@ async def install_model(request):
         logging.error(f"[ComfyUI-Manager] Invalid model install request is detected: {json_data}")
         return web.Response(status=400, text="Invalid model install request is detected")
 
-    if not json_data['filename'].endswith('.safetensors') and not is_allowed_security_level('high'):
+    if not json_data['filename'].endswith('.safetensors') and not is_allowed_security_level('high', request):
         models_json = await core.get_data_by_mode('cache', 'model-list.json', 'default')
 
         is_belongs_to_whitelist = False
