@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Update All shows its result in a dialog of its own
+
+The result of **Update All** was written into the error box of ComfyUI: red
+text, with the Restart button in the middle of a sentence. The stylesheet of
+ComfyUI takes the underline of a link and the bullets of a list, so the link
+of an updated nodepack looked like the text around it. The result now has a
+dialog of its own, with the frame of the Manager menu. It says what happened
+to ComfyUI and lists the nodepacks that were updated and the ones that
+failed, each a link to its repository where the result has one, underlined,
+with **Close** and **Restart** below. What failed is in the color of an
+error, and nothing else is.
+
+The result asks for a restart only when ComfyUI or a nodepack was updated. A
+failed update of ComfyUI with nothing updated asked for one. When a nodepack
+failed and ComfyUI was up to date, the result now says that of ComfyUI too.
+
 ### The Restart button restarts also when an extension translates its label
 
 The Restart button of the Manager menu restarted ComfyUI only when its label

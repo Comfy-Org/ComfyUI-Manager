@@ -19,7 +19,6 @@ JS = JsSource(os.environ.get("MANAGER_JS_DIR") or (REPO_ROOT / "js"))
 
 COMMON = "common.js"
 SHARE_YOUML = "comfyui-share-youml.js"
-MANAGER_MENU = "comfyui-manager.js"
 SNAPSHOT = "snapshot.js"
 MANAGER = "custom-nodes-manager.js"
 
@@ -30,9 +29,7 @@ DATA_PAYLOAD = "data:text/html,<b>x</b>"
 BENIGN_URL = "https://example.com/w/123?a=1&b=2"
 # An http URL that ALSO closes the attribute it lands in. A service-chosen URL
 # is not "either a bad scheme or a quote" -- it is one string that can be both,
-# so a scheme allow-list alone leaves the quote. One variant per quoting style,
-# because the call sites differ.
-BREAKOUT_SINGLE_QUOTED = "https://example.com/x' onmouseover='window.__probe=1"
+# so a scheme allow-list alone leaves the quote.
 BREAKOUT_DOUBLE_QUOTED = 'https://example.com/x" onmouseover="window.__probe=1'
 # Element text, for the sinks that render a name rather than a link.
 TEXT_PAYLOAD = '<img src=x onerror="window.__probe=1">'
@@ -363,20 +360,6 @@ class ServiceUrlTest(unittest.TestCase):
                     "const messagePrefix = 'Workflow has been shared.';\n"
                     "const recipePageUrl = %s;" % (_json(payload),))
                 self._assert_scheme_rejected(markup, "comfyui-share-youml.js")
-
-    # --- comfyui-manager.js, the update-result links ------------------------
-    def test_update_result_links_cannot_close_their_single_quoted_href(self):
-        # The href here is SINGLE-quoted, so the breakout variant uses `'`.
-        lines = [line for line in JS.text(MANAGER_MENU).splitlines()
-                 if "<li><a href='${safeHref(url)}'" in line]
-        self.assertEqual(len(lines), 2, "the updated list and the failed list: %r" % (lines,))
-        for number, line in enumerate(lines):
-            with self.subTest(link=number):
-                markup = self._render(
-                    line.split("msg +=", 1)[1].strip().rstrip(";"),
-                    "const title = 'pack';\nconst url = %s;" % (_json(BREAKOUT_SINGLE_QUOTED),))
-                self.assertEqual(handler_attrs(markup), [], markup)
-                self.assertEqual(len(hrefs(markup)), 1, markup)
 
 
 # ---------------------------------------------------------------------------
