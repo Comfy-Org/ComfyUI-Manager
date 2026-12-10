@@ -62961,6 +62961,17 @@
             "description": "Official ComfyUI custom nodes for Fablun AI Video & Image API: H3 Pro Object & Character Video Swap ($0.025/s), H3 Max, MAGI-2, Seedance 2.5, Kling 4.0, Veo 3.1, FLUX 3, GPT Image 2, video frame extraction, and zero-cost USD quoting."
         },
         {
+            "author": "loopling",
+            "title": "loopling Video (Seedance, HappyWan, MAGI-2)",
+            "id": "loopling-video",
+            "reference": "https://github.com/loopling-ai/comfyui-loopling-video",
+            "files": [
+                "https://github.com/loopling-ai/comfyui-loopling-video"
+            ],
+            "install_type": "git-clone",
+            "description": "Seedance 2.5, Seedance 2.0, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. One key from the environment, no extra packages."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
