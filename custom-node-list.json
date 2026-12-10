@@ -62961,6 +62961,61 @@
             "description": "Official ComfyUI custom nodes for Fablun AI Video & Image API: H3 Pro Object & Character Video Swap ($0.025/s), H3 Max, MAGI-2, Seedance 2.5, Kling 4.0, Veo 3.1, FLUX 3, GPT Image 2, video frame extraction, and zero-cost USD quoting."
         },
         {
+            "author": "lonecatone23",
+            "title": "ComfyUI LC123 Nodes",
+            "id": "ComfyUI_LC123_nodes",
+            "reference": "https://github.com/lonecatone23/ComfyUI_LC123_nodes",
+            "files": [
+                "https://github.com/lonecatone23/ComfyUI_LC123_nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Workflow building blocks: model optimizer (picks the quant and speed-ups for your machine), sampler configure, sigma curves, prompt builder, image FX (skin, sharpen, tone and color match, lighting, film looks), pipes, switches, sliders and metadata saving."
+        },
+        {
+            "author": "lonecatone23",
+            "title": "ComfyUI LC Audio_Video Nodes",
+            "id": "ComfyUI_LC_AV_nodes",
+            "reference": "https://github.com/lonecatone23/ComfyUI_LC_AV_nodes",
+            "files": [
+                "https://github.com/lonecatone23/ComfyUI_LC_AV_nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Video and audio nodes: load and save video, MiniMax H3 tools (extend, voice, face pass, color carry), audio EQ, volume, cleanup and leveling, AV pipe. Companion to LC123."
+        },
+        {
+            "author": "lonecatone23",
+            "title": "ComfyUI LC MaskMaker Nodes",
+            "id": "ComfyUI_LC_MaskMaker_nodes",
+            "reference": "https://github.com/lonecatone23/ComfyUI_LC_MaskMaker_nodes",
+            "files": [
+                "https://github.com/lonecatone23/ComfyUI_LC_MaskMaker_nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Masks and detailing: Smart Detailer (SAM 3), Segment Anything, person masks, mask refine, background removal, outpaint, image blend, depth and normal maps, RelayVSR upscale. Models load on demand. Companion to LC123."
+        },
+        {
+            "author": "lonecatone23",
+            "title": "ComfyUI LC Vision Nodes",
+            "id": "ComfyUI_LC_Vision_nodes",
+            "reference": "https://github.com/lonecatone23/ComfyUI_LC_Vision_nodes",
+            "files": [
+                "https://github.com/lonecatone23/ComfyUI_LC_Vision_nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Qwen-VL GGUF vision nodes: captioning, prompt writing and multi-image reference in one call, with a loader that stays resident or unloads on demand. Includes the Vision Assistant sidebar. Companion to LC123."
+        },
+        {
+            "author": "lonecatone23",
+            "title": "ComfyUI LC ModelBuilder Nodes",
+            "id": "ComfyUI_LC_ModelBuilder_nodes",
+            "reference": "https://github.com/lonecatone23/ComfyUI_LC_ModelBuilder_nodes",
+            "files": [
+                "https://github.com/lonecatone23/ComfyUI_LC_ModelBuilder_nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Model building: Krea 2 block merge, LoRA block scan, edit and merge, model quantize (fp8, int8, nvfp4, GGUF), checkpoint and LoRA savers, face variety scorer. Companion to LC123."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
