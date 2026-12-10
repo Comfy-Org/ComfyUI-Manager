@@ -278,7 +278,7 @@ def test_override_does_not_bypass_registry_refusal(core, monkeypatch, tmp_path, 
     assert not (tmp_path / 'fixture').exists()
 
 
-@pytest.mark.parametrize('operation', ['install', 'lazy', 'instant'])
+@pytest.mark.parametrize('operation', ['install', 'switch'])
 def test_direct_install_and_switch_reject_before_side_effects(core, monkeypatch, operation):
     get = Mock(return_value=api_response())
     monkeypatch.setattr(core.cnr_utils.requests, 'get', get)
@@ -286,18 +286,17 @@ def test_direct_install_and_switch_reject_before_side_effects(core, monkeypatch,
     monkeypatch.setattr(core.manager_downloader, 'download_url', download)
     monkeypatch.setattr(core.manager_downloader, 'basic_download_url', download)
     manager = core.UnifiedManager()
-    manager.reserve_cnr_switch = Mock(side_effect=AssertionError('reservation must not happen'))
     if operation == 'install':
         result = manager.cnr_install('fixture', '2.0.0')
     else:
-        result = manager.cnr_switch_version('fixture', '2.0.0', instant_execution=operation == 'instant')
+        result = manager.cnr_switch_version('fixture', '2.0.0')
     assert result.result is False
     assert result.msg == ('This action is not allowed by the current security configuration. '
                           'See the terminal for details.')
     assert get.call_count == 1
 
 
-@pytest.mark.parametrize('operation', ['install', 'lazy', 'instant'])
+@pytest.mark.parametrize('operation', ['install', 'switch'])
 @pytest.mark.parametrize('return_postinstall', [False, True])
 def test_direct_cnr_execution_and_postinstall(core, monkeypatch, tmp_path, operation, return_postinstall):
     get = Mock(return_value=api_response('NodeVersionStatusActive'))
@@ -317,32 +316,24 @@ def test_direct_cnr_execution_and_postinstall(core, monkeypatch, tmp_path, opera
         (installed / '__init__.py').write_text('original')
         (installed / '.tracking').write_text('__init__.py')
         manager.active_nodes['fixture'] = ('1.0.0', str(installed))
-    manager.reserve_cnr_switch = Mock(return_value=True)
     manager.execute_install_script = Mock(return_value=True)
 
     if operation == 'install':
-        result = manager.cnr_install('fixture', instant_execution=True,
-                                     no_deps=True, return_postinstall=return_postinstall)
+        result = manager.cnr_install('fixture', no_deps=True, return_postinstall=return_postinstall)
     else:
-        result = manager.cnr_switch_version('fixture', instant_execution=operation == 'instant',
-                                            no_deps=True, return_postinstall=return_postinstall)
+        result = manager.cnr_switch_version('fixture', no_deps=True, return_postinstall=return_postinstall)
 
     assert result.result is True, result.msg
-    assert result.target == ('2.0.0' if operation == 'instant' else None)
-    effect = manager.reserve_cnr_switch if operation == 'lazy' else manager.execute_install_script
+    assert result.target == ('2.0.0' if operation == 'switch' else None)
+    effect = manager.execute_install_script
     assert effect.call_count == int(not return_postinstall)
     if return_postinstall:
         assert result.postinstall()
     assert effect.call_count == 1
     assert get.call_count == 1
-    assert downloader.call_count == int(operation != 'lazy')
-    assert (installed / '__init__.py').read_text() == (
-        'original' if operation == 'lazy' else 'VERSION = "2.0.0"')
-    if operation == 'lazy':
-        assert effect.call_args.args[1] == 'https://example.invalid/fixture.zip'
-        assert effect.call_args.args[-2:] == (True, 'NodeVersionStatusActive')
-    else:
-        assert effect.call_args.kwargs == {'instant_execution': True, 'no_deps': True}
+    assert downloader.call_count == 1
+    assert (installed / '__init__.py').read_text() == 'VERSION = "2.0.0"'
+    assert effect.call_args.kwargs == {'no_deps': True}
 
 
 @pytest.mark.parametrize('installed', ['nightly', 'disabled-cnr', 'new'])
@@ -362,16 +353,15 @@ def test_rejection_preserves_existing_install_state(core, monkeypatch, installed
 
 
 @pytest.mark.parametrize('installed', ['new', 'cnr', 'disabled-cnr'])
-@pytest.mark.parametrize('instant', [False, True])
-def test_preflight_response_is_reused(core, monkeypatch, installed, instant, tmp_path):
+def test_preflight_response_is_reused(core, monkeypatch, installed, tmp_path):
     get = Mock(return_value=api_response('NodeVersionStatusActive'))
     monkeypatch.setattr(core.cnr_utils.requests, 'get', get)
     manager = core.UnifiedManager()
     manager.is_enabled = lambda node, version=None: installed == 'cnr' and version == 'cnr'
     manager.is_disabled = lambda node, version=None: installed == 'disabled-cnr' and version == 'cnr'
     manager.unified_enable = Mock()
+    manager.check_enable = Mock(return_value=core.ManagedResult('enable'))
     manager.active_nodes['fixture'] = ('1.0.0', str(tmp_path / 'fixture'))
-    manager.reserve_cnr_switch = Mock(return_value=True)
     manager.execute_install_script = Mock(return_value=True)
     marker = tmp_path / 'fixture/__init__.py'
     if installed != 'new':
@@ -390,18 +380,11 @@ def test_preflight_response_is_reused(core, monkeypatch, installed, instant, tmp
     monkeypatch.setattr(core.manager_downloader, 'download_url', download)
     monkeypatch.setattr(core.manager_downloader, 'basic_download_url', download)
     monkeypatch.setattr(core.manager_util, 'extract_package_as_zip', extract)
-    result = asyncio.run(manager.install_by_id('fixture', '2.0.0', instant_execution=instant))
+    result = asyncio.run(manager.install_by_id('fixture', '2.0.0'))
     assert result.result is True
     assert get.call_count == 1
-    if installed == 'new' or instant:
-        assert marker.read_text() == 'replacement'
-        manager.reserve_cnr_switch.assert_not_called()
-        manager.execute_install_script.assert_called_once()
-        assert manager.execute_install_script.call_args.kwargs['instant_execution'] is instant
-    else:
-        assert marker.read_text() == 'original'
-        manager.reserve_cnr_switch.assert_called_once()
-        manager.execute_install_script.assert_not_called()
+    assert marker.read_text() == 'replacement'
+    manager.execute_install_script.assert_called_once()
 
 
 def test_exact_installed_version_enables_without_registry_lookup(core, monkeypatch, tmp_path):
@@ -475,20 +458,24 @@ def mock_registry_query_and_download(core, monkeypatch):
 
 
 def press_enable(core, manager, node_id):
+    from comfyui_manager.common.reserved_actions import Plan
     path = Path(core.__file__).with_name('manager_server.py')
-    names = {'do_enable', 'replaces_cnr_with_nightly'}
+    names = {'do_enable', 'replaces_cnr_with_nightly', 'reservation_key'}
     nodes = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
     allowed = lambda level: True
+    reserved = {}
     namespace = {'core': SimpleNamespace(unified_manager=manager), 'logging': logging, 'SECURITY_MESSAGE_MIDDLE_P': '',
-                 'is_allowed_security_level': allowed, 'security_utils': SimpleNamespace(is_allowed_security_level=allowed)}
+                 'is_allowed_security_level': allowed, 'security_utils': SimpleNamespace(is_allowed_security_level=allowed),
+                 'reserved_actions': SimpleNamespace(Plan=Plan, request=lambda key, outcome: isinstance(outcome, Plan) and reserved.update({key: outcome.kind}))}
     if core.__name__ == 'comfyui_manager.glob.manager_core':
-        from comfyui_manager.data_models import EnablePackParams, OperationResult
-        namespace.update(OperationResult=OperationResult, EnablePackParams=EnablePackParams)
+        from comfyui_manager.data_models import EnablePackParams, OperationResult, OperationType
+        namespace.update(OperationResult=OperationResult, OperationType=OperationType, EnablePackParams=EnablePackParams)
         task = EnablePackParams(cnr_id=node_id)
     else:
         task = ('row', node_id)
     exec(compile(ast.Module(nodes, []), str(path), 'exec'), namespace)
+    press_enable.reserved = reserved
     return asyncio.run(namespace['do_enable'](task))
 
 
@@ -497,7 +484,7 @@ def test_install_without_version_restores_the_disabled_version(core, monkeypatch
     get, download = mock_registry_query_and_download(core, monkeypatch)
     manager = disabled_fixture(core.UnifiedManager(), tmp_path, [key])
 
-    result = asyncio.run(manager.install_by_id('fixture', instant_execution=True))
+    result = asyncio.run(manager.install_by_id('fixture'))
 
     assert (result.result, result.action, (tmp_path / 'fixture/__init__.py').read_text()) == (True, 'enable', key)
     assert manager.active_nodes['fixture'] == (key, str(tmp_path / 'fixture'))
@@ -522,6 +509,7 @@ def test_enable_button_answers_success_for_an_enabled_pack_that_the_registry_dat
     manager.active_nodes['fixture'] = ('1.0.0', str(enabled))
 
     assert press_enable(core, manager, 'fixture') == 'success'
+    assert press_enable.reserved == {}
     assert (enabled / '__init__.py').read_text() == '1.0.0'
     assert (tmp_path / '.disabled/fixture@0_9_0/__init__.py').read_text() == '0.9.0'
 
@@ -530,6 +518,7 @@ def test_enable_button_says_why_for_a_disabled_pack_that_the_registry_data_does_
     manager = disabled_fixture(core.UnifiedManager(), tmp_path, ['1.0.0'], in_registry_data=False)
 
     assert press_enable(core, manager, 'fixture') == "Failed to enable: 'fixture'"
+    assert press_enable.reserved == {}
     assert 'Specified inactive node not exists: fixture' in caplog.text
     assert (tmp_path / '.disabled/fixture@1_0_0/__init__.py').read_text() == '1.0.0'
     assert not (tmp_path / 'fixture').exists()
@@ -549,7 +538,7 @@ def test_install_without_version_when_the_newest_disabled_version_was_removed_af
         file.unlink()
     gone.rmdir()
 
-    result = asyncio.run(manager.install_by_id('fixture', instant_execution=True))
+    result = asyncio.run(manager.install_by_id('fixture'))
 
     restored = tmp_path / 'fixture/__init__.py'
     assert (result.result, result.action, result.msg and result.msg.replace(str(gone), '<folder>')) == done

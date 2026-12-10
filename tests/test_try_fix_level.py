@@ -13,13 +13,14 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
+from _install_flags_testutil import _import_real
 from legacy_html_testutil import PACKAGE
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
 NAMES = {"is_allowed_security_level", "TaskBatch", "finalize_temp_queue_batch", "queue_batch", "_queue_start",
-         "_fix_custom_node", "task_worker"}
+         "_fix_custom_node", "task_worker", "reservation_key", "get_reserved"}
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (PACKAGE / "js"))
 EXTENSION = "http://manager.test/extensions/comfyui-manager/"
 CONTENT_TYPES = {".js": "text/javascript", ".css": "text/css"}
@@ -41,25 +42,38 @@ ALLOWED = [(level, listener) for level in LEVELS for listener in LISTENERS if fi
 REFUSED = [(level, listener) for level in LEVELS for listener in LISTENERS if not fix_allowed(level, listener)]
 
 
-def legacy_server(security_level, listener, history):
-    fixed, sent = [], []
+@pytest.fixture
+def reservations(monkeypatch, tmp_path):
+    reserved_actions = _import_real("comfyui_manager.common.reserved_actions")
+    monkeypatch.setattr(reserved_actions.context, "manager_startup_script_path", str(tmp_path))
+    monkeypatch.setattr(reserved_actions.context, "manager_files_path", str(tmp_path))
+    monkeypatch.setattr(reserved_actions, "reserved", {})
+    monkeypatch.setattr(reserved_actions, "synced_file_state", None)
+    return reserved_actions
+
+
+def legacy_server(security_level, listener, history, reservations):
+    sent = []
 
     async def reload(mode):
         pass
 
+    def check_fix(node_name, version_spec):
+        return reservations.Plan('fix', {'id': node_name, 'version': version_spec})
+
     core = SimpleNamespace(
         get_config=lambda: {"security_level": security_level,
                             "network_mode": "personal_cloud" if listener == "personal_cloud" else "public"},
-        unified_manager=SimpleNamespace(reload=reload, unified_fix=lambda name, version: fixed.append(name) or SimpleNamespace(result=True)))
+        unified_manager=SimpleNamespace(reload=reload, cnr_map={}, check_fix=check_fix))
     update_check_done = threading.Event()
     update_check_done.set()
     namespace = {
         "web": web, "json": json, "os": os, "asyncio": asyncio, "threading": threading, "logging": logging,
-        "traceback": traceback, "routes": SimpleNamespace(post=lambda path: lambda handler: handler),
+        "traceback": traceback, "routes": SimpleNamespace(get=lambda path: lambda handler: handler, post=lambda path: lambda handler: handler),
         "manager_security": SimpleNamespace(reject_non_json_post=lambda request: None), "core": core,
         "is_local_mode": listener == "loopback", "context": SimpleNamespace(manager_batch_history_path=str(history)),
         "PromptServer": SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: sent.append(data))),
-        "temp_queue_batch": [], "task_batch_queue": deque(), "tasks_in_progress": set(),
+        "temp_queue_batch": [], "task_batch_queue": deque(), "tasks_in_progress": set(), "reserved_actions": reservations,
         "task_worker_lock": threading.Lock(), "task_worker_thread": None, "update_check_done": update_check_done,
         **{name: text for name, text in MESSAGES.items() if name.startswith("SECURITY_MESSAGE_")},
     }
@@ -76,28 +90,36 @@ def legacy_server(security_level, listener, history):
         namespace["task_worker_thread"].join(5)
         return json.loads(answer.text), list(sent)
 
-    return send, fixed
+    def reserved():
+        replies = []
+        route = threading.Thread(target=lambda: replies.append(asyncio.run(namespace["get_reserved"](None))))
+        route.start()
+        route.join()
+        return json.loads(replies[0].text)
+
+    send.reserved = reserved
+    return send, lambda: {key: action["kind"] for key, action in reservations.view().items()}
 
 
 @pytest.mark.parametrize("security_level, listener", ALLOWED)
-def test_try_fix_runs_at_a_level_that_allows_it(tmp_path, security_level, listener):
-    send, fixed = legacy_server(security_level, listener, tmp_path)
+def test_try_fix_is_reserved_at_a_level_that_allows_it(tmp_path, reservations, security_level, listener):
+    send, reserved = legacy_server(security_level, listener, tmp_path, reservations)
 
     answer, sent = send({"batch_id": "the batch", "fix": [dict(PACK, ui_id="the row")]})
 
     assert answer == {"failed": []}
-    assert fixed == ["comfyui-ollama"]
+    assert reserved() == {"comfyui-ollama": "fix"}
     assert [event["nodepack_result"] for event in sent if event["status"] == "batch-done"] == [{"the row": "success"}]
 
 
 @pytest.mark.parametrize("security_level, listener", REFUSED)
-def test_try_fix_at_a_level_that_does_not_allow_it_is_refused_and_not_queued(tmp_path, caplog, security_level, listener):
-    send, fixed = legacy_server(security_level, listener, tmp_path)
+def test_try_fix_at_a_level_that_does_not_allow_it_is_refused_and_not_queued(tmp_path, reservations, caplog, security_level, listener):
+    send, reserved = legacy_server(security_level, listener, tmp_path, reservations)
 
     answer, sent = send({"batch_id": "the batch", "fix": [dict(PACK, ui_id="the row")]})
 
     assert answer == {"failed": ["comfyui-ollama"]}
-    assert fixed == []
+    assert reserved() == {}
     assert [event["status"] for event in sent] == ["all-done"]
     assert caplog.messages == [MESSAGES["SECURITY_MESSAGE_HIGH_P"]]
 
@@ -108,6 +130,9 @@ SCRIPTS = {
             getNodeDefs = async () => ({});
             async fetchApi(path, options) {
                 const route = path.split('?')[0];
+                if(route == '/v2/manager/reserved') {
+                    return {status: 200, json: async () => await window.legacyReserved()};
+                }
                 if(route == '/v2/manager/queue/batch') {
                     const {answer, events} = await window.legacyServer(JSON.parse(options.body));
                     setTimeout(() => {
@@ -188,6 +213,7 @@ def try_fix(page, send):
         return {"answer": answer, "events": events}
 
     page.expose_function("legacyServer", serve)
+    page.expose_function("legacyReserved", send.reserved)
     page.evaluate("""async ({module, server}) => {
         window.server = server;
         const {app} = await import('/scripts/app.js');
@@ -204,28 +230,28 @@ def try_fix(page, send):
     page.wait_for_function("window.reported && manager.install_context === undefined")
     return page.evaluate("""() => ({
         box: (document.querySelector('.comfy-modal')?.textContent ?? '').split(/\\s+/).filter(Boolean).join(' '),
-        action: [...document.querySelectorAll('.cn-manager-grid .tg-body button, .cn-manager-grid .tg-body font')]
+        action: [...document.querySelectorAll('.cn-manager-grid .tg-body button, .cn-manager-grid .tg-body .cn-reserved')]
             .map((element) => element.textContent),
         restart: document.querySelector('.cn-manager-restart').checkVisibility(),
     })""")
 
 
-def test_try_fix_at_the_default_level_is_refused_without_asking_for_a_restart(page, tmp_path):
-    send, fixed = legacy_server("normal", "loopback", tmp_path)
+def test_try_fix_at_the_default_level_is_refused_without_asking_for_a_restart(page, tmp_path, reservations):
+    send, reserved = legacy_server("normal", "loopback", tmp_path, reservations)
 
     shown = try_fix(page, send)
 
     assert shown == {"box": "[Installation Errors] [FAIL] comfyui-ollama",
                      "action": ["IMPORT FAILED ↗", "Try fix", "Switch Ver", "Disable", "Uninstall"], "restart": False}
-    assert fixed == []
+    assert reserved() == {}
     assert page.errors == []
 
 
-def test_try_fix_at_a_level_that_allows_it_runs_and_asks_for_a_restart(page, tmp_path):
-    send, fixed = legacy_server("normal-", "loopback", tmp_path)
+def test_try_fix_at_a_level_that_allows_it_is_reserved_and_asks_for_a_restart(page, tmp_path, reservations):
+    send, reserved = legacy_server("normal-", "loopback", tmp_path, reservations)
 
     shown = try_fix(page, send)
 
-    assert shown == {"box": "", "action": ["IMPORT FAILED ↗", "Restart Required"], "restart": True}
-    assert fixed == ["comfyui-ollama"]
+    assert shown == {"box": "", "action": ["IMPORT FAILED ↗", "Fix reserved", "Cancel"], "restart": True}
+    assert reserved() == {"comfyui-ollama": "fix"}
     assert page.errors == []

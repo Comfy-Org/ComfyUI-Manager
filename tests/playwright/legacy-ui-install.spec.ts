@@ -2,81 +2,21 @@
  * E2E tests: UI-driven install/uninstall effect verification.
  *
  * Contract: LEGACY UI tests must drive the action via UI elements (no direct API calls).
- * Effect is observed through backend state (queue/status, installed list) and/or UI badges.
+ * Effect is observed through backend state (the reserved actions, the installed list) and/or UI badges.
  *
  * Requires ComfyUI running with --enable-manager-legacy-ui on PORT.
  * Test pack: ComfyUI_SigmoidOffsetScheduler (ltdrdata's test pack).
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { waitForComfyUI, openManagerMenu, clickMenuButton } from './helpers';
 
+const PACK_ID = 'ComfyUI_SigmoidOffsetScheduler';
 const PACK_CNR_ID = 'comfyui_sigmoidoffsetscheduler';
+const PACK_TITLE = 'Sigmoid Offset Scheduler';
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-async function waitForAllDone(page: import('@playwright/test').Page, timeoutMs = 90_000): Promise<void> {
-  // Three-phase polling with DETERMINISTIC baseline:
-  //   Phase 0 — snapshot baseline. To make the baseline deterministic across
-  //             runs (and immune to leaking history from prior tests in the
-  //             session), we FETCH the baseline immediately after the caller
-  //             has triggered the UI action. The caller is expected to have
-  //             called /v2/manager/queue/reset at the start of its test flow
-  //             so that done_count starts at 0 for this test's session.
-  //   Phase 1 — wait for task acceptance:
-  //             total_count > 0 OR is_processing=true OR done_count > baseline
-  //   Phase 2 — wait for drain (total_count === 0 && is_processing=false)
-  const deadline = Date.now() + timeoutMs;
-
-  // Phase 0: baseline. If fetch fails, treat as 0 but log so the test signal
-  // isn't silently degraded.
-  let baselineDone = 0;
-  const baselineResp = await page.request
-    .get('/v2/manager/queue/status')
-    .catch(() => null);
-  if (baselineResp && baselineResp.ok()) {
-    const baseline = await baselineResp.json();
-    baselineDone = baseline?.done_count ?? 0;
-  } else {
-    console.warn('[waitForAllDone] baseline fetch failed — treating as 0');
-  }
-
-  // Phase 1: task acceptance
-  const acceptDeadline = Math.min(Date.now() + 15_000, deadline);
-  let accepted = false;
-  while (Date.now() < acceptDeadline) {
-    const status = await page.request
-      .get('/v2/manager/queue/status')
-      .then((r) => r.json())
-      .catch(() => null);
-    if (
-      status &&
-      ((status.total_count ?? 0) > 0 ||
-        status.is_processing === true ||
-        (status.done_count ?? 0) > baselineDone)
-    ) {
-      accepted = true;
-      break;
-    }
-    await page.waitForTimeout(500);
-  }
-  if (!accepted) {
-    throw new Error('Queue never accepted the task (empty queue for 15s after UI action)');
-  }
-
-  // Phase 2: drain
-  while (Date.now() < deadline) {
-    const status = await page.request
-      .get('/v2/manager/queue/status')
-      .then((r) => r.json())
-      .catch(() => null);
-    if (status && status.is_processing === false && (status.total_count ?? 0) === 0) {
-      return;
-    }
-    await page.waitForTimeout(1_500);
-  }
-  throw new Error(`Queue did not drain within ${timeoutMs}ms`);
-}
-
-async function isPackInstalled(page: import('@playwright/test').Page): Promise<boolean> {
+async function isPackInstalled(page: Page): Promise<boolean> {
   const resp = await page.request.get('/v2/customnode/installed');
   if (!resp.ok()) return false;
   const data = await resp.json();
@@ -92,32 +32,88 @@ async function isPackInstalled(page: import('@playwright/test').Page): Promise<b
   return false;
 }
 
+async function reservedPacks(page: Page): Promise<Record<string, { kind: string; version: string | null }>> {
+  const resp = await page.request.get('/v2/manager/reserved');
+  expect(resp.ok(), `GET /v2/manager/reserved answered ${resp.status()}`).toBe(true);
+  return (await resp.json()).reserved;
+}
+
+async function cancelAllReservations(page: Page): Promise<void> {
+  for (const id of Object.keys(await reservedPacks(page))) {
+    await page.request.post('/v2/manager/reserved/cancel', {
+      data: JSON.stringify({ id }),
+      headers: JSON_HEADERS,
+    });
+  }
+  expect(await reservedPacks(page)).toEqual({});
+}
+
+async function restartServer(page: Page): Promise<void> {
+  const answers = async () => {
+    const resp = await page.request.get('/system_stats', { timeout: 5_000 }).catch(() => null);
+    return !!resp && resp.ok();
+  };
+  await page.request.post('/v2/manager/reboot', { headers: JSON_HEADERS, timeout: 10_000 }).catch(() => {});
+  await expect
+    .poll(answers, {
+      timeout: 60_000,
+      intervals: [500],
+      message: 'the server kept answering /system_stats — POST /v2/manager/reboot did not restart it',
+    })
+    .toBe(false);
+  await expect
+    .poll(answers, {
+      timeout: 240_000,
+      intervals: [2_000],
+      message: 'the restarted server never answered /system_stats again (it applies the reserved actions and boots twice)',
+    })
+    .toBe(true);
+  await page.goto('/');
+  await waitForComfyUI(page);
+}
+
+async function openGridAtPack(page: Page, filter: string): Promise<void> {
+  await openManagerMenu(page);
+  await clickMenuButton(page, 'Custom Nodes Manager');
+  await page.waitForSelector('#cn-manager-dialog', { timeout: 15_000 });
+  await expect(page.locator('.tg-body .tg-row').first()).toBeVisible({ timeout: 30_000 });
+
+  const filterSelect = page.locator('select.cn-manager-filter').first();
+  await expect(filterSelect).toBeVisible({ timeout: 5_000 });
+  await filterSelect.selectOption({ value: filter });
+
+  const searchInput = page
+    .locator('.cn-manager-keywords, input[type="search"], input[type="text"][placeholder*="earch"]')
+    .first();
+  await expect(searchInput).toBeVisible({ timeout: 5_000 });
+  await searchInput.fill(PACK_TITLE);
+  await expect
+    .poll(async () => page.locator('.tg-body .tg-row').count(), { timeout: 10_000 })
+    .toBeLessThanOrEqual(5);
+  await expect(page.locator('.tg-body .tg-row', { hasText: PACK_TITLE }).first()).toBeVisible({ timeout: 10_000 });
+}
+
 test.describe('UI-driven install/uninstall', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await waitForComfyUI(page);
+    await cancelAllReservations(page);
   });
 
-  test('LB1 Install button triggers install effect', async ({ page }) => {
-    // Reset queue at start for deterministic done_count baseline in waitForAllDone
-    await page.request.post('/v2/manager/queue/reset', { headers: { 'Content-Type': 'application/json' } });
+  test.afterEach(async ({ page }) => {
+    await cancelAllReservations(page);
+  });
 
-    // Precondition: pack must NOT be installed. If the seed pack is already
-    // installed (prior pytest runs, pre-seeded E2E environment), the
-    // "Not Installed" filter applied below would correctly exclude its row and
-    // `packRow.toBeVisible` would fail with "element(s) not found". Uninstall
-    // via API as test SETUP (not verification) — mirrors LB2's inverse pattern
-    // that API-installs if the pack is absent. queue/batch is used here (not
-    // queue/task) because queue/batch is the legacy manager_server endpoint
-    // for task enqueueing; queue/task is glob-only — under
-    // --enable-manager-legacy-ui (which this spec requires) POST /queue/task
-    // falls through to aiohttp's GET-only static catch-all and returns 405.
+  test('LB1 Install button reserves the install and Cancel takes it back', async ({ page }) => {
+    test.setTimeout(360_000);
+    await page.request.post('/v2/manager/queue/reset', { headers: JSON_HEADERS });
+
     if (await isPackInstalled(page)) {
       const queueResp = await page.request.post('/v2/manager/queue/batch', {
         data: JSON.stringify({
           batch_id: 'lb1-setup-uninstall',
           uninstall: [{
-            id: 'ComfyUI_SigmoidOffsetScheduler',
+            id: PACK_ID,
             ui_id: 'lb1-setup-uninstall',
             version: '1.0.1',
             selected_version: 'latest',
@@ -125,91 +121,75 @@ test.describe('UI-driven install/uninstall', () => {
             channel: 'default',
           }],
         }),
-        headers: { 'Content-Type': 'application/json' },
+        headers: JSON_HEADERS,
       });
       expect(queueResp.ok()).toBe(true);
-      await page.request.post('/v2/manager/queue/start', { headers: { 'Content-Type': 'application/json' } });
-      await waitForAllDone(page, 60_000);
-      // Hard fail if setup itself couldn't uninstall the pack
-      expect(await isPackInstalled(page)).toBe(false);
-    }
-
-    // UI flow: open Manager → Custom Nodes Manager
-    await openManagerMenu(page);
-    await clickMenuButton(page, 'Custom Nodes Manager');
-    await page.waitForSelector('#cn-manager-dialog', { timeout: 15_000 });
-
-    // Wait for grid to populate before applying filter (avoids race on empty grid)
-    await expect(page.locator('.tg-body .tg-row').first()).toBeVisible({ timeout: 30_000 });
-
-    // Filter to Not Installed to make install buttons visible. The grid
-    // renders only the rows in view, so their number does not tell whether
-    // the filter was applied; the search below waits for its own result.
-    const filterSelect = page.locator('select.cn-manager-filter').first();
-    if (await filterSelect.isVisible().catch(() => false)) {
-      await filterSelect.selectOption({ value: 'not-installed' });
-    }
-
-    // Search for the specific test pack. Wait for search to narrow results.
-    // Search matches title/author/description per custom-nodes-manager.js:605
-    // (NOT id). The pack's title is "ComfyUI Sigmoid Offset Scheduler" (with
-    // spaces), so "SigmoidOffsetScheduler" (no spaces) would miss — use
-    // "Sigmoid Offset Scheduler" to match the title substring.
-    const searchInput = page
-      .locator('.cn-manager-keywords, input[type="search"], input[type="text"][placeholder*="earch"]')
-      .first();
-    if (await searchInput.isVisible().catch(() => false)) {
-      await searchInput.fill('Sigmoid Offset Scheduler');
-      // Wait for search to settle — row count stabilizes
+      await page.request.post('/v2/manager/queue/start', { headers: JSON_HEADERS });
       await expect
-        .poll(async () => page.locator('.tg-body .tg-row').count(), { timeout: 10_000 })
-        .toBeLessThanOrEqual(5);
+        .poll(async () => (await reservedPacks(page))[PACK_CNR_ID]?.kind, { timeout: 60_000 })
+        .toBe('uninstall');
+      await restartServer(page);
+      expect(
+        await isPackInstalled(page),
+        'setup: the start did not uninstall the pack, so the Install row cannot be reached — ' +
+        'check the reserved-actions result in user/__manager/reserved-actions-result.json',
+      ).toBe(false);
     }
 
-    // Scope button to the row containing the pack name (not arbitrary first row).
-    // Row DOM renders the title column, which reads "ComfyUI Sigmoid Offset
-    // Scheduler" — match the substring that appears there, not the id.
-    // TurboGrid splits each logical row into TWO DOM .tg-row elements (left
-    // frozen-column pane with the title + right scrollable-column pane with
-    // Version/Action/etc.). The Install button lives in the right pane, so
-    // filtering by title-text picks the left pane which has no Install button.
-    // Use `.tg-body` scope + `button[mode="install"]` directly, then assert
-    // only one such button exists (single search result narrows to 1 row).
-    const packRow = page.locator('.tg-body .tg-row', { hasText: 'Sigmoid Offset Scheduler' }).first();
-    await expect(packRow).toBeVisible({ timeout: 10_000 });
-    const installBtn = page.locator('.tg-body button[mode="install"]').first();
-    // Hard fail if the Install button isn't visible in the filtered result
-    await expect(installBtn).toBeVisible({ timeout: 5_000 });
+    await openGridAtPack(page, 'not-installed');
+    const installButtons = page.locator('.tg-body button[mode="install"]');
+    const installCountBefore = await installButtons.count();
+    expect(installCountBefore, 'no Install button in the filtered result').toBeGreaterThan(0);
 
-    await installBtn.click();
+    await installButtons.first().click();
     // Version selector dialog appears
     const selectBtn = page.locator('.comfy-modal button:has-text("Select")').first();
     await selectBtn.waitFor({ timeout: 10_000 });
     await selectBtn.click();
 
-    // Effect verification: wait for queue to drain then check installed state
-    await waitForAllDone(page, 120_000);
-    const installed = await isPackInstalled(page);
-    expect(installed).toBe(true);
+    await expect
+      .poll(async () => (await reservedPacks(page))[PACK_CNR_ID]?.kind, { timeout: 120_000 })
+      .toBe('install');
+
+    const reservedCell = page.locator('.tg-body .cn-reserved');
+    await expect(reservedCell).toHaveText('Install reserved', { timeout: 30_000 });
+    await expect(page.locator('.tg-body .cn-btn-cancel')).toHaveCount(1);
+    await expect(installButtons).toHaveCount(installCountBefore - 1);
+    const restartButton = page.locator('#cn-manager-dialog .cn-manager-restart').last();
+    await expect(restartButton).toBeVisible();
+    await expect(page.locator('#cn-manager-dialog .cn-manager-reserved').last()).toHaveText('The actions are reserved. Restart ComfyUI to carry them out, then refresh the browser.');
+    await expect(page.locator('#cn-manager-dialog .cn-manager-message').last()).toHaveText('');
+
+    const reserved = await reservedPacks(page);
+    expect(Object.keys(reserved)).toEqual([PACK_CNR_ID]);
+    expect(reserved[PACK_CNR_ID].kind).toBe('install');
+    expect(typeof reserved[PACK_CNR_ID].version).toBe('string');
+    expect(await isPackInstalled(page)).toBe(false);
+
+    await page.reload();
+    await waitForComfyUI(page);
+    await openGridAtPack(page, 'not-installed');
+    await expect(page.locator('#cn-manager-dialog .cn-manager-restart').last()).toBeVisible();
+    await expect(page.locator('.tg-body .cn-reserved')).toHaveText('Install reserved');
+
+    await page.locator('.tg-body .cn-btn-cancel').click();
+    await expect(page.locator('.tg-body .cn-reserved')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator('.tg-body button[mode="install"]')).toHaveCount(installCountBefore);
+    await expect(page.locator('#cn-manager-dialog .cn-manager-restart').last()).toBeHidden();
+    await expect(page.locator('#cn-manager-dialog .cn-manager-reserved').last()).toHaveText('');
+    expect(await reservedPacks(page)).toEqual({});
   });
 
-  test('LB2 Uninstall button triggers uninstall effect', async ({ page }) => {
-    // Reset queue at start for deterministic done_count baseline in waitForAllDone
-    await page.request.post('/v2/manager/queue/reset', { headers: { 'Content-Type': 'application/json' } });
+  test('LB2 Uninstall button reserves the uninstall and deletes nothing', async ({ page }) => {
+    test.setTimeout(420_000);
+    await page.request.post('/v2/manager/queue/reset', { headers: JSON_HEADERS });
 
-    // Precondition: pack must be installed. Install via API as test SETUP
-    // (not verification). This makes LB2 independent of LB1 — hard-failing
-    // on a UI bug rather than skipping on a missing precondition. queue/batch
-    // is the legacy manager_server endpoint (see LB1 comment above); install
-    // is async, so waitForAllDone is still required after queue/start.
-    const preinstalled = await isPackInstalled(page);
-    if (!preinstalled) {
-      await page.request.post('/v2/manager/queue/reset', { headers: { 'Content-Type': 'application/json' } });
+    if (!(await isPackInstalled(page))) {
       const queueResp = await page.request.post('/v2/manager/queue/batch', {
         data: JSON.stringify({
           batch_id: 'lb2-setup-install',
           install: [{
-            id: 'ComfyUI_SigmoidOffsetScheduler',
+            id: PACK_ID,
             ui_id: 'lb2-setup-install',
             version: '1.0.1',
             selected_version: 'latest',
@@ -217,56 +197,24 @@ test.describe('UI-driven install/uninstall', () => {
             channel: 'default',
           }],
         }),
-        headers: { 'Content-Type': 'application/json' },
+        headers: JSON_HEADERS,
       });
       expect(queueResp.ok()).toBe(true);
-      const queueBody = await queueResp.json();
-      expect(queueBody.failed ?? []).toEqual([]);
-      await page.request.post('/v2/manager/queue/start', { headers: { 'Content-Type': 'application/json' } });
-      // Poll the terminal state directly: isPackInstalled returning true is
-      // the unambiguous success signal. Using waitForAllDone here is racy —
-      // fast-path installs (pack already on disk / cached CNR artifacts) can
-      // complete before waitForAllDone's Phase 0 baseline fetch runs, leaving
-      // Phase 1 unable to distinguish "already done" from "never queued".
-      // Polling isPackInstalled avoids that ambiguity entirely.
-      await expect.poll(() => isPackInstalled(page), { timeout: 120_000 }).toBe(true);
-    }
-
-    await openManagerMenu(page);
-    await clickMenuButton(page, 'Custom Nodes Manager');
-    await page.waitForSelector('#cn-manager-dialog', { timeout: 15_000 });
-
-    await expect(page.locator('.tg-body .tg-row').first()).toBeVisible({ timeout: 30_000 });
-    const initialRowCount = await page.locator('.tg-body .tg-row').count();
-
-    // Filter to Installed to make Uninstall buttons visible
-    const filterSelect = page.locator('select.cn-manager-filter').first();
-    if (await filterSelect.isVisible().catch(() => false)) {
-      await filterSelect.selectOption({ label: 'Installed' });
+      expect((await queueResp.json()).failed ?? []).toEqual([]);
+      await page.request.post('/v2/manager/queue/start', { headers: JSON_HEADERS });
       await expect
-        .poll(async () => page.locator('.tg-body .tg-row').count(), { timeout: 10_000 })
-        .not.toBe(initialRowCount);
+        .poll(async () => (await reservedPacks(page))[PACK_CNR_ID]?.kind, { timeout: 120_000 })
+        .toBe('install');
+      await restartServer(page);
+      expect(
+        await isPackInstalled(page),
+        'setup: the start did not install the reserved pack — check ' +
+        'user/__manager/reserved-actions-result.json and the server log',
+      ).toBe(true);
+      expect(await reservedPacks(page)).toEqual({});
     }
 
-    // Search matches title/author/description per custom-nodes-manager.js:605
-    // (NOT id). Pack title is "ComfyUI Sigmoid Offset Scheduler" (spaces) —
-    // use the space-separated form to match (WI-CC pattern).
-    const searchInput = page
-      .locator('.cn-manager-keywords, input[type="search"], input[type="text"][placeholder*="earch"]')
-      .first();
-    if (await searchInput.isVisible().catch(() => false)) {
-      await searchInput.fill('Sigmoid Offset Scheduler');
-      await expect
-        .poll(async () => page.locator('.tg-body .tg-row').count(), { timeout: 10_000 })
-        .toBeLessThanOrEqual(5);
-    }
-
-    // Scope packRow visibility to the specific pack title, but the Uninstall
-    // button lives in the right-pane .tg-row (TurboGrid dual-pane rendering),
-    // which is NOT a child of the title-bearing left-pane row. Scope the
-    // button lookup to the grid body + search-narrowed result set (WI-CC pattern).
-    const packRow = page.locator('.tg-body .tg-row', { hasText: 'Sigmoid Offset Scheduler' }).first();
-    await expect(packRow).toBeVisible({ timeout: 10_000 });
+    await openGridAtPack(page, 'installed');
     const uninstallBtn = page.locator('.tg-body button[mode="uninstall"]').first();
     await expect(uninstallBtn).toBeVisible({ timeout: 5_000 });
 
@@ -283,9 +231,14 @@ test.describe('UI-driven install/uninstall', () => {
       await confirmBtn.click();
     }
 
-    // Poll isPackInstalled directly — the uninstall queue drains fast enough
-    // that waitForAllDone's Phase 0/1 baseline-vs-done race can miss
-    // acceptance. isPackInstalled==false is the unambiguous terminal signal.
-    await expect.poll(() => isPackInstalled(page), { timeout: 60_000 }).toBe(false);
+    await expect
+      .poll(async () => (await reservedPacks(page))[PACK_CNR_ID]?.kind, { timeout: 120_000 })
+      .toBe('uninstall');
+
+    await expect(page.locator('.tg-body .cn-reserved')).toHaveText('Uninstall reserved', { timeout: 30_000 });
+    await expect(page.locator('.tg-body .cn-btn-cancel')).toHaveCount(1);
+    await expect(page.locator('#cn-manager-dialog .cn-manager-restart').last()).toBeVisible();
+    expect(await reservedPacks(page)).toEqual({ [PACK_CNR_ID]: { kind: 'uninstall', version: null } });
+    expect(await isPackInstalled(page)).toBe(true);
   });
 });

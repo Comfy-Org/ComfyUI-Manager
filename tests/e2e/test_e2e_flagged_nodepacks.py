@@ -4,7 +4,6 @@ Run with E2E_ROOT pointing to the existing ComfyUI + venv fixture. Each server
 uses an isolated base directory; no installed nodes or user config are changed.
 """
 
-import ast
 import configparser
 import io
 import json
@@ -231,6 +230,28 @@ def install(server, node, version, operation='install', *, repository='https://e
     pytest.fail('Install did not complete:\n' + (server.root / 'server.log').read_text()[-6000:])
 
 
+def reserved(server):
+    response = requests.get(server.base + '/v2/manager/reserved', timeout=10)
+    response.raise_for_status()
+    return response.json()
+
+
+def reservation_file(root):
+    return root / 'user/__manager/startup-scripts/reserved-actions.json'
+
+
+def cli_install(root, node, version, registry):
+    env = prepare_environment(root, False, 'normal', registry)
+    result = subprocess.run([str(E2E_ROOT / 'venv/bin/python'), '-m', 'cm_cli', 'install', f'{node}@{version}',
+                             '--mode', 'cache', '--user-directory', str(root / 'user')],
+                            env=env, cwd=E2E_ROOT / 'comfyui', capture_output=True, text=True, timeout=60)
+    output = result.stdout + result.stderr
+    marker = root / 'custom_nodes' / node / 'installed.txt'
+    assert result.returncode == 0, output
+    assert marker.read_text() == version, output
+    return marker
+
+
 @pytest.mark.parametrize('command', ['save-snapshot', 'restore-snapshot'])
 def test_cli_does_not_create_server_whitelist(tmp_path, command):
     base = tmp_path / 'cli-base'
@@ -301,11 +322,13 @@ def test_install_policy(comfy_server, node, version):
     allowed = not strong and node != 'fixture-banned' and (
         not flagged or server.override or server.listen == '127.0.0.1')
     marker = server.root / 'custom_nodes' / node / 'installed.txt'
-    assert marker.exists() is allowed, (result, (server.root / 'server.log').read_text()[-6000:])
+    assert not marker.exists(), (result, (server.root / 'server.log').read_text()[-6000:])
     assert sum('/install' in call for call in calls) == (0 if strong else 1), calls
-    assert any(call.startswith('/zip/') for call in calls) is allowed, calls
+    assert not any(call.startswith('/zip/') for call in calls), calls
+    assert (node in reserved(server)['reserved']) is allowed, reserved(server)
     if allowed:
-        assert marker.read_text() == ('2.0.0' if version == 'latest' else version)
+        assert reserved(server)['reserved'][node] == {
+            'kind': 'install', 'version': '2.0.0' if version == 'latest' else version}
         if server.tree == 'legacy':
             assert list(result['nodepack_result'].values()) == ['success'], result
         else:
@@ -333,14 +356,15 @@ def test_whitelist_install_policy(tmp_path, registry, tree):
             result = install(server, node, version)
             allowed = expected_error is None
             marker = tmp_path / 'custom_nodes' / node / 'installed.txt'
-            assert marker.exists() is allowed, (result, log_path.read_text()[log_before:])
+            assert not marker.exists(), (result, log_path.read_text()[log_before:])
             calls = registry.calls[before:]
-            assert any(call.startswith('/zip/') for call in calls) is allowed
+            assert not any(call.startswith('/zip/') for call in calls)
             assert sum('/install' in call for call in calls) == 1, calls
             assert ('permitted by nodepack whitelist' in log_path.read_text()[log_before:]) is allowed
             assert 'permitted by nodepack whitelist' not in json.dumps(result)
+            assert (node in reserved(server)['reserved']) is allowed, reserved(server)
             if allowed:
-                assert marker.read_text() == version
+                assert reserved(server)['reserved'][node] == {'kind': 'install', 'version': version}
                 if tree == 'legacy':
                     assert list(result['nodepack_result'].values()) == ['success'], result
                 else:
@@ -356,6 +380,7 @@ def test_whitelist_install_policy(tmp_path, registry, tree):
         before = len(registry.calls)
         result = install(server, 'fixture-switch', '2.0.0')
         assert not (tmp_path / 'custom_nodes/fixture-switch').exists(), result
+        assert 'fixture-switch' not in reserved(server)['reserved']
         calls = registry.calls[before:]
         assert sum('/install' in call for call in calls) == 1, calls
         assert not any(call.startswith('/zip/') for call in calls), calls
@@ -376,6 +401,7 @@ def test_whitelist_does_not_override_strong_security(tmp_path, registry, tree):
             assert result['history']['result'] == 'failed', result
         assert 'normal or below' in log_path.read_text()[log_before:]
         assert not (tmp_path / 'custom_nodes/fixture-flagged').exists()
+        assert reserved(server)['reserved'] == {}
         assert not any('/install' in call or call.startswith('/zip/') for call in registry.calls[before:])
 
 
@@ -383,24 +409,26 @@ def test_whitelist_does_not_override_strong_security(tmp_path, registry, tree):
 @pytest.mark.parametrize('keep_listed', [False, True])
 def test_restart_rechecks_whitelist(tmp_path, registry, tree, keep_listed):
     whitelist = tmp_path / 'user/__manager/nodepack-whitelist.list'
-    marker = tmp_path / 'custom_nodes/fixture-switch/installed.txt'
+    marker = cli_install(tmp_path, 'fixture-switch', '1.0.0', registry)
     with running_server(tmp_path, tree, '0.0.0.0', False, 'normal', registry) as server:
         whitelist.write_text('Fixture-Switch\n')
-        install(server, 'fixture-switch', '1.0.0')
         install(server, 'fixture-switch', '2.0.0')
-        reserved = tmp_path / 'user/__manager/startup-scripts/install-scripts.txt'
-        assert 'NodeVersionStatusFlagged' in reserved.read_text()
+        assert reserved(server)['reserved'] == {'fixture-switch': {'kind': 'install', 'version': '2.0.0'}}
         assert marker.read_text() == '1.0.0'
 
     if not keep_listed:
         whitelist.write_text('fixture-other\n')
     before = len(registry.calls)
-    with running_server(tmp_path, tree, '0.0.0.0', False, 'normal', registry):
+    with running_server(tmp_path, tree, '0.0.0.0', False, 'normal', registry) as server:
         assert whitelist.read_text() == ('Fixture-Switch\n' if keep_listed else 'fixture-other\n')
         calls = registry.calls[before:]
-        assert not any('/install' in call for call in calls), calls
+        assert sum('/install' in call for call in calls) == 1, calls
         assert any(call.startswith('/zip/') for call in calls) is keep_listed, calls
         assert marker.read_text() == ('2.0.0' if keep_listed else '1.0.0')
+        assert not reservation_file(tmp_path).exists()
+        applied = reserved(server)
+        assert applied['reserved'] == {}
+        assert applied['last_result']['fixture-switch']['status'] == ('success' if keep_listed else 'error'), applied
 
 
 @pytest.mark.parametrize('tree', ['legacy', 'glob'])
@@ -432,32 +460,32 @@ def test_scheduled_snapshot_uses_whitelist(tmp_path, registry, tree):
         assert {call for call in calls if call.startswith('/zip/')} == {'/zip/fixture-flagged/2.0.0'}
 
 
-@pytest.mark.parametrize('operation', ['install', 'update'])
-def test_flagged_transition_preserves_active_version(comfy_server, operation):
-    server = comfy_server
-    if server.security == 'strong':
-        pytest.skip('No installed version in strong mode')
-    # Keep this state separate from test_install_policy, regardless of test order.
-    node = 'fixture-switch' if operation == 'install' else 'fixture-update'
-    marker = server.root / 'custom_nodes' / node / 'installed.txt'
-    install(server, node, '1.0.0')
-    log_before = len((server.root / 'server.log').read_text())
-    before = len(server.registry.calls)
-    result = install(server, node, '2.0.0', operation)
-    calls = server.registry.calls[before:]
-    assert sum('/install' in call for call in calls) == 1
-    assert not any(call.startswith('/zip/') for call in calls)
-    assert marker.read_text() == '1.0.0'
-    reserved = server.root / 'user/__manager/startup-scripts/install-scripts.txt'
-    if server.override or server.listen == '127.0.0.1':
-        assert '#LAZY-CNR-SWITCH-SCRIPT' in reserved.read_text()
-        if server.tree == 'legacy':
-            assert list(result['nodepack_result'].values()) == ['success'], result
-        else:
-            assert result['history']['result'] == 'success', result
-    else:
-        assert not reserved.exists()
-        assert_flagged_denial(result, (server.root / 'server.log').read_text()[log_before:])
+@pytest.mark.parametrize('tree', ['legacy', 'glob'])
+@pytest.mark.parametrize('listen,override,allowed', [('0.0.0.0', False, False), ('0.0.0.0', True, True), ('127.0.0.1', False, True)])
+def test_flagged_transition_preserves_active_version(tmp_path, registry, tree, listen, override, allowed):
+    markers = {node: cli_install(tmp_path, node, '1.0.0', registry)
+               for node in ('fixture-switch', 'fixture-update')}
+    with running_server(tmp_path, tree, listen, override, 'normal', registry) as server:
+        for node, operation in (('fixture-switch', 'install'), ('fixture-update', 'update')):
+            log_before = len((server.root / 'server.log').read_text())
+            before = len(server.registry.calls)
+
+            result = install(server, node, '2.0.0', operation)
+
+            calls = server.registry.calls[before:]
+            assert sum('/install' in call for call in calls) == 1, calls
+            assert not any(call.startswith('/zip/') for call in calls), calls
+            assert markers[node].read_text() == '1.0.0'
+            assert not (server.root / 'user/__manager/startup-scripts/install-scripts.txt').exists()
+            if allowed:
+                assert reserved(server)['reserved'][node]['kind'] == operation, reserved(server)
+                if server.tree == 'legacy':
+                    assert list(result['nodepack_result'].values()) == ['success'], result
+                else:
+                    assert result['history']['result'] == 'success', result
+            else:
+                assert node not in reserved(server)['reserved'], reserved(server)
+                assert_flagged_denial(result, (server.root / 'server.log').read_text()[log_before:])
 
 
 @pytest.mark.parametrize('listen,override', [
@@ -466,32 +494,43 @@ def test_flagged_transition_preserves_active_version(comfy_server, operation):
 @pytest.mark.parametrize('version', ['1.0.0', '2.0.0'])
 def test_legacy_reinstall_preserves_denied_pack_and_runs_allowed_script(
         tmp_path, registry, listen, override, version):
+    node = 'fixture-reinstall'
+    marker = cli_install(tmp_path, node, '1.0.0', registry)
+    original = (marker.read_bytes(), marker.stat().st_mtime_ns)
+    stale = marker.parent / 'stale.txt'
+    stale.write_text('removed only by an allowed reinstall')
+    allowed = version == '1.0.0' or override or listen == '127.0.0.1'
     with running_server(tmp_path, 'legacy', listen, override, 'normal', registry) as server:
-        node = 'fixture-reinstall'
-        install(server, node, '1.0.0')
-        marker = tmp_path / 'custom_nodes' / node / 'installed.txt'
-        assert marker.read_text() == '1.0.0'
-        original = (marker.read_bytes(), marker.stat().st_mtime_ns)
-        stale = marker.parent / 'stale.txt'
-        stale.write_text('removed only by an allowed reinstall')
         before = len(registry.calls)
         log_before = len((server.root / 'server.log').read_text())
 
         result = install(server, node, version, 'reinstall')
 
         calls = registry.calls[before:]
-        allowed = version == '1.0.0' or override or listen == '127.0.0.1'
         assert sum('/install' in call for call in calls) == 1, calls
-        assert any(call.startswith('/zip/') for call in calls) is allowed, calls
+        assert not any(call.startswith('/zip/') for call in calls), calls
+        assert (marker.read_bytes(), marker.stat().st_mtime_ns) == original
+        assert stale.exists()
         if allowed:
             assert list(result['nodepack_result'].values()) == ['success'], result
-            assert marker.read_text() == version, result
-            assert not stale.exists()
+            assert reserved(server)['reserved'] == {node: {'kind': 'reinstall', 'version': version}}
         else:
             assert_flagged_denial(result, (server.root / 'server.log').read_text()[log_before:])
-            assert marker.exists(), 'Rejected reinstall removed the existing pack'
-            assert (marker.read_bytes(), marker.stat().st_mtime_ns) == original
-            assert stale.exists()
+            assert reserved(server)['reserved'] == {}
+            assert not reservation_file(tmp_path).exists()
+
+    if not allowed:
+        return
+
+    before = len(registry.calls)
+    with running_server(tmp_path, 'legacy', listen, override, 'normal', registry) as server:
+        assert {call for call in registry.calls[before:] if call.startswith('/zip/')} == {f'/zip/{node}/{version}'}
+        assert marker.read_text() == version
+        assert not stale.exists(), 'The reinstall of the start kept a stale file'
+        applied = reserved(server)
+        assert applied['reserved'] == {}
+        assert applied['last_result'][node]['kind'] == 'reinstall', applied
+        assert applied['last_result'][node]['status'] == 'success', applied
 
 
 def test_nonlocal_override_does_not_allow_nightly(comfy_server):
@@ -515,6 +554,7 @@ def test_nonlocal_override_does_not_allow_nightly(comfy_server):
                        else 'network_mode must be set to `personal_cloud`')
     assert expected_reason in log_path.read_text()[log_before:], result
     assert not (server.root / 'custom_nodes/fixture-nightly').exists()
+    assert 'fixture-nightly' not in reserved(server)['reserved']
     assert not any('/install' in call or call.startswith('/zip/')
                    for call in server.registry.calls[before:])
 
@@ -526,23 +566,15 @@ def test_nonlocal_override_does_not_allow_nightly(comfy_server):
     ('127.0.0.1', False, '127.0.0.1', False, True),
     ('0.0.0.0', True, '0.0.0.0', True, True),
 ])
-@pytest.mark.parametrize('stored_status', [True, False])
-def test_restart_applies_current_policy_without_registry_query(
-        tree, listen, override, restart_listen, restart_override, allowed, stored_status, tmp_path, registry):
+def test_restart_applies_current_policy(
+        tree, listen, override, restart_listen, restart_override, allowed, tmp_path, registry):
+    marker = cli_install(tmp_path, 'fixture-active', '1.0.0', registry)
     with running_server(tmp_path, tree, listen, override, 'normal', registry) as server:
-        marker = server.root / 'custom_nodes/fixture-active/installed.txt'
-        install(server, 'fixture-active', '1.0.0')
-        reserved = server.root / 'user/__manager/startup-scripts/install-scripts.txt'
         install(server, 'fixture-active', '2.0.0')
-        assert 'NodeVersionStatusFlagged' in reserved.read_text()
+        assert reserved(server)['reserved'] == {'fixture-active': {'kind': 'install', 'version': '2.0.0'}}
         original_marker = (marker.read_bytes(), marker.stat().st_mtime_ns)
         server.process.terminate()
         server.process.wait(timeout=10)
-        if not stored_status:
-            record = ast.literal_eval(reserved.read_text().strip())
-            assert record[1] == '#LAZY-CNR-SWITCH-SCRIPT'
-            assert len(record) == 9
-            reserved.write_text(repr(record[:8]) + '\n')
 
         config_path = server.root / 'user/__manager/config.ini'
         config = configparser.ConfigParser()
@@ -570,16 +602,13 @@ def test_restart_applies_current_policy_without_registry_query(
                 else:
                     pytest.fail(log_path.read_text()[-6000:])
                 calls = server.registry.calls[before:]
-                assert not any('/install' in call for call in calls), calls
+                assert sum('/install' in call for call in calls) == 1, calls
                 assert any(call.startswith('/zip/') for call in calls) is allowed, calls
+                assert not reservation_file(server.root).exists()
                 if allowed:
                     assert marker.read_text() == '2.0.0', log_path.read_text()[-6000:]
                 else:
-                    if stored_status:
-                        assert_terminal_guidance(log_path.read_text())
-                    else:
-                        assert 'stored Registry status is missing' in log_path.read_text()
-                        assert 'Request the installation again' in log_path.read_text()
+                    assert_terminal_guidance(log_path.read_text())
                     assert (marker.read_bytes(), marker.stat().st_mtime_ns) == original_marker
             finally:
                 process.terminate()
@@ -630,11 +659,10 @@ def test_scheduled_snapshot_restores_through_server_restart(
     installed = tmp_path / 'custom_nodes/fixture-snapshot'
     marker = installed / 'installed.txt'
     reservation = tmp_path / 'user/__manager/startup-scripts/restore-snapshot.json'
+    if existing:
+        original = (cli_install(tmp_path, 'fixture-snapshot', '1.0.0', registry).read_bytes(),
+                    marker.stat().st_mtime_ns)
     with running_server(tmp_path, tree, '127.0.0.1', False, 'normal-', registry) as server:
-        if existing:
-            install(server, 'fixture-snapshot', '1.0.0')
-            assert marker.read_text() == '1.0.0'
-            original = (marker.read_bytes(), marker.stat().st_mtime_ns)
         snapshot = tmp_path / 'user/__manager/snapshots/flagged-policy.json'
         snapshot.write_text(json.dumps({'cnr_custom_nodes': {'fixture-snapshot': version},
                                         'git_custom_nodes': {}, 'file_custom_nodes': []}))

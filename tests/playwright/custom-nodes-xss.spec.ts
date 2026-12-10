@@ -38,7 +38,7 @@ import {
   waitForComfyUI,
   openManagerMenu,
   openCustomNodesManager,
-  routeNodeList,
+  routeNodeListWithNoReservations,
   routeMappings,
   makePack,
   expectInert,
@@ -76,7 +76,7 @@ test.describe('grid render sinks', () => {
     // design and fail by construction, on a wire form the live server cannot
     // emit; what this row asserts is that the form it DOES emit stays inert
     // once the client renders it.
-    await routeNodeList(page, {
+    await routeNodeListWithNoReservations(page, {
       hostile: makePack('hostile', { title: serverSanitizeTag(XSS_PAYLOAD) }),
     });
     await openManagerMenu(page);
@@ -103,7 +103,7 @@ test.describe('grid render sinks', () => {
       // The four fields that carry the no-user-action property: served
       // unsanitized AND in always-visible columns, so opening the manager is
       // the whole exploit.
-      await routeNodeList(page, {
+      await routeNodeListWithNoReservations(page, {
         p1: makePack('p1', { version: XSS_PAYLOAD, cnr_latest: XSS_PAYLOAD }),
         p2: makePack('p2', { author: XSS_PAYLOAD }),
         // `stars` must be a NON-number to reach the raw fall-through
@@ -165,7 +165,7 @@ test.describe('grid render sinks', () => {
       'in comfyui_manager/common/manager_util.py still escapes < and >.',
     ).not.toBe(AUTHORED);
 
-    await routeNodeList(page, { legit: makePack('legit', { title: ON_THE_WIRE }) });
+    await routeNodeListWithNoReservations(page, { legit: makePack('legit', { title: ON_THE_WIRE }) });
     await openManagerMenu(page);
     await openCustomNodesManager(page);
 
@@ -198,7 +198,7 @@ test.describe('grid render sinks', () => {
     delete (bare as Record<string, unknown>).title;
     delete (bare as Record<string, unknown>).version;
     delete (bare as Record<string, unknown>).author;
-    await routeNodeList(page, { bare });
+    await routeNodeListWithNoReservations(page, { bare });
     await openManagerMenu(page);
     await openCustomNodesManager(page);
 
@@ -216,7 +216,7 @@ test.describe('grid render sinks', () => {
     // guards the ESCAPING, not the defect — it is expected to pass both before
     // and after, and must never be forced to fail.
     const composed = serverPopulateMarkdown({ description: 'See [a/the docs](https://example.com/x) for **details**' }).description;
-    await routeNodeList(page, { doc: makePack('doc', { description: composed }) });
+    await routeNodeListWithNoReservations(page, { doc: makePack('doc', { description: composed }) });
     await openManagerMenu(page);
     await openCustomNodesManager(page);
 
@@ -247,7 +247,7 @@ test.describe('URL / scheme sink', () => {
     // Asserted on the href PROPERTY, not on rendered text: the
     // rendered label is the pack title and would look perfectly innocent while
     // the anchor still carries a javascript: target.
-    await routeNodeList(page, {
+    await routeNodeListWithNoReservations(page, {
       evil: makePack('evil', {
         repository: 'javascript:window.__xss_fired=1',
         reference: 'javascript:window.__xss_fired=1',
@@ -313,7 +313,7 @@ test.describe('flyover sinks', () => {
   test('flyover pack title renders inert through the server escape', async ({ page }) => {
     // Same contract as the grid title row: `title` is server-escaped, the
     // client renders it as-is, so the fixture must be the WIRE form.
-    await routeNodeList(page, { h: makePack('h', { title: serverSanitizeTag(XSS_PAYLOAD) }) });
+    await routeNodeListWithNoReservations(page, { h: makePack('h', { title: serverSanitizeTag(XSS_PAYLOAD) }) });
     await routeMappings(page, {
       'https://github.com/example/h': [['NodeA'], { title_aux: 'h' }],
     });
@@ -328,7 +328,7 @@ test.describe('flyover sinks', () => {
     // `/v2/customnode/getmappings` performs NO sanitization —
     // `populate_markdown` is never called on that route — so
     // this node name is genuinely RAW, not defence-in-depth.
-    await routeNodeList(page, { h: makePack('h') });
+    await routeNodeListWithNoReservations(page, { h: makePack('h') });
     await routeMappings(page, {
       'https://github.com/example/h': [[XSS_PAYLOAD], { title_aux: 'h' }],
     });
@@ -342,7 +342,7 @@ test.describe('flyover sinks', () => {
   test('node preview renders the node definition inert (LIVE, hover-gated)', async ({ page }) => {
     // The preview is built from ComfyUI's node definitions (/object_info),
     // which Manager's server never touches, so every field is RAW.
-    await routeNodeList(page, { h: makePack('h') });
+    await routeNodeListWithNoReservations(page, { h: makePack('h') });
     await routeMappings(page, {
       'https://github.com/example/h': [['NodeA'], { title_aux: 'h' }],
     });
@@ -399,7 +399,7 @@ test.describe('selection bar', () => {
   for (const state of ['not-a-known-install-group', 'constructor', '__proto__']) {
     test(`an unrecognised pack state still renders the selection bar: ${state}`, async ({ page }) => {
       const errors = trackPageErrors(page);
-      await routeNodeList(page, { odd: makePack('odd', { state }) });
+      await routeNodeListWithNoReservations(page, { odd: makePack('odd', { state }) });
       await openManagerMenu(page);
       await openCustomNodesManager(page);
 
@@ -429,7 +429,7 @@ test.describe('install status sink', () => {
     test(`server title remains readable and inert: ${source}`, async ({ page }) => {
       await page.goto('/');
       await waitForComfyUI(page);
-      await routeNodeList(page, { victim: makePack('victim', {
+      await routeNodeListWithNoReservations(page, { victim: makePack('victim', {
         title: serverSanitizeTag(source), version: 'unknown',
       }) });
       await page.route('**/v2/manager/queue/batch', route => route.fulfill({
@@ -478,7 +478,7 @@ test.describe('batch error dialog', () => {
     // direct `installNodes` path (:559), which is the same branch the Python
     // e2e rows drive, and keeps this test on the error-render path it is about
     // instead of on version-picker UI.
-    await routeNodeList(page, {
+    await routeNodeListWithNoReservations(page, {
       victim: makePack('victim', { state: 'not-installed', version: 'unknown' }),
     });
 
@@ -495,16 +495,15 @@ test.describe('batch error dialog', () => {
     // CAPTURE THE SINK'S WRITES, because the settled element cannot be read.
     //
     // onQueueCompleted writes the error into .cn-manager-message via
-    // showError (:1613) and then OVERWRITES the same element with the restart
-    // notice via showMessage (:1620) — inside ONE synchronous handler. So by
-    // the time any assertion runs, the element holds "To apply the
-    // installed/updated... restart ComfyUI", and the value under test is
-    // gone. A MutationObserver does not help: its callback is a microtask and
-    // both writes land before it runs (measured — it reports only the final
-    // state). Wrapping the innerHTML SETTER records each write at the moment
-    // it happens, which is the only way to assert on what the sink actually
-    // received. Installed here rather than via addInitScript because the
-    // writes under test all happen after this point.
+    // showError and then, when the server holds a reserved action,
+    // OVERWRITES the same element with the reserved notice via showMessage.
+    // So the value under test can already be gone by the time any
+    // assertion runs. A MutationObserver does not help: its callback is a
+    // microtask and the writes land before it runs (measured — it reports only
+    // the final state). Wrapping the innerHTML SETTER records each write at the
+    // moment it happens, which is the only way to assert on what the sink
+    // actually received. Installed here rather than via addInitScript because
+    // the writes under test all happen after this point.
     await page.evaluate(() => {
       const w = window as unknown as Record<string, any>;
       w.__cnMessageWrites = [];
@@ -612,7 +611,7 @@ test.describe('403 denial text', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await waitForComfyUI(page);
-    await routeNodeList(page, { p: makePack('p') });
+    await routeNodeListWithNoReservations(page, { p: makePack('p') });
   });
 
   /** Drive the REAL "Install via Git URL" entry point: footer button ->
@@ -782,7 +781,7 @@ test.describe('keyword highlight re-render', () => {
     // The keyword must match VISIBLE text: the match cache decodes markup-
     // shaped values to their text, and a bare <img> has none.
     const payload = XSS_PAYLOAD + 'PWN_author';
-    await routeNodeList(page, { p: makePack('p', { author: payload }) });
+    await routeNodeListWithNoReservations(page, { p: makePack('p', { author: payload }) });
     await openManagerMenu(page);
     await openCustomNodesManager(page);
 

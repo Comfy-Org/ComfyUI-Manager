@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import {
   waitForComfyUI, openManagerMenu, openCustomNodesManager, openModelManager,
-  routeNodeList, routeModelList, makePack, makeModel, serverSanitizeTag, XSS_PAYLOAD,
+  routeNodeListWithNoReservations, routeModelList, makePack, makeModel, serverSanitizeTag, XSS_PAYLOAD,
 } from './helpers';
 
 /** The grid replaces the status line with its row count as soon as it redraws, so record the
@@ -31,7 +31,7 @@ for (const kind of ['nodes', 'models']) {
       await page.goto('/');
       await waitForComfyUI(page);
       if (kind === 'nodes') {
-        await routeNodeList(page, { victim: makePack('victim', { version: 'unknown' }) });
+        await routeNodeListWithNoReservations(page, { victim: makePack('victim', { version: 'unknown' }) });
       } else {
         await routeModelList(page, [makeModel('victim')]);
       }
@@ -64,7 +64,7 @@ for (const kind of ['nodes', 'models']) {
     await waitForComfyUI(page);
     const title = serverSanitizeTag('Pack &amp; Friends ' + XSS_PAYLOAD);
     if (kind === 'nodes') {
-      await routeNodeList(page, { victim: makePack('victim', { title, version: 'unknown' }) });
+      await routeNodeListWithNoReservations(page, { victim: makePack('victim', { title, version: 'unknown' }) });
     } else {
       await routeModelList(page, [makeModel(title)]);
     }
@@ -115,7 +115,7 @@ for (const kind of ['nodes', 'models']) {
       await page.goto('/');
       await waitForComfyUI(page);
       if (kind === 'nodes') {
-        await routeNodeList(page, {
+        await routeNodeListWithNoReservations(page, {
           first: makePack('first', { version: 'unknown' }),
           second: makePack('second', { version: 'unknown' }),
         });
@@ -525,7 +525,7 @@ test('nodes: lookup errors and missing row IDs remain literal text', async ({ pa
     const saved = api.fetchApi;
     const previousManager = common.manager_instance;
     common.setManagerInstance({ datasrc_combo: { value: 'cache' } });
-    api.fetchApi = async () => ({ status: 500, statusText: payload });
+    api.fetchApi = async () => ({ status: 500, statusText: payload, text: async () => '' });
     const results = [];
     try {
       for (const invoke of [

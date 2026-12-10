@@ -39,18 +39,10 @@ proven at predicate level (tests/common/test_install_flag_predicate.py
 SC-03/SC-12) — this row re-proves the endpoint binding with
 network_mode=personal_cloud staged.
 
-SC-18 strategy: endpoint-level arm — git-URL install transaction completes
-(200) with allow_pip_install=false and the captured log slice contains NO
+SC-18 strategy: endpoint-level arm — the git-URL install transaction
+completes with allow_pip_install=false and no log slice of it contains an
 allow_pip_install denial, proving the pip flag is never consulted inside a
-git transaction (MM §1.4). The spec's integration-level alternative
-(in-process gitclone_install with execute_install_script mocked) remains
-open to Step-7 if this arm proves under-discriminating.
-
-Side-effect control: batch rows pre-seed the target node directory so the
-queue worker's gitclone_install short-circuits on "Already exists" — the
-GATE decision (the contract under test) happens synchronously in
-_install_custom_node BEFORE the worker runs, so the batch response's
-``failed`` list is a complete gate observable without real clones.
+git transaction (MM §1.4).
 
 Requires a pre-built E2E environment (setup_e2e_env.sh); skip-marked
 otherwise (harness precedent: tests/e2e/test_e2e_secgate_default.py).
@@ -94,11 +86,7 @@ UNKNOWN_GIT_DIRNAME = "nodepack-test1-do-not-install"
 # returns 'middle+' for it and the flag gate is bypassed — using it for
 # batch rows silently tests the wrong path (observed as an SC-09
 # false-FAIL: flag=false yet the item queued via middle+ at sl=weak).
-# The batch rows therefore use a SYNTHETIC nonexistent URL. ZERO-INSTALL
-# guarantee holds by construction: deny rows (SC-08/09) never reach the
-# worker, and allow rows (SC-04/30) pre-seed the matching placeholder dir
-# so the worker's gitclone_install short-circuits on "Already exists" —
-# the URL is never cloned (and could not be: the repo does not exist).
+# The batch rows therefore use a SYNTHETIC nonexistent URL.
 BATCH_UNKNOWN_GIT_URL = "https://github.com/ltdrdata/goal265-nonexistent-unknown-node"
 BATCH_UNKNOWN_DIRNAME = "goal265-nonexistent-unknown-node"
 
@@ -145,11 +133,12 @@ def _restore_config() -> None:
         shutil.move(CONFIG_BACKUP, CONFIG_PATH)
 
 
-def _start_legacy() -> int:
-    env = {**os.environ, "E2E_ROOT": E2E_ROOT, "PORT": str(PORT)}
+def _start_legacy(startup_timeout: int = 120) -> int:
+    env = {**os.environ, "E2E_ROOT": E2E_ROOT, "PORT": str(PORT),
+           "TIMEOUT": str(startup_timeout)}
     r = subprocess.run(
         ["bash", os.path.join(SCRIPTS_DIR, "start_comfyui_legacy.sh")],
-        capture_output=True, text=True, timeout=180, env=env,
+        capture_output=True, text=True, timeout=startup_timeout + 120, env=env,
     )
     if r.returncode != 0:
         raise RuntimeError(f"Failed to start ComfyUI (legacy):\n{r.stderr}")
@@ -167,20 +156,42 @@ def _stop_legacy() -> None:
     )
 
 
+def _cancel_reservations() -> None:
+    try:
+        resp = requests.get(f"{BASE_URL}/v2/manager/reserved", timeout=10)
+        keys = list(resp.json()["reserved"]) if resp.status_code == 200 else []
+    except requests.RequestException:
+        keys = []
+    for key in keys:
+        requests.post(f"{BASE_URL}/v2/manager/reserved/cancel",
+                      json={"id": key}, timeout=10)
+
+
+def _drop_reservation_file() -> None:
+    path = os.path.join(COMFYUI_PATH, "user", "__manager",
+                        "startup-scripts", "reserved-actions.json")
+    if os.path.isfile(path):
+        os.remove(path)
+
+
 def _make_flags_server_fixture(git: bool, pip: bool, security_level: str,
                                network_mode: str = "public"):
     """Class-scoped fixture factory: stage config -> start legacy server ->
-    yield -> stop server -> restore config."""
+    yield -> cancel reservations (refused below middle) -> stop server ->
+    remove the reservation file -> restore config."""
 
     @pytest.fixture(scope="class")
     def _server():
         _stage_flags_config(git, pip, security_level, network_mode)
+        _drop_reservation_file()
         try:
             pid = _start_legacy()
             try:
                 yield pid
             finally:
+                _cancel_reservations()
                 _stop_legacy()
+                _drop_reservation_file()
         finally:
             _restore_config()
 
@@ -252,9 +263,6 @@ def _custom_nodes_dir() -> str:
 
 
 def _preseed_node_dir(dirname: str) -> str:
-    """Create a placeholder node dir so the queue worker's gitclone_install
-    short-circuits on 'Already exists' (no real clone; the gate decision
-    under test already happened synchronously)."""
     target = os.path.join(_custom_nodes_dir(), dirname)
     os.makedirs(target, exist_ok=True)
     marker = os.path.join(target, ".goal265-preseed")
@@ -285,9 +293,7 @@ class TestFlagsOnStrongLevel:
     def test_sc01_git_url_allowed_at_strong_when_flag_true(
             self, comfyui_flags_a):
         """SC-01: git=true, sl=strong, loopback -> POST git_url returns 200
-        (today 403 — proves security_level irrelevance, allow direction).
-        Pre-removes the fixture node so a real (tiny) clone proceeds; a
-        200 via res.action=='skip' is equally a gate-pass observable."""
+        (today 403 — proves security_level irrelevance, allow direction)."""
         _remove_node_dir(UNKNOWN_GIT_DIRNAME)
         try:
             resp = _post_git_url(UNKNOWN_GIT_URL)
@@ -335,7 +341,7 @@ class TestGitFlagOnDefaultLevel:
         """SC-02: git=true, sl=normal (default), loopback -> 200
         (today 403). Self-cleaning (pre+post remove): a leftover clone
         would turn the NEXT install of the same repo into an
-        'Already exists' 400 (gitclone_install unknown-repo path has no
+        'Already exists' 400 (check_gitclone_install unknown-repo path has no
         skip arm — observed as an SC-17 false-FAIL in the first #297 run)."""
         _remove_node_dir(UNKNOWN_GIT_DIRNAME)
         try:
@@ -377,14 +383,12 @@ class TestGitFlagOnDefaultLevel:
     def test_sc18_git_transaction_never_consults_pip_flag(
             self, comfyui_flags_b):
         """SC-18: git=true, pip=false -> a git-URL install transaction
-        (clone + execute_install_script dependency step) COMPLETES, and the
-        captured log slice contains no allow_pip_install denial — the pip
-        flag governs ONLY the standalone S-B surface (MM §1.4 transaction
-        scope; spec §1.1 invariant 4).
-
-        Fresh install forced (pre-remove) so execute_install_script actually
-        runs inside the transaction window."""
+        (clone + execute_install_script dependency step) COMPLETES, and no
+        log slice of it carries an allow_pip_install denial — the pip flag
+        governs ONLY the standalone S-B surface (MM §1.4 transaction scope;
+        spec §1.1 invariant 4)."""
         _remove_node_dir(UNKNOWN_GIT_DIRNAME)
+        target = os.path.join(_custom_nodes_dir(), UNKNOWN_GIT_DIRNAME)
         offset = _log_offset()
         try:
             resp = _post_git_url(UNKNOWN_GIT_URL)
@@ -394,12 +398,30 @@ class TestGitFlagOnDefaultLevel:
                 "pip=false — transitive scope broken? Body: "
                 f"{resp.text[:200]}"
             )
+            assert not os.path.isdir(target), (
+                "SC-18: the request cloned instead of reserving the install, "
+                "so the dependency step is no longer where this row watches"
+            )
             assert "allow_pip_install" not in log, (
-                "SC-18: the git-URL install transaction consulted/logged "
+                "SC-18: the git-URL install request consulted/logged "
                 "allow_pip_install — per-surface scope violated (MM §1.4):\n"
                 + log[-2000:]
             )
+
+            _stop_legacy()
+            _start_legacy(startup_timeout=300)
+            start_log = _log_slice(0)
+            assert os.path.isdir(os.path.join(target, ".git")), (
+                "SC-18: the start did not clone the reserved install, so the "
+                f"transaction never ran:\n{start_log[-2000:]}"
+            )
+            assert "allow_pip_install" not in start_log, (
+                "SC-18: the install transaction of the start "
+                "consulted/logged allow_pip_install — per-surface scope "
+                f"violated (MM §1.4):\n{start_log[-2000:]}"
+            )
         finally:
+            _cancel_reservations()
             _remove_node_dir(UNKNOWN_GIT_DIRNAME)
 
     def test_sc04_batch_unknown_url_queued_at_default_level(
@@ -407,8 +429,8 @@ class TestGitFlagOnDefaultLevel:
         """SC-04: git=true, sl=normal -> batch unknown-URL install is
         QUEUED (failed list empty): middle+ entry passes at normal local
         AND the flag replaces the high+ risky check (today 403: risky
-        high+ fails at normal). Target dir pre-seeded — see module
-        docstring 'Side-effect control'."""
+        high+ fails at normal). Target dir pre-seeded, so the start that
+        would carry the install out finds it taken."""
         _preseed_node_dir(BATCH_UNKNOWN_DIRNAME)
         try:
             item = _batch_install_item("sc04-unknown", [BATCH_UNKNOWN_GIT_URL])

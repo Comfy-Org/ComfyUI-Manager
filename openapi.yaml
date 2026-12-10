@@ -129,7 +129,73 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/ManagerPackInstalled'
           description: Map of currently installed node packages by name
-      required: [history, running_queue, pending_queue, installed_packs]
+        reserved_packs:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The actions reserved for the next start, keyed as the reserved map of ReservedActionsResponse
+      required: [history, running_queue, pending_queue, installed_packs, reserved_packs]
+    ReservedActionKind:
+      type: string
+      enum: [install, reinstall, uninstall, update, fix, enable, disable, update-comfyui, switch-comfyui]
+      description: The kind of a reserved action; update-comfyui and switch-comfyui are actions on ComfyUI itself
+    ReservedAction:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReservedActionKind'
+        version:
+          type: [string, "null"]
+          description: The version that an install, a reinstall, an enable or a switch of ComfyUI puts in place, null for the other kinds
+      required: [kind, version]
+    ReservedActionResult:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReservedActionKind'
+        status:
+          $ref: '#/components/schemas/ReservedActionStatus'
+        msg:
+          type: string
+          description: What the action reported, for an error or a skip; empty when it reported nothing
+      required: [kind, status, msg]
+    ReservedActionStatus:
+      type: string
+      enum: [success, skip, error]
+      description: How a reserved action ended
+    ReservedActionsResponse:
+      type: object
+      properties:
+        reserved:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The reserved actions by nodepack. A registry or nightly nodepack is keyed by its registry id in lower case, an unknown nodepack by its folder name as written. The update or the version switch of ComfyUI is keyed by `/comfyui`.
+        last_result:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedActionResult'
+          description: What the last start reported for each action it carried out, empty when there was none
+        last_applied_at:
+          type: [string, "null"]
+          description: When the last start carried out the reserved actions (ISO 8601, UTC), null when none did
+      required: [reserved, last_result, last_applied_at]
+    ReservedCancelRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          description: The key whose reservation is canceled, as the reserved map gives it (a registry id in lower case, the folder name of an unknown nodepack as written, or `/comfyui`)
+      required: [id]
+    ReservedCancelResponse:
+      type: object
+      properties:
+        reserved:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The reserved actions after the cancel
+      required: [reserved]
     # WebSocket Message Models
     ManagerMessageName:
       type: string
@@ -1108,6 +1174,41 @@ paths:
         '500':
           description: Internal Server Error.
 
+  /v2/manager/reserved:
+    get:
+      summary: Get the reserved nodepack actions
+      description: Nodepack tasks are not carried out at once. Each one reserves an action for its nodepack, which the next start of ComfyUI carries out. Returns the reserved actions, and what the last start reported and when.
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservedActionsResponse'
+  /v2/manager/reserved/cancel:
+    post:
+      summary: Cancel the reserved action of a nodepack
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservedCancelRequest'
+      responses:
+        '200':
+          description: The reservation is canceled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservedCancelResponse'
+        '400':
+          description: Content-Type is not application/json, or the body has no id
+        '403':
+          description: Security policy violation
+        '404':
+          description: The nodepack has no reserved action
   /v2/manager/queue/reset:
     post:
       summary: Reset queue
@@ -1139,7 +1240,7 @@ paths:
   /v2/manager/queue/update_comfyui:
     post:
       summary: Update ComfyUI
-      description: Queues an update operation for ComfyUI itself. Parameters are read from the query string. The request has no body and needs the Content-Type `application/json`.
+      description: Queues the update of ComfyUI itself; the task reserves it for the next start. Parameters are read from the query string. The request has no body and needs the Content-Type `application/json`.
       parameters:
         - $ref: '#/components/parameters/clientIdRequiredParam'
         - $ref: '#/components/parameters/uiIdRequiredParam'
@@ -1326,7 +1427,7 @@ paths:
   /v2/comfyui_manager/comfyui_switch_version:
     post:
       summary: Switch ComfyUI version
-      description: Switches to a specified ComfyUI version. Gated at `high+` security level; returns 403 under the default `normal` profile. Parameters are read from a JSON request body (migrated from query string in v4.2 — see CHANGELOG Migration notes).
+      description: Reserves the switch of ComfyUI to a specified version for the next start. Gated at `high+` security level; returns 403 under the default `normal` profile. Parameters are read from a JSON request body (migrated from query string in v4.2 — see CHANGELOG Migration notes).
       security:
         - securityLevel: []
       requestBody:
@@ -1337,9 +1438,9 @@ paths:
               $ref: '#/components/schemas/ComfyUISwitchVersionParams'
       responses:
         '200':
-          description: Version switch queued successfully
+          description: Version switch reserved, or queued to be reserved
         '400':
-          description: Invalid JSON body, missing required fields, or error switching version
+          description: Invalid JSON body, missing required fields, or a version that the ComfyUI repository does not have
         '403':
           description: Security level below `high+` — request rejected
   # Configuration Endpoints (v2)

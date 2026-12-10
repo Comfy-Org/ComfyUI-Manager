@@ -70,6 +70,10 @@ Requires Python 3.10 or newer, matching ComfyUI's minimum Python version.
     * Installed: This item is already installed.
     * Install: Clicking this button will install the item.
     * Try Install: This is a custom node of which installation information cannot be confirmed. Click the button to try installing it.
+    * An install, update, version switch, fix, enable, disable or uninstall of a custom node is reserved, and the next start of ComfyUI carries it out. The row shows the reserved action and a `Cancel` button, and `Restart` is offered while anything is reserved. An action that failed at the start is reported once in the browser.
+      * `Update ComfyUI` and `Switch ComfyUI` are reserved the same way. While one of them is reserved, its button reads `Cancel ComfyUI update` or `Cancel switch to <version>`.
+      * The reserved actions are kept in `<USER_DIRECTORY>/__manager/startup-scripts/reserved-actions.json`, and what the last start reported in `<USER_DIRECTORY>/__manager/reserved-actions-result.json`.
+      * `cm-cli` carries out its commands at once.
 
     * If a red background `Channel` indicator appears at the top, it means it is not the default channel. Since the amount of information held is different from the default channel, many custom nodes may not appear in this channel state.
       * Channel settings have a broad impact, affecting not only the node list but also all functions like "Update all."
@@ -220,7 +224,6 @@ The following settings are applied based on the section marked as `is_default`.
     allow_git_url_install = <Allow installing custom nodes from arbitrary git URLs. Independent of security_level. Default: False>
     allow_pip_install = <Allow installing arbitrary pip packages via the Manager. Independent of security_level. Default: False>
     allow_flagged_nodepack_install = <Allow flagged CNR versions on non-local listeners in trusted private networks. Default: False>
-    always_lazy_install = <Whether to perform dependency installation on restart even in environments other than Windows.>
     network_mode = <Set the network mode => public|private|offline|personal_cloud>
     ```
 

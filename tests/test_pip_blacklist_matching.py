@@ -350,6 +350,14 @@ def test_startup_check_agrees_with_downgrade_protection_on_an_excluded_version(s
     assert is_installed('transformers<=4.57.0,!=4.57.0') is True     # only older versions are left: skipped
 
 
+def install_by_the_function(core, monkeypatch, path):
+    """The module-level installer of a core: a clone by git URL in the glob core, the requirements of ComfyUI in the legacy core."""
+    if core.__name__.endswith('legacy.manager_core'):
+        monkeypatch.setattr(core.context, 'comfy_path', path)
+        return core.install_comfyui_requirements() == []
+    return core.execute_install_script(None, path)
+
+
 REQUIREMENTS_TXT = '''\
 torch --index-url https://example.invalid/simple
 opencv-python~=4.8.1.78  # pinned by the pack
@@ -380,8 +388,10 @@ def test_requirements_file_lines_are_checked_before_install(set_lists, monkeypat
         monkeypatch.setattr(core.manager_util, 'PIPFixer', lambda *args: SimpleNamespace(fix_broken=lambda: None))
         monkeypatch.setattr(core.manager_util, 'use_unified_resolver', False)
         monkeypatch.setattr(core.unified_manager, 'processed_install', set())
-        target = core if caller == 'function' else core.unified_manager
-        target.execute_install_script(None, str(tmp_path), instant_execution=True)
+        if caller == 'function':
+            install_by_the_function(core, monkeypatch, str(tmp_path))
+        else:
+            core.unified_manager.execute_install_script(None, str(tmp_path))
 
     requirements = [' '.join(cmd[cmd.index('install') + 1:]) for cmd in executed]
     assert requirements == ['scipy --index-url https://example.invalid/simple', 'pyyaml>=6']
@@ -421,7 +431,7 @@ def test_utf8_requirements_file_with_non_ascii_comments_is_installed_in_a_window
     executed = []
     core = ansi_core(monkeypatch, tree, executed)
 
-    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert install_by_the_function(core, monkeypatch, str(tmp_path)) is True
     assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['numpy'], ['rich']]
 
 
@@ -437,7 +447,7 @@ def test_requirements_file_whose_comment_chardet_misreads_is_installed(
     core = ansi_core(monkeypatch, tree, executed)
     chardet_names(monkeypatch, named)
 
-    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert install_by_the_function(core, monkeypatch, str(tmp_path)) is True
     assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [[name] for name in installed]
 
 
@@ -453,7 +463,7 @@ def test_utf8_requirements_file_with_non_ascii_blanks_is_installed(
     core = ansi_core(monkeypatch, tree, executed)
     chardet_names(monkeypatch, 'utf-8')
 
-    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert install_by_the_function(core, monkeypatch, str(tmp_path)) is True
     assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [[name] for name in installed]
 
 
@@ -465,7 +475,7 @@ def test_requirement_line_with_a_no_break_space_fails_the_install(set_lists, mon
     chardet_names(monkeypatch, 'utf-8')
 
     with pytest.raises(UnicodeDecodeError) as error:
-        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+        install_by_the_function(core, monkeypatch, str(tmp_path))
     assert str(error.value) == "'charmap' codec can't decode byte 0x9d in position 12: character maps to <undefined>"
     assert executed == []
 
@@ -478,7 +488,7 @@ def test_requirement_with_a_non_ascii_url_fragment_fails_the_install(set_lists, 
     chardet_names(monkeypatch, 'utf-8')
 
     with pytest.raises(UnicodeDecodeError):
-        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+        install_by_the_function(core, monkeypatch, str(tmp_path))
     assert executed == []
 
 
@@ -490,7 +500,7 @@ def test_utf16_requirements_file_with_byte_order_mark_installs_only_its_requirem
     core = ansi_core(monkeypatch, tree, executed)
     chardet_names(monkeypatch, 'utf-16-le')
 
-    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert install_by_the_function(core, monkeypatch, str(tmp_path)) is True
     assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['rich']]
 
 
@@ -504,7 +514,7 @@ def test_requirements_file_that_is_not_text_fails_the_install(set_lists, monkeyp
     chardet_names(monkeypatch, named)
 
     with pytest.raises(UnicodeDecodeError) as error:
-        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+        install_by_the_function(core, monkeypatch, str(tmp_path))
     assert str(error.value) == "'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>"
     assert executed == []
 
@@ -519,7 +529,7 @@ def test_requirements_file_that_an_ebcdic_guess_reads_as_ascii_fails_the_install
     chardet_names(monkeypatch, named)
 
     with pytest.raises(UnicodeDecodeError) as error:
-        core.execute_install_script(None, str(tmp_path), instant_execution=True)
+        install_by_the_function(core, monkeypatch, str(tmp_path))
     assert str(error.value) == "'charmap' codec can't decode byte 0x81 in position 1: character maps to <undefined>"
     assert executed == []
 
@@ -531,7 +541,7 @@ def test_requirements_file_with_carriage_return_line_ends_is_installed(set_lists
     core = ansi_core(monkeypatch, tree, executed)
     chardet_names(monkeypatch, 'utf-8')
 
-    assert core.execute_install_script(None, str(tmp_path), instant_execution=True) is True
+    assert install_by_the_function(core, monkeypatch, str(tmp_path)) is True
     assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['pandas']]
 
 
@@ -555,7 +565,7 @@ def test_the_other_installers_take_the_requirements_chardet_reads(
         executed.extend(['install', r.spec] for r in collected.requirements)
     else:
         monkeypatch.setattr(core.unified_manager, 'processed_install', set())
-        core.unified_manager.execute_install_script(None, str(tmp_path), instant_execution=True)
+        core.unified_manager.execute_install_script(None, str(tmp_path))
 
     assert [cmd[cmd.index('install') + 1:] for cmd in executed] == [['rich']]
 
@@ -582,7 +592,7 @@ def test_immediate_install_checks_the_requirement(set_lists, monkeypatch, tree, 
     monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, cwd='.': executed.append(cmd) or 0)
 
     install_cmd = [*pip, 'install', *arguments]
-    assert core.try_install_script(None, '.', install_cmd, instant_execution=True) is True
+    assert core.try_install_script(None, '.', install_cmd) is True
     assert executed == ([] if blocked else [install_cmd])
 
 

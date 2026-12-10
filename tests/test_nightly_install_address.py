@@ -14,7 +14,8 @@ from aiohttp import web
 
 import test_invalid_installation
 from legacy_html_testutil import PACKAGE
-from test_invalid_installation import (BAR_URL, FOO_URL, NODE_LIST, REGISTRY, core, custom_nodes,  # noqa: F401 -- fixtures
+from _install_flags_testutil import _import_real
+from test_invalid_installation import (BAR_URL, FOO_URL, NODE_LIST, REGISTRY, apply_reserved, core, custom_nodes,  # noqa: F401 -- fixtures
                                       git_clone_stand_in, pack, registry_api, reload)
 
 NO_REPOSITORY = {'id': 'zz-norepo', 'name': 'ZZ Norepo', 'repository': '', 'publisher': {'name': 'example'}, 'description': '',
@@ -123,7 +124,7 @@ def test_nightly_on_another_channel_comes_from_its_entry_of_the_name_and_else_fr
 
 SERVER = PACKAGE / 'legacy/manager_server.py'
 QUEUE = {'TaskBatch', 'finalize_temp_queue_batch', 'get_risky_level', 'replaces_cnr_with_nightly',
-         '_dedicated_install_allowed', '_queue_node_install', 'task_worker'}
+         '_dedicated_install_allowed', '_queue_node_install', 'task_worker', 'reservation_key'}
 ZZ_MOVED_WHEN_CHECKED = 'https://github.com/zz-owner/zz-moved'
 ZZ_MOVED_NAMED_LATER = 'https://github.com/zz-other/zz-moved'
 LEGACY = pytest.mark.parametrize('core', ['legacy'], indirect=True)
@@ -152,7 +153,7 @@ def queue(core, registry):  # noqa: F811
         'task_worker_lock': threading.Lock(), 'update_check_done': update_check_done, 'events': events,
         'PromptServer': SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))),
         'SECURITY_MESSAGE_MIDDLE': '', 'SECURITY_MESSAGE_MIDDLE_P': '', 'SECURITY_MESSAGE_GENERAL': '',
-        'SECURITY_MESSAGE_FLAG_GIT_URL': '',
+        'SECURITY_MESSAGE_FLAG_GIT_URL': '', 'reserved_actions': _import_real('comfyui_manager.common.reserved_actions'),
     }
     found = [node for node in ast.parse(SERVER.read_text(encoding='utf-8')).body if getattr(node, 'name', None) in QUEUE]
     assert {node.name for node in found} == QUEUE
@@ -167,9 +168,11 @@ def press_install(queue, body, operation='install'):
     return response.status, [[kind, list(item)] for kind, item in queue['temp_queue_batch']]
 
 
-def run_the_queue(queue):
+def run_the_queue(queue, core):  # noqa: F811
     queue['finalize_temp_queue_batch']()
     asyncio.run(queue['task_worker']())
+    code, said, results = apply_reserved(core)
+    assert code == 0, results
     return {row: result for event in queue['events'] if event['status'] == 'batch-done'
             for row, result in event['nodepack_result'].items()}
 
@@ -192,7 +195,7 @@ def test_the_nightly_a_request_queued_is_cloned_from_the_address_the_request_was
     status, queued = press_install(queue, a_request(id='zz-moved', version='1.0.0', selected_version='nightly'), operation)
     registry[-1] = registered('zz-moved', ZZ_MOVED_NAMED_LATER)
 
-    results = run_the_queue(queue)
+    results = run_the_queue(queue, core)
 
     assert origin_of(custom_nodes, 'zz-moved') == ZZ_MOVED_WHEN_CHECKED
     assert (status, results) == (200, {'the row': 'success'})
@@ -206,7 +209,7 @@ def test_an_unknown_install_carries_no_address_and_the_queue_finds_the_one_of_it
     git_clone_stand_in(monkeypatch, core)
     status, queued = press_install(queue, a_request(id=None, version='unknown', selected_version='unknown', files=[BAR_URL]))
 
-    results = run_the_queue(queue)
+    results = run_the_queue(queue, core)
 
     assert origin_of(custom_nodes, 'ComfyUI-Bar') == BAR_URL
     assert (status, results) == (200, {'the row': 'success'})
@@ -219,7 +222,7 @@ def test_a_registry_version_install_carries_no_address_and_is_installed_from_the
     registry_api(monkeypatch, core)
     status, queued = press_install(queue, a_request(id='comfyui-foo', version='1.0.1', selected_version='1.0.1'))
 
-    results = run_the_queue(queue)
+    results = run_the_queue(queue, core)
 
     assert [path.name for path in custom_nodes.iterdir()] == ['comfyui-foo']
     assert (custom_nodes / 'comfyui-foo/.tracking').is_file()
@@ -234,7 +237,7 @@ def test_an_enable_carries_no_address_and_the_queue_enables_the_disabled_version
     status, queued = press_install(queue, a_request(id='comfyui-foo', version='1.0.1', selected_version='1.0.1',
                                                    skip_post_install=True))
 
-    results = run_the_queue(queue)
+    results = run_the_queue(queue, core)
 
     assert (custom_nodes / 'comfyui-foo/.tracking').is_file()
     assert not (custom_nodes / '.disabled/comfyui-foo@1_0_1').exists()

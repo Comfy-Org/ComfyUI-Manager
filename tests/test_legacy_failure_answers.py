@@ -36,7 +36,7 @@ def fail(*args):
     raise RuntimeError("not a git repository")
 
 
-def server(policy="stable-comfyui", **core):
+def server(policy="stable-comfyui", reserved=None, **core):
     """The handlers under test and the list they queue to."""
     defined = {node.name for node in ast.parse(SERVER.read_text(encoding="utf-8")).body
                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -50,6 +50,7 @@ def server(policy="stable-comfyui", **core):
         "is_allowed_security_level": lambda level: True, "SECURITY_MESSAGE_HIGH_P": "",
         "temp_queue_batch": queued, "task_worker_lock": threading.Lock(),
         "finalize_temp_queue_batch": lambda batch, failed: None, "_queue_start": lambda: None,
+        "reserved_actions": SimpleNamespace(COMFYUI_KEY="/comfyui", request=lambda key, outcome: reserved.append((key, outcome))),
     })
     return handlers, queued
 
@@ -79,16 +80,16 @@ def test_version_list_is_answered_with_the_versions():
 
 
 def test_version_switch_that_fails_is_answered_with_400(caplog):
-    handlers, _ = server(switch_comfyui=fail)
+    handlers, _ = server(check_switch_comfyui=fail)
     assert answer(handlers["comfyui_switch_version"], request({"ver": "v0.3.0"})) == (400, None)
     assert "ComfyUI update fail: not a git repository" in caplog.text
 
 
 def test_version_switch_is_passed_on_and_answered_with_200():
-    switched = []
-    handlers, _ = server(switch_comfyui=switched.append)
+    reserved = []
+    handlers, _ = server(reserved=reserved, check_switch_comfyui=lambda version: SimpleNamespace(result=True, version=version))
     assert answer(handlers["comfyui_switch_version"], request({"ver": "v0.3.0"})) == (200, None)
-    assert switched == ["v0.3.0"]
+    assert [(key, outcome.version) for key, outcome in reserved] == [("/comfyui", "v0.3.0")]
 
 
 @pytest.mark.parametrize("policy, update", POLICIES)

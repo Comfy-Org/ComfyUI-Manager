@@ -11,9 +11,14 @@ JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve()
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is required to execute the lifted production JS")
 
 
-def switch(version, status, versions_status=200):
+def switch(version, status, versions_status=200, reserved=None, readable=True):
     script = """
         const shown = [], requested = [];
+        const COMFYUI_KEY = '/comfyui';
+        let comfyui_reserved = null, need_restart = false;
+        const setNeedRestart = (value) => { need_restart = value; };
+        const update_comfyui_button = {};
+        const fetchData = async (path) => (%s ? {data: {reserved: %s}} : {error: new Error('Failed to load data')});
         const api = {clientId: 'client', fetchApi: async (path, options) => {
             if(path == '/v2/comfyui_manager/comfyui_versions') {
                 return {status: %s, json: async () => ({versions: ['nightly', 'v0.3.60'], current: 'v0.3.59'})};
@@ -29,12 +34,15 @@ def switch(version, status, versions_status=200):
         const infoToast = (text) => shown.push('toast: ' + text);
         const customAlert = (text) => shown.push('alert: ' + text);
         %s
+        %s
+        %s
         await switchComfyUI();
         await chosen;
-        console.log(JSON.stringify({shown, requested, update_policy: update_policy_combo.value, update_policy_chosen,
-                                    button_disabled: switch_comfyui_button.disabled}));
-    """ % (json.dumps(versions_status), json.dumps(status), json.dumps(version),
-           slice_braced(JS.text("comfyui-manager.js"), "async function switchComfyUI()"))
+        console.log(JSON.stringify({shown, requested, update_policy: update_policy_combo.value, update_policy_chosen, need_restart,
+                                    button_disabled: switch_comfyui_button.disabled, button: switch_comfyui_button.innerText}));
+    """ % (json.dumps(readable), json.dumps(reserved or {}), json.dumps(versions_status), json.dumps(status), json.dumps(version),
+           *(slice_braced(JS.text("comfyui-manager.js"), name)
+             for name in ("async function switchComfyUI()", "async function showComfyUIReservation()", "function labelComfyUIButtons()")))
     return run_node(script)
 
 
@@ -43,14 +51,25 @@ def switch_request(version):
             "body": {"ver": version, "client_id": "client", "ui_id": "client"}}
 
 
-@pytest.mark.parametrize("version, update_policy", [("nightly", "nightly-comfyui"), ("v0.3.60", "stable-comfyui")])
-def test_a_switch_that_was_accepted_sets_the_update_policy_of_the_version(version, update_policy):
-    did = switch(version, 200)
+@pytest.mark.parametrize("version", ["nightly", "v0.3.60"])
+def test_a_switch_that_was_reserved_says_so_and_leaves_the_update_policy_to_the_start(version):
+    did = switch(version, 200, reserved={"/comfyui": {"kind": "switch-comfyui", "version": version}})
 
-    assert did["requested"] == [switch_request(version), {"path": "/v2/manager/policy/update", "body": {"value": update_policy}}]
-    assert did["update_policy"] == update_policy
-    assert did["update_policy_chosen"] is True
-    assert did["shown"] == ["toast: ComfyUI version is switched to " + version]
+    assert did["requested"] == [switch_request(version)]
+    assert did["update_policy"] == "unchanged"
+    assert did["update_policy_chosen"] is False
+    assert did["shown"] == [f"toast: Switch of ComfyUI to {version} is reserved. Restart to carry it out."]
+    assert did["button"] == f"Cancel switch to {version}"
+    assert did["need_restart"] is True
+
+
+def test_a_switch_to_the_version_comfyui_is_at_says_so():
+    did = switch("v0.3.59", 200)
+
+    assert did["requested"] == [switch_request("v0.3.59")]
+    assert did["shown"] == ["toast: ComfyUI is already at v0.3.59"]
+    assert did["button"] == "Switch ComfyUI"
+    assert did["need_restart"] is False
 
 
 @pytest.mark.parametrize("version", ["nightly", "v0.3.60"])
@@ -74,3 +93,10 @@ def test_without_the_list_of_versions_nothing_is_switched():
     assert did["requested"] == []
     assert did["shown"] == ["alert: Failed to fetch ComfyUI versions."]
     assert did["button_disabled"] is False
+
+
+def test_a_switch_whose_reservation_cannot_be_read_back_claims_no_state():
+    did = switch("v0.3.60", 200, readable=False)
+
+    assert did["requested"] == [switch_request("v0.3.60")]
+    assert did["shown"] == ["toast: The switch of ComfyUI to v0.3.60 was asked, but the reservations could not be read."]

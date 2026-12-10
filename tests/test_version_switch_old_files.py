@@ -69,7 +69,7 @@ def switch_at_once(core, custom_nodes, set_attribute, download=download_url):  #
     manager.active_nodes['fixture'] = ('1.0.0', str(custom_nodes / 'fixture'))
     manager.execute_install_script = Mock(return_value=True)
     version = types.SimpleNamespace(version='2.0.0', download_url='https://example.invalid/fixture.zip', status='NodeVersionStatusActive')
-    return manager._cnr_switch_version('fixture', version, instant_execution=True, no_deps=True).result
+    return manager._cnr_switch_version('fixture', version, no_deps=True).result
 
 
 def old_version(custom_nodes, directory, *tracked):

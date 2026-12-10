@@ -99,11 +99,9 @@ def get_backup_branch_name(repo=None):
     return f'{base_name}_{_uuid.uuid4().hex[:6]}'
 
 
-def gitclone(custom_nodes_path, url, target_hash=None, repo_path=None):
+def gitclone(custom_nodes_path, url, target_hash=None):
     repo_name = os.path.splitext(os.path.basename(url))[0]
-
-    if repo_path is None:
-        repo_path = os.path.join(custom_nodes_path, repo_name)
+    repo_path = os.path.join(custom_nodes_path, repo_name)
 
     # On Windows, previous failed clones may leave directories with locked
     # .git/objects/pack/* files (GitPython memory-mapped handle leak).
@@ -545,13 +543,7 @@ def restore_pip_snapshot(pips, options):
 
 
 try:
-    if sys.argv[1] == "--clone":
-        repo_path = None
-        if len(sys.argv) > 4:
-            repo_path = sys.argv[4]
-
-        gitclone(sys.argv[2], sys.argv[3], target_hash=sys.argv[5] if len(sys.argv) > 5 else None, repo_path=repo_path)
-    elif sys.argv[1] == "--check":
+    if sys.argv[1] == "--check":
         gitcheck(sys.argv[2], False)
     elif sys.argv[1] == "--fetch":
         gitcheck(sys.argv[2], True)

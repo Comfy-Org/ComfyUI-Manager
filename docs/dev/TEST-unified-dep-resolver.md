@@ -58,7 +58,7 @@ The following are intentionally **not tested** in this version:
 
 - **cm_global integration (startup path only)**: At startup (`prestartup_script.py`), `pip_blacklist`, `pip_overrides`, `pip_downgrade_blacklist` are passed as empty defaults to the resolver. Integration with cm_global at startup is deferred to a future commit. Do not file defects for blacklist/override/downgrade behavior in startup unified mode. Note: `cm_cli uv-compile` and `cm_cli install --uv-compile` already pass real `cm_global` values (see PRD Future Extensions).
 - **cm_cli per-node install (without --uv-compile)**: `cm_cli install` without `--uv-compile` imports from `legacy/manager_core.py` and uses per-node pip install. This is by design — use `cm_cli install --uv-compile` or `cm_cli uv-compile` for batch resolution.
-- **Standalone `execute_install_script()`** (`glob/manager_core.py` ~line 1881): Has a unified resolver guard (`manager_util.use_unified_resolver`), identical to the class method guard. Reachable from the glob API via `update-comfyui` tasks (`update_path()` / `update_to_stable_comfyui()`), git-based node pack updates (`git_repo_update_check_with()` / `fetch_or_pull_git_repo()`), and gitclone operations. Also called from CLI and legacy server paths. The guard behaves identically to the class method at all call sites; testing it separately adds no coverage beyond TC-14 Path 1.
+- **Standalone `execute_install_script()`** (glob core): runs at once. A clone by git URL asks `leave_install_script_to_the_start(repo_path)` before it, as the class method does. The update and the version switch of ComfyUI that `cm-cli apply-reserved` carries out install ComfyUI's requirements at once with `install_comfyui_requirements()`, also with the resolver on. No server path reaches either. Unit tests cover it (`tests/test_reserved_actions.py`, `tests/test_reserved_comfyui.py`).
 
 ## CLI E2E Tests (`cm_cli uv-compile`)
 
@@ -345,10 +345,10 @@ chmod -R u+w "$(python -c 'import site; print(site.getsitepackages()[0])')"
 
 ## TC-6: install.py Execution Preserved [P0]
 
-**Precondition**: `use_unified_resolver = true`, ComfyUI running with batch resolution succeeded
+**Precondition**: `use_unified_resolver = true`
 
 **Steps**:
-1. While ComfyUI is running, install a node pack that has both `install.py` and `requirements.txt` via API:
+1. While ComfyUI is running, reserve the install of a node pack that has both `install.py` and `requirements.txt`:
 ```bash
 curl -X POST http://localhost:8199/v2/manager/queue/task \
   -H "Content-Type: application/json" \
@@ -357,24 +357,24 @@ curl -X POST http://localhost:8199/v2/manager/queue/task \
     "client_id": "test-client",
     "kind": "install",
     "params": {
-      "id": "<node-pack-id-with-install-py>",
+      "id": "<node-pack-id>",
       "version": "latest",
       "selected_version": "latest",
       "mode": "remote",
       "channel": "default"
     }
   }'
+curl -X POST http://localhost:8199/v2/manager/queue/start -H "Content-Type: application/json"
 ```
 > Choose a CNR node pack known to have both `install.py` and `requirements.txt`.
 > Alternatively, use the Manager UI to install the same pack.
 
-2. Check logs after installation
+2. Restart ComfyUI and check the log of the start
 
 **Verify**:
-- `Install: install script` is printed (install.py runs immediately during install)
-- `Install: pip packages` does NOT appear (deps deferred, not installed per-node)
-- Log: `[UnifiedDepResolver] deps deferred to startup batch resolution for <path>`
-- After **restart**, the new pack's deps are included in batch resolution (`Collected N deps from M sources`)
+- The request installs nothing: `GET /v2/manager/reserved` lists the pack, and its folder does not exist yet
+- The start runs `cm-cli apply-reserved ... --resolver-runs-next`; its line `[ INSTALLED ] <id>` comes without `Install: pip packages` and without `Install: install script`
+- The resolver includes the pack's deps (`Collected N deps from M sources`), and the pack's `install.py` runs after it, once
 
 ---
 
@@ -490,13 +490,13 @@ private-pkg --index-url https://user:token123@pypi.private.com/simple
 
 ---
 
-## TC-13: Runtime Node Pack Install (Defer Behavior) [P1]
+## TC-13: Runtime Node Pack Install (Reserved) [P1]
 
 **Precondition**: `use_unified_resolver = true`, batch resolution succeeded at startup
 
 **Steps**:
 1. Start ComfyUI and confirm batch resolution succeeds
-2. While ComfyUI is running, install a new node pack via API:
+2. While ComfyUI is running, reserve the install of a new node pack:
 ```bash
 curl -X POST http://localhost:8199/v2/manager/queue/task \
   -H "Content-Type: application/json" \
@@ -512,52 +512,31 @@ curl -X POST http://localhost:8199/v2/manager/queue/task \
       "channel": "default"
     }
   }'
+curl -X POST http://localhost:8199/v2/manager/queue/start -H "Content-Type: application/json"
 ```
 > Replace `<node-pack-id>` with a real CNR node pack ID (e.g., from the Manager UI).
 > Alternatively, use the Manager UI to install a node pack.
 
-3. Check logs after installation
+3. Restart ComfyUI
 
 **Verify**:
-- Log: `[UnifiedDepResolver] deps deferred to startup batch resolution for <path>`
-- `Install: pip packages` does NOT appear
-- After ComfyUI **restart**, the new node pack's deps are included in batch resolution
+- Nothing is installed while ComfyUI runs: no `Install: pip packages`, no new folder
+- At the restart the apply installs the pack, and the resolver of the same start includes its deps
 
 ---
 
 ## TC-14: Both Unified Resolver Code Paths [P0]
 
-Verify both code locations that guard per-node pip install behave correctly in unified mode:
+Verify both places that leave or run per-node pip install in unified mode:
 
 | Path | Guard Variable | Trigger | Location |
 |------|---------------|---------|----------|
-| Runtime install | `manager_util.use_unified_resolver` | API install while ComfyUI is running | `glob/manager_core.py` class method (~line 846) |
-| Startup lazy install | `_unified_resolver_succeeded` | Queued install processed at restart | `prestartup_script.py` `execute_lazy_install_script()` (~line 594) |
-
-> **Note**: The standalone `execute_install_script()` in `glob/manager_core.py` (~line 1881) also has a unified resolver guard but is reachable via `update-comfyui`, git-based node pack updates, gitclone operations, CLI, and legacy server paths. The guard is identical to the class method; see [Out of Scope](#out-of-scope-deferred).
+| Apply at the start | `manager_util.use_unified_resolver` (set by `--resolver-runs-next`) | A reserved install carried out by the start | `leave_install_script_to_the_start()` in both cores |
+| Startup lazy install | `_unified_resolver_succeeded` | A `#LAZY-INSTALL-SCRIPT` line | `prestartup_script.py` `execute_lazy_install_script()` |
 
 **Steps**:
 
-**Path 1 — Runtime API install (class method)**:
-```bash
-# While ComfyUI is running:
-curl -X POST http://localhost:8199/v2/manager/queue/task \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ui_id": "test-path1",
-    "client_id": "test-client",
-    "kind": "install",
-    "params": {
-      "id": "<node-pack-id>",
-      "version": "latest",
-      "selected_version": "latest",
-      "mode": "remote",
-      "channel": "default"
-    }
-  }'
-```
-
-> Choose a CNR node pack that has both `install.py` and `requirements.txt`.
+**Path 1 — Apply at the start**: reserve an install as in TC-6 and restart ComfyUI.
 
 **Path 2 — Startup lazy install (`execute_lazy_install_script`)**:
 1. Create a test node pack with both `install.py` and `requirements.txt`:
@@ -577,38 +556,21 @@ echo "['$COMFY_ROOT/custom_nodes/test_pack_lazy', '#LAZY-INSTALL-SCRIPT', '$PYTH
 3. Start ComfyUI (with `use_unified_resolver = true`)
 
 **Verify**:
-- Path 1: `[UnifiedDepResolver] deps deferred to startup batch resolution for <path>` appears, `install.py` runs immediately, `Install: pip packages` does NOT appear
+- Path 1: the apply runs neither pip nor `install.py` for the pack and leaves a `#LAZY-INSTALL-SCRIPT` line; `install.py` runs after the resolver
 - Path 2: `lazy install.py executed` is printed (install.py runs at startup), `Install: pip packages for` does NOT appear for the pack (skipped because `_unified_resolver_succeeded` is True after batch resolution)
 
 ---
 
-## TC-15: Behavior After Fallback in Same Process [P1]
+## TC-15: Behavior After Fallback in the Same Start [P1]
 
-**Precondition**: Resolver failed at startup (TC-4 or TC-5 scenario)
+**Precondition**: Resolver fails at startup (TC-4 or TC-5 scenario)
 
 **Steps**:
-1. Set up conflicting deps (as in TC-4) and start ComfyUI (resolver fails, flag reset to `False`)
-2. While still running, install a new node pack via API:
-```bash
-curl -X POST http://localhost:8199/v2/manager/queue/task \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ui_id": "test-postfallback",
-    "client_id": "test-client",
-    "kind": "install",
-    "params": {
-      "id": "<node-pack-id>",
-      "version": "latest",
-      "selected_version": "latest",
-      "mode": "remote",
-      "channel": "default"
-    }
-  }'
-```
+1. Set up conflicting deps (as in TC-4)
+2. Reserve the install of a new node pack as in TC-6, and restart ComfyUI (the resolver fails)
 
 **Verify**:
-- New node pack uses per-node pip install (not deferred)
-- `Install: pip packages` appears normally
+- The pack's `#LAZY-INSTALL-SCRIPT` line installs its requirements by pip (`Install: pip packages for`), then runs its `install.py`
 - On next restart with conflicts resolved, unified resolver retries if config still `true`
 
 ---
@@ -746,16 +708,16 @@ The following behaviors were confirmed during manual E2E testing:
 | 3 | P0 | uv unavailable fallback | Flag reset + per-node resume |
 | 4 | P0 | Compile failure fallback | Flag reset + per-node resume |
 | 5 | P0 | Install failure fallback | Flag reset + per-node resume |
-| 6 | P0 | install.py preserved | deps defer, install.py immediate |
+| 6 | P0 | install.py preserved | the apply leaves deps and install.py to the start; install.py runs once, after the resolver |
 | 7 | P0 | Dangerous pattern rejection | Security filtering |
 | 8 | P0 | Path separator rejection | `/` and `\` in package names |
 | 9 | P0 | index-url separation | All 4 variants + dedup |
 | 10 | P0 | Credential redaction | Log security |
 | 11 | P1 | Disabled packs excluded | Both `.disabled/` and `.disabled` suffix |
 | 12 | P2 | No dependencies | Empty pipeline |
-| 13 | P1 | Runtime install defer | Defer until restart |
-| 14 | P0 | Both unified resolver paths | runtime API (class method) + startup lazy install |
-| 15 | P1 | Post-fallback behavior | Per-node pip resumes in same process |
+| 13 | P1 | Runtime install reserved | Carried out at the restart |
+| 14 | P0 | Both unified resolver paths | apply at the start + startup lazy install |
+| 15 | P1 | Post-fallback behavior | Per-node pip for the applied packs in the same start |
 | 16 | P1 | Generic exception fallback | Distinct from uv-absent and batch-failed |
 | 17 | P0 | Restart dependency detection | Incremental node pack discovery across restarts |
 | 18 | P0 | Real node pack integration | Impact + Inspire Pack full pipeline |

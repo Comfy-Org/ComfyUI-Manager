@@ -21,9 +21,11 @@ Usage:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -31,6 +33,14 @@ import requests
 E2E_ROOT = os.environ.get("E2E_ROOT", "")
 COMFYUI_PATH = os.path.join(E2E_ROOT, "comfyui") if E2E_ROOT else ""
 CUSTOM_NODES = os.path.join(COMFYUI_PATH, "custom_nodes") if COMFYUI_PATH else ""
+MANAGER_FILES = (
+    os.path.join(COMFYUI_PATH, "user", "__manager") if COMFYUI_PATH else ""
+)
+RESERVED_FILE = (
+    os.path.join(MANAGER_FILES, "startup-scripts", "reserved-actions.json")
+    if MANAGER_FILES
+    else ""
+)
 SCRIPTS_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "scripts"
 )
@@ -44,10 +54,13 @@ PACK_ID = "ComfyUI_SigmoidOffsetScheduler"
 PACK_DIR_NAME = "ComfyUI_SigmoidOffsetScheduler"
 PACK_CNR_ID = "comfyui_sigmoidoffsetscheduler"
 PACK_VERSION = "1.0.1"
+PACK_KEY = PACK_CNR_ID
 
 # Polling configuration for async task completion
 POLL_TIMEOUT = 30       # max seconds to wait for an operation
 POLL_INTERVAL = 0.5     # seconds between polls
+
+APPLY_TIMEOUT = 300
 
 # A fresh environment has no cache of the Registry list. Manager fetches the
 # list when the server starts, and an install is refused until it is cached.
@@ -64,14 +77,18 @@ pytestmark = pytest.mark.skipif(
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _start_comfyui() -> int:
-    """Start ComfyUI and return its PID."""
-    env = {**os.environ, "E2E_ROOT": E2E_ROOT, "PORT": str(PORT)}
+def _start_comfyui(startup_timeout: int = 120) -> int:
+    env = {
+        **os.environ,
+        "E2E_ROOT": E2E_ROOT,
+        "PORT": str(PORT),
+        "TIMEOUT": str(startup_timeout),
+    }
     r = subprocess.run(
         ["bash", os.path.join(SCRIPTS_DIR, "start_comfyui.sh")],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=startup_timeout + 120,
         env=env,
     )
     if r.returncode != 0:
@@ -94,6 +111,11 @@ def _stop_comfyui():
     )
 
 
+def _stop_and_apply() -> int:
+    _stop_comfyui()
+    return _start_comfyui(startup_timeout=APPLY_TIMEOUT)
+
+
 def _queue_task(task: dict) -> None:
     """Queue a task and start the worker."""
     resp = requests.post(
@@ -103,6 +125,50 @@ def _queue_task(task: dict) -> None:
     )
     resp.raise_for_status()
     requests.post(f"{BASE_URL}/v2/manager/queue/start", headers={"Content-Type": "application/json"}, timeout=10)
+
+
+def _reserved() -> dict:
+    resp = requests.get(f"{BASE_URL}/v2/manager/reserved", timeout=10)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _remove_reservations() -> None:
+    if RESERVED_FILE and os.path.isfile(RESERVED_FILE):
+        os.remove(RESERVED_FILE)
+
+
+def _wait_task(ui_id: str) -> dict:
+    def _entry():
+        resp = requests.get(
+            f"{BASE_URL}/v2/manager/queue/history",
+            params={"ui_id": ui_id},
+            timeout=10,
+        )
+        return resp.json().get("history") if resp.status_code == 200 else None
+
+    assert _wait_for(lambda: bool(_entry())), (
+        f"Task {ui_id!r} did not reach queue/history within {POLL_TIMEOUT}s"
+    )
+    return _entry()
+
+
+def _installed_list() -> dict:
+    resp = requests.get(f"{BASE_URL}/v2/customnode/installed", timeout=10)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _in_installed_list(installed: dict) -> bool:
+    return any(
+        pkg.get("cnr_id", "").lower() == PACK_CNR_ID
+        for pkg in installed.values()
+        if isinstance(pkg, dict) and pkg.get("cnr_id")
+    )
+
+
+def _custom_nodes_listing() -> list[str]:
+    return sorted(os.listdir(CUSTOM_NODES))
 
 
 def _remove_pack(name: str) -> None:
@@ -160,6 +226,7 @@ def _registry_list_is_cached() -> bool:
 def comfyui():
     """Start ComfyUI once for the module, stop after all tests."""
     _remove_pack(PACK_DIR_NAME)
+    _remove_reservations()
     pid = _start_comfyui()
     try:
         assert _wait_for(_registry_list_is_cached, timeout=REGISTRY_TIMEOUT), (
@@ -169,6 +236,69 @@ def comfyui():
     finally:
         _stop_comfyui()
         _remove_pack(PACK_DIR_NAME)
+        _remove_reservations()
+
+
+@pytest.fixture(scope="module")
+def install_record(comfyui):
+    _remove_pack(PACK_DIR_NAME)
+    before = _custom_nodes_listing()
+
+    _queue_task({
+        "ui_id": "e2e-install",
+        "client_id": "e2e-install",
+        "kind": "install",
+        "params": {
+            "id": PACK_ID,
+            "version": PACK_VERSION,
+            "selected_version": "latest",
+            "mode": "remote",
+            "channel": "default",
+        },
+    })
+    task = _wait_task("e2e-install")
+    record = SimpleNamespace(
+        task=task,
+        listing_before=before,
+        listing_reserved=_custom_nodes_listing(),
+        reserved=_reserved()["reserved"],
+        installed_reserved=_installed_list(),
+    )
+
+    _stop_and_apply()
+    applied = _reserved()
+    record.reserved_applied = applied["reserved"]
+    record.last_result = applied["last_result"]
+    record.installed_applied = _installed_list()
+    return record
+
+
+@pytest.fixture(scope="module")
+def uninstall_record(install_record):
+    assert _pack_exists(PACK_DIR_NAME), "Precondition: the install must be applied first"
+    _queue_task({
+        "ui_id": "e2e-uninstall",
+        "client_id": "e2e-uninstall",
+        "kind": "uninstall",
+        "params": {
+            "node_name": PACK_CNR_ID,
+        },
+    })
+    task = _wait_task("e2e-uninstall")
+    record = SimpleNamespace(
+        task=task,
+        exists_reserved=_pack_exists(PACK_DIR_NAME),
+        reserved=_reserved()["reserved"],
+        installed_reserved=_installed_list(),
+    )
+
+    _stop_and_apply()
+    applied = _reserved()
+    record.reserved_applied = applied["reserved"]
+    record.last_result = applied["last_result"]
+    record.exists_applied = _pack_exists(PACK_DIR_NAME)
+    record.installed_applied = _installed_list()
+    return record
 
 
 # ---------------------------------------------------------------------------
@@ -183,62 +313,59 @@ class TestEndpointInstallUninstall:
     verification, installed-list API check.
     """
 
-    def test_install_via_endpoint(self, comfyui):
-        """POST /v2/manager/queue/task (install) -> pack appears on disk with .tracking."""
-        _remove_pack(PACK_DIR_NAME)
+    def test_install_task_is_reserved(self, install_record):
+        assert install_record.task["result"] == "success", install_record.task
+        assert install_record.task["status"]["status_str"] == "success", install_record.task
+        action = install_record.reserved.get(PACK_KEY)
+        assert action is not None, (
+            f"{PACK_KEY} not reserved after a successful install task: {install_record.reserved}"
+        )
+        assert action["kind"] == "install", action
+        assert re.match(r"^\d+(\.\d+)+", action["version"] or ""), action
 
-        _queue_task({
-            "ui_id": "e2e-install",
-            "client_id": "e2e-install",
-            "kind": "install",
-            "params": {
-                "id": PACK_ID,
-                "version": PACK_VERSION,
-                "selected_version": "latest",
-                "mode": "remote",
-                "channel": "default",
-            },
-        })
-        assert _wait_for(
-            lambda: _pack_exists(PACK_DIR_NAME),
-        ), f"{PACK_DIR_NAME} not found in custom_nodes within {POLL_TIMEOUT}s"
+    def test_reserved_install_changes_nothing_on_disk(self, install_record):
+        assert install_record.listing_reserved == install_record.listing_before, (
+            "custom_nodes changed while the install was only reserved"
+        )
+        assert not _in_installed_list(install_record.installed_reserved), (
+            f"{PACK_CNR_ID} is listed as installed while its install is only "
+            f"reserved: {list(install_record.installed_reserved)}"
+        )
+
+    def test_the_start_installs_the_reserved_pack(self, install_record):
+        assert _pack_exists(PACK_DIR_NAME), (
+            f"{PACK_DIR_NAME} not found in custom_nodes after the restart that applies the reservation"
+        )
         assert _has_tracking(PACK_DIR_NAME), f"{PACK_DIR_NAME} missing .tracking (not a CNR install?)"
+        assert install_record.reserved_applied == {}, (
+            f"the reservation outlived the start that applied it: {install_record.reserved_applied}"
+        )
+        assert install_record.last_result.get(PACK_KEY) == {
+            "kind": "install", "status": "success", "msg": "",
+        }, install_record.last_result
 
-    def test_installed_list_shows_pack(self, comfyui):
+    def test_installed_list_shows_pack(self, install_record):
         """GET /v2/customnode/installed includes the installed pack."""
-        # Self-contained precondition: ensure pack installed (don't rely on prior test)
-        if not _pack_exists(PACK_DIR_NAME):
-            _queue_task({
-                "ui_id": "e2e-setup",
-                "client_id": "e2e-setup",
-                "kind": "install",
-                "params": {
-                    "id": PACK_ID,
-                    "version": PACK_VERSION,
-                    "selected_version": "latest",
-                    "mode": "remote",
-                    "channel": "default",
-                },
-            })
-            assert _wait_for(lambda: _pack_exists(PACK_DIR_NAME)), (
-                "Setup failed: pack not installed"
-            )
-
-        resp = requests.get(f"{BASE_URL}/v2/customnode/installed", timeout=10)
-        resp.raise_for_status()
-        installed = resp.json()
-
-        package_found = any(
-            pkg.get("cnr_id", "").lower() == PACK_CNR_ID.lower()
-            for pkg in installed.values()
-            if isinstance(pkg, dict) and pkg.get("cnr_id")
-        )
-        assert package_found, (
-            f"{PACK_CNR_ID} not found in installed list: {list(installed.keys())}"
+        assert _in_installed_list(install_record.installed_applied), (
+            f"{PACK_CNR_ID} not found in installed list: "
+            f"{list(install_record.installed_applied)}"
         )
 
-    def test_uninstall_via_endpoint(self, comfyui):
-        """POST /v2/manager/queue/task (uninstall) -> pack removed from disk AND absent from API.
+    def test_uninstall_task_is_reserved_and_keeps_the_pack(self, uninstall_record):
+        assert uninstall_record.task["result"] == "success", uninstall_record.task
+        assert uninstall_record.reserved.get(PACK_KEY) == {
+            "kind": "uninstall", "version": None,
+        }, uninstall_record.reserved
+        assert uninstall_record.exists_reserved, (
+            f"{PACK_DIR_NAME} was deleted while the uninstall was only reserved"
+        )
+        assert _in_installed_list(uninstall_record.installed_reserved), (
+            f"{PACK_CNR_ID} left /v2/customnode/installed while the uninstall "
+            f"was only reserved: {list(uninstall_record.installed_reserved)}"
+        )
+
+    def test_the_start_uninstalls_the_pack(self, uninstall_record):
+        """The restart applies the uninstall -> pack removed from disk AND absent from API.
 
         WI-N strengthening: previously FS-only (`not _pack_exists`). The API
         `installed` endpoint is the authoritative contract surface: a pack is
@@ -247,49 +374,16 @@ class TestEndpointInstallUninstall:
         Defeats a regression where the FS delete succeeds but the installed
         cache still reports the pack (e.g. cache-invalidation bug).
         """
-        # Self-contained: ensure pack is installed before testing uninstall
-        if not _pack_exists(PACK_DIR_NAME):
-            _queue_task({
-                "ui_id": "e2e-uninstall-setup",
-                "client_id": "e2e-uninstall-setup",
-                "kind": "install",
-                "params": {
-                    "id": PACK_ID,
-                    "version": PACK_VERSION,
-                    "selected_version": "latest",
-                    "mode": "remote",
-                    "channel": "default",
-                },
-            })
-            assert _wait_for(lambda: _pack_exists(PACK_DIR_NAME)), (
-                "Setup failed: cannot install pack for uninstall test"
-            )
-
-        _queue_task({
-            "ui_id": "e2e-uninstall",
-            "client_id": "e2e-uninstall",
-            "kind": "uninstall",
-            "params": {
-                "node_name": PACK_CNR_ID,
-            },
-        })
-        assert _wait_for(
-            lambda: not _pack_exists(PACK_DIR_NAME),
-        ), f"{PACK_DIR_NAME} still exists after uninstall ({POLL_TIMEOUT}s timeout)"
-
-        # API cross-check: cnr_id must be absent from /v2/customnode/installed.
-        resp = requests.get(f"{BASE_URL}/v2/customnode/installed", timeout=10)
-        resp.raise_for_status()
-        installed = resp.json()
-        package_found = any(
-            pkg.get("cnr_id", "").lower() == PACK_CNR_ID.lower()
-            for pkg in installed.values()
-            if isinstance(pkg, dict) and pkg.get("cnr_id")
+        assert not uninstall_record.exists_applied, (
+            f"{PACK_DIR_NAME} still exists after the restart that applies the uninstall"
         )
-        assert not package_found, (
+        assert uninstall_record.last_result.get(PACK_KEY) == {
+            "kind": "uninstall", "status": "success", "msg": "",
+        }, uninstall_record.last_result
+        assert not _in_installed_list(uninstall_record.installed_applied), (
             f"FS delete succeeded but {PACK_CNR_ID} still present in "
             f"/v2/customnode/installed — cache-invalidation regression. "
-            f"Keys: {list(installed.keys())}"
+            f"Keys: {list(uninstall_record.installed_applied)}"
         )
 
 

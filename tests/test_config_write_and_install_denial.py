@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import ast
 import configparser
+import logging
 import os
 import sys
 
@@ -59,14 +60,14 @@ OWNED_KEYS = {
         "git_exe", "use_uv", "channel_url", "share_option", "bypass_ssl",
         "file_logging", "update_policy", "windows_selector_event_loop_policy",
         "model_download_by_agent", "downgrade_blacklist", "security_level",
-        "always_lazy_install", "network_mode", "db_mode",
+        "network_mode", "db_mode",
         "allow_git_url_install", "allow_pip_install",
     ),
     "glob": (
         "git_exe", "use_uv", "use_unified_resolver", "channel_url",
         "share_option", "bypass_ssl", "file_logging", "update_policy",
         "windows_selector_event_loop_policy", "model_download_by_agent",
-        "downgrade_blacklist", "security_level", "always_lazy_install",
+        "downgrade_blacklist", "security_level",
         "network_mode", "db_mode", "verbose",
         "allow_git_url_install", "allow_pip_install",
     ),
@@ -266,6 +267,21 @@ def test_unwritten_keys_survive(reader_core, point_config, tmp_path):
         "write_config() rebuilds [default] from its own key list.\nfile:\n%s"
         % (list(UNWRITTEN_KEYS), missing, reader, _read_raw(ini))
     )
+
+
+def test_a_config_with_the_removed_always_lazy_install_loads_quietly_and_keeps_the_line(reader_core, point_config, tmp_path, caplog):
+    reader, core = reader_core
+    ini = tmp_path / "config.ini"
+    _write_ini(ini, "[default]\nsecurity_level = normal\nalways_lazy_install = true\n")
+    point_config(ini)
+
+    with caplog.at_level(logging.WARNING):
+        config = _boot(core)
+        _settings_change(core, "db_mode", "local")
+
+    assert "always_lazy_install" not in config
+    assert caplog.records == []
+    assert _parse_disk(ini)["default"]["always_lazy_install"] == "true"
 
 
 def test_foreign_section_survives(reader_core, point_config, tmp_path):

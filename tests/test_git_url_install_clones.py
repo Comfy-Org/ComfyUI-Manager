@@ -15,9 +15,9 @@ def git(path, *args):
                           cwd=path, check=True, capture_output=True, text=True).stdout.strip()
 
 
-@pytest.fixture(params=['glob', 'legacy'])
-def core(request):
-    return import_reader(request.param)
+@pytest.fixture
+def core():
+    return import_reader('glob')
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ def install_by_url(core, origin, monkeypatch, tmp_path):
             (nodes / 'zz-pack' / 'pyproject.toml').write_text('[project]\nname = "zz-pack"\nversion = "1.0.0"\n')
             (nodes / 'zz-pack' / '.tracking').write_text('pyproject.toml')
             monkeypatch.setitem(core.unified_manager.active_nodes, 'zz-pack', ('1.0.0', str(nodes / 'zz-pack')))
-        result = asyncio.run(core.gitclone_install(URL, instant_execution=True, no_deps=True))
+        result = asyncio.run(core.gitclone_install(URL, no_deps=True))
         left = {str(path.relative_to(nodes)): 'the tip' if git(path, 'rev-parse', 'HEAD') == tip else 'a clone' for path in nodes.rglob('*') if (path / '.git').is_dir()}
         left.update({str(path.relative_to(nodes)): 'version 1.0.0' for path in nodes.rglob('*') if (path / '.tracking').is_file()})
         asked_for_a_version.assert_not_called()
@@ -87,7 +87,7 @@ def install_by_url(core, origin, monkeypatch, tmp_path):
     return run
 
 
-FLAGS = [{'instant_execution': True, 'no_deps': True}]
+FLAGS = [{'no_deps': True}]
 
 
 def test_url_of_a_repository_that_the_registry_lists_is_cloned(install_by_url, git_reads_the_origin_for_the_url):

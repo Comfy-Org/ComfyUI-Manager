@@ -20,10 +20,12 @@ Implement a unified dependency installation module that uses `uv` to resolve all
 **New flow (unified resolver mode):**
 ```mermaid
 graph TD
-    subgraph "Install Time (immediate)"
-        A1[User installs node pack X] --> A2[Git clone / download]
-        A2 --> A3["Run X's install.py (if exists)"]
-        A3 --> A4["Skip per-node pip install<br/>(deps deferred to restart)"]
+    subgraph "Request"
+        A1[User installs node pack X] --> A2[The install is reserved]
+    end
+
+    subgraph "ComfyUI Restart: cm-cli apply-reserved"
+        A3[Git clone / download X] --> A4["Leave X's requirements and install.py<br/>to a #LAZY-INSTALL-SCRIPT line"]
     end
 
     subgraph "ComfyUI Restart (startup batch)"
@@ -173,23 +175,21 @@ graph TD
 
 **Behavior:**
 - The unified resolver handles deps installation **at startup time only**
-- `install.py` execution is handled by the existing `execute_install_script()` flow and runs **immediately** at install time
-- Deps are deferred to startup batch resolution; `install.py` runs without waiting for deps
+- The start carries out a reserved install with `cm-cli apply-reserved --resolver-runs-next`, which leaves the node pack's deps and `install.py` to a `#LAZY-INSTALL-SCRIPT` line
+- `install.py` runs at the same start, after the resolver
 
 **Control flow specification (unified mode active):**
-- `execute_install_script()`: **skip** the `requirements.txt`-based individual pip install loop entirely (deps will be resolved at next restart)
-- `install.py` execution runs **immediately** as before
-- At next ComfyUI restart: `prestartup_script.py` runs the unified resolver for all installed node packs
+- The install script runner of a node pack, in the apply: run neither the `requirements.txt`-based pip loop nor `install.py`; leave a `#LAZY-INSTALL-SCRIPT` line
+- The same start then runs the unified resolver for all installed node packs, and the line's `install.py` after it
 
 **Control flow specification (unified mode inactive / fallback):**
-- Existing pip install loop runs as-is (no change)
-- `install.py` execution runs **immediately** as before
+- The apply runs the pip install loop and `install.py` of each node pack at once, as `cm-cli` does
 
 ### FR-7: Startup Batch Resolution
 
 **Behavior:**
 - When `use_unified_resolver=True`, **all dependency resolution is deferred to ComfyUI startup**
-- At install time: node pack itself is installed (git clone, etc.) and `install.py` runs immediately, but `requirements.txt` deps are **not** installed per-request
+- When the start carries out a reserved install: the node pack itself is installed (git clone, etc.), and its `requirements.txt` deps and `install.py` are left to the resolver and the `#LAZY-INSTALL-SCRIPT` line of the same start
 - At startup time: `prestartup_script.py` runs the unified resolver once for all installed node packs
 
 **Startup execution flow (in `prestartup_script.py`):**
@@ -201,9 +201,9 @@ graph TD
 6. On failure: log warning, `execute_lazy_install_script()` falls back to existing per-node pip install
 7. **Note**: Runs unconditionally when enabled, independent of `install-scripts.txt` existence
 
-**`execute_install_script()` behavior in unified mode:**
-- Skip the `requirements.txt` pip install loop entirely (deps will be handled at restart)
-- `install.py` execution still runs immediately
+**`execute_install_script()` behavior in unified mode (the apply at the start):**
+- The node pack runner leaves the `requirements.txt` pip loop and `install.py` to a `#LAZY-INSTALL-SCRIPT` line
+- The requirements of ComfyUI itself, after its update or version switch, are installed at once
 
 **`execute_lazy_install_script()` behavior in unified mode:**
 - Skip the `requirements.txt` pip install loop (already handled by startup batch resolver)
@@ -211,7 +211,7 @@ graph TD
 
 **Windows-specific behavior:**
 - Windows lazy install path also benefits from startup batch resolution
-- `try_install_script()` defers to `reserve_script()` as before for non-`instant_execution=True` installs
+- The start carries out the reserved installs with `cm-cli apply-reserved --resolver-runs-next`, which leaves each nodepack's requirements and `install.py` to the start (a `#LAZY-INSTALL-SCRIPT` line)
 
 ---
 
@@ -254,25 +254,26 @@ graph TD
 ### Scenario 1: Single Node Pack Installation (unified mode)
 ```
 User requests installation of node pack X
-→ Git clone / download node pack X
-→ Run X's install.py (if exists) — immediately
-→ Skip per-node pip install (deps deferred)
+→ The install is reserved
 → User restarts ComfyUI
+→ cm-cli apply-reserved: Git clone / download node pack X, leave its deps and install.py to the start
 → prestartup_script.py: Collect deps from ALL installed node packs (A,B,C,X)
 → uv pip compile resolves fully compatible versions
 → uv pip install -r for batch installation
 → PIPFixer environment correction
+→ Run X's install.py (if exists)
 ```
 
 ### Scenario 2: Multi Node Pack Batch Installation (unified mode)
 ```
 User requests installation of node packs X, Y, Z
-→ Each node pack: git clone + install.py — immediately
-→ Per-node pip install skipped for all
+→ Each install is reserved
 → User restarts ComfyUI
+→ cm-cli apply-reserved: git clone of X, Y, Z; their deps and install.py are left to the start
 → prestartup_script.py: Collect deps from ALL installed node packs (including X,Y,Z)
 → Single uv pip compile → single uv pip install -r
 → PIPFixer environment correction
+→ install.py of X, Y, Z
 ```
 
 ### Scenario 3: Dependency Resolution Failure (Edge Case)
@@ -309,8 +310,8 @@ Node pack's requirements.txt contains `-r ../../../etc/hosts` or `-e git+https:/
 ### Scenario 7: Concurrent Install Requests (unified mode)
 ```
 User requests installation of node packs A and B nearly simultaneously from UI
-→ Each request: git clone + install.py immediately, deps skipped
-→ On restart: single unified resolver run handles both A and B deps together
+→ Each request is reserved
+→ On restart: the apply installs A and B, then a single unified resolver run handles both A and B deps together
 → No concurrency issue (single batch at startup)
 ```
 
@@ -346,13 +347,13 @@ User requests installation of node packs A and B nearly simultaneously from UI
 
 | Install Path | Location | v1 Applied | Notes |
 |-------------|----------|------------|-------|
-| `UnifiedManager.execute_install_script()` | `glob/manager_core.py` (method) | ✅ Yes | Skips per-node pip in unified mode (deps deferred to restart) |
-| Standalone `execute_install_script()` | `glob/manager_core.py` (function) | ✅ Yes | Skips per-node pip in unified mode (deps deferred to restart) |
+| `UnifiedManager.execute_install_script()` | both cores (method) | ✅ Yes | Leaves pip and `install.py` to the start in unified mode (`#LAZY-INSTALL-SCRIPT`) |
+| Standalone `execute_install_script()` | glob core (function) | ✅ Yes | A clone by git URL asks the same mode first |
+| `install_comfyui_requirements()` | `legacy/manager_core.py` | ❌ No | The requirements of ComfyUI after its update or version switch, at once |
 | `execute_lazy_install_script()` | `prestartup_script.py` | ✅ Yes | Skips per-node pip in unified mode (already batch-resolved) |
 | Startup batch resolver | `prestartup_script.py` | ✅ Yes | **New**: Runs unified resolver once at startup for all node packs |
-| `install_manager_requirements()` | `glob/manager_core.py` | ❌ No | Manager's own deps |
-| `pip_install()` | `glob/manager_core.py` | ❌ No | UI direct install |
-| Legacy `execute_install_script()` (2 locations) | `legacy/manager_core.py` | ❌ No | Legacy paths |
+| `install_manager_requirements()` | `legacy/manager_core.py` | ❌ No | Manager's own deps, after an update of ComfyUI |
+| `pip_install()` | `legacy/manager_core.py` | ❌ No | UI direct install |
 | `cm_cli uv-compile` | `cm_cli/__main__.py` | ✅ Yes | Standalone CLI batch resolution (with `cm_global` values) |
 | `cm_cli install --uv-compile` | `cm_cli/__main__.py` | ✅ Yes | Per-node pip skipped, batch resolution after all installs |
 | `cm_cli reinstall --uv-compile` | `cm_cli/__main__.py` | ✅ Yes | Per-node pip skipped, batch resolution after all reinstalls; mutually exclusive with `--no-deps` |

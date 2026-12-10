@@ -54,7 +54,8 @@ def commits(tmp_path, git_reads_the_folder_of_the_test_for_each_prefix):
 
 
 @pytest.fixture
-def install(core, monkeypatch, tmp_path):
+def install(monkeypatch, tmp_path):
+    core = import_reader('glob')
     nodes = tmp_path / 'custom_nodes'
     nodes.mkdir()
     monkeypatch.setattr(core, 'get_default_custom_nodes_path', lambda: str(nodes))
@@ -64,8 +65,8 @@ def install(core, monkeypatch, tmp_path):
     monkeypatch.setattr(core.unified_manager, 'get_custom_nodes', AsyncMock(return_value={}))
     monkeypatch.setattr(core.unified_manager, 'get_cnr_by_repo', lambda url: None)
 
-    def run(url, instant_execution=True):
-        result = asyncio.run(core.gitclone_install(url, instant_execution=instant_execution, no_deps=True))
+    def run(url):
+        result = asyncio.run(core.gitclone_install(url, no_deps=True))
         run.message = str(result.msg)
         return result.result, {path.name: git(path, 'rev-parse', 'HEAD') for path in nodes.iterdir()}
 
@@ -78,24 +79,8 @@ def test_git_url_is_installed_at_its_commit(install, commits, prefix, rest, want
     assert install(prefix + rest.format(**commits)) == (True, {'zz-pack': commits[wanted]})
 
 
-def test_clone_that_the_helper_script_makes_on_windows_is_at_the_commit(install, commits, core, monkeypatch, tmp_path):
-    monkeypatch.setattr(core.platform, 'system', lambda: 'Windows')
-    (tmp_path / 'folder_paths.py').write_text('')
-    monkeypatch.setenv('COMFYUI_PATH', str(tmp_path))
-
-    assert install(f'https://{HOST}/grp/zz-pack.git@{commits["first"]}', instant_execution=False) == (True, {'zz-pack': commits['first']})
-
-
 def test_git_url_whose_commit_is_not_there_fails_and_leaves_no_clone(install, commits):
     assert install(f'https://{HOST}/grp/zz-pack.git@no-such-commit') == (False, {})
-
-
-def test_clone_that_the_helper_script_makes_on_windows_is_removed_when_the_commit_is_not_there(install, commits, core, monkeypatch, tmp_path):
-    monkeypatch.setattr(core.platform, 'system', lambda: 'Windows')
-    (tmp_path / 'folder_paths.py').write_text('')
-    monkeypatch.setenv('COMFYUI_PATH', str(tmp_path))
-
-    assert install(f'https://{HOST}/grp/zz-pack.git@no-such-commit', instant_execution=False) == (False, {})
 
 
 def test_user_of_a_git_url_with_no_path_is_not_a_commit(core):
@@ -223,19 +208,10 @@ def files_with_the_secret(folder):
     return sorted(str(path.relative_to(folder)) for path in folder.rglob('*') if path.is_file() and SECRET.encode() in path.read_bytes())
 
 
-@pytest.fixture(params=[False, True], ids=['in the process', 'by the helper script'])
-def install_as_on(request, install, core, monkeypatch, tmp_path):
-    if request.param:
-        monkeypatch.setattr(core.platform, 'system', lambda: 'Windows')
-        (tmp_path / 'folder_paths.py').write_text('')
-        monkeypatch.setenv('COMFYUI_PATH', str(tmp_path))
-    return lambda url: install(url, instant_execution=not request.param)
-
-
-def test_clone_of_a_url_with_a_user_and_a_password_is_made_with_them_and_keeps_neither(install_as_on, private_host, tmp_path, capfd):
+def test_clone_of_a_url_with_a_user_and_a_password_is_made_with_them_and_keeps_neither(install, private_host, tmp_path, capfd):
     host, granted = private_host
 
-    installed, folders = install_as_on(f'http://user:{SECRET}@{host}/zz-private.git')
+    installed, folders = install(f'http://user:{SECRET}@{host}/zz-private.git')
 
     assert (installed, sorted(folders), sorted(set(granted))) == (True, ['zz-private'], ['zz-private.git', 'zz-sub.git'])
     assert (tmp_path / 'custom_nodes' / 'zz-private' / 'sub' / '__init__.py').exists()
@@ -246,61 +222,47 @@ def test_clone_of_a_url_with_a_user_and_a_password_is_made_with_them_and_keeps_n
 
 @pytest.mark.parametrize('url', ['http://user:wrong-{secret}@{host}/zz-private.git', 'http://user:{secret}@{host}/zz-private.git@no-such-commit',
                                  'http://user:{secret}@{host}/no-such-repository.git'])
-def test_install_that_fails_says_no_password(install_as_on, install, private_host, tmp_path, capfd, url):
+def test_install_that_fails_says_no_password(install, private_host, tmp_path, capfd, url):
     host, _ = private_host
 
-    installed, folders = install_as_on(url.format(secret=SECRET, host=host))
+    installed, folders = install(url.format(secret=SECRET, host=host))
 
     assert (installed, folders, SECRET in install.message + ''.join(capfd.readouterr()), files_with_the_secret(tmp_path)) == (False, {}, False, [])
 
 
-def test_environment_with_an_empty_count_of_settings_for_git_is_no_error(install_as_on, private_host, monkeypatch):
+def test_environment_with_an_empty_count_of_settings_for_git_is_no_error(install, private_host, monkeypatch):
     host, _ = private_host
     monkeypatch.setenv('GIT_CONFIG_COUNT', '')
 
-    assert install_as_on(f'http://user:{SECRET}@{host}/zz-private.git')[0] is True
+    assert install(f'http://user:{SECRET}@{host}/zz-private.git')[0] is True
 
 
-def test_helper_script_of_the_pygit2_backend_is_given_the_user_and_the_password(install, private_host, core, monkeypatch, tmp_path):
-    host, granted = private_host
-    monkeypatch.setattr(core.platform, 'system', lambda: 'Windows')
-    (tmp_path / 'folder_paths.py').write_text('')
-    monkeypatch.setenv('COMFYUI_PATH', str(tmp_path))
-    monkeypatch.setenv('CM_USE_PYGIT2', '1')
-
-    installed, folders = install(f'http://user:{SECRET}@{host}/zz-private.git', instant_execution=False)
-
-    assert (installed, sorted(folders), sorted(set(granted)), files_with_the_secret(tmp_path)) == (True, ['zz-private'], ['zz-private.git', 'zz-sub.git'], [])
-    # what a clone of libgit2 has, and one of git has not
-    assert (tmp_path / 'custom_nodes' / 'zz-private' / '.git' / 'hooks' / 'README.sample').exists()
-
-
-def test_submodule_of_a_clone_at_a_commit_is_at_what_that_commit_names(install_as_on, private_host, tmp_path):
+def test_submodule_of_a_clone_at_a_commit_is_at_what_that_commit_names(install, private_host, tmp_path):
     host, _ = private_host
     first = git(tmp_path / 'private' / 'zz-private.git', 'rev-parse', 'HEAD~1')
 
-    installed, folders = install_as_on(f'http://user:{SECRET}@{host}/zz-private.git@{first}')
+    installed, folders = install(f'http://user:{SECRET}@{host}/zz-private.git@{first}')
 
     assert (installed, folders) == (True, {'zz-private': first})
     assert git(tmp_path / 'custom_nodes' / 'zz-private' / 'sub', 'rev-parse', 'HEAD') == git(tmp_path / 'private' / 'zz-sub.git', 'rev-parse', 'HEAD~1')
 
 
-def test_credential_helper_of_the_user_is_not_asked_and_not_given_the_password(install_as_on, private_host, monkeypatch, tmp_path):
+def test_credential_helper_of_the_user_is_not_asked_and_not_given_the_password(install, private_host, monkeypatch, tmp_path):
     host, _ = private_host
     (tmp_path / 'gitconfig').write_text(f'[credential]\n\thelper = "!f() {{ echo $1 >> {tmp_path / "called"}; }}; f"\n')
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(tmp_path / 'gitconfig'))
 
-    installed, _ = install_as_on(f'http://user:{SECRET}@{host}/zz-private.git')
+    installed, _ = install(f'http://user:{SECRET}@{host}/zz-private.git')
 
     assert (installed, (tmp_path / 'called').exists()) == (True, False)
 
 
-def test_user_without_a_password_is_the_user_that_the_credential_helper_is_asked_for(install_as_on, private_host, monkeypatch, tmp_path):
+def test_user_without_a_password_is_the_user_that_the_credential_helper_is_asked_for(install, private_host, monkeypatch, tmp_path):
     host, _ = private_host
     (tmp_path / 'gitconfig').write_text('[credential]\n\thelper = "!f() { grep -q username=user && echo password=' + SECRET + '; }; f"\n')
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(tmp_path / 'gitconfig'))
 
-    installed, folders = install_as_on(f'http://user@{host}/zz-private.git')
+    installed, folders = install(f'http://user@{host}/zz-private.git')
 
     assert (installed, sorted(folders)) == (True, ['zz-private'])
     assert git(tmp_path / 'custom_nodes' / 'zz-private', 'config', '--get', 'remote.origin.url') == f'http://{host}/zz-private.git'

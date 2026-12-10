@@ -2,6 +2,7 @@
 description:
     `manager_util` is the lightest module shared across the prestartup_script, main code, and cm-cli of ComfyUI-Manager.
 """
+import ast
 import csv
 import sysconfig
 import shutil
@@ -1533,6 +1534,10 @@ def sanitize(data):
 def sanitize_filename(input_string):
     result_string = re.sub(r'[^a-zA-Z0-9_]', '_', input_string)
     return result_string
+
+
+def parse_install_script_line(line):
+    return ast.literal_eval(line.decode('utf-8'))
 
 
 def robust_readlines(fullpath):

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from _install_flags_testutil import import_reader
-from test_pip_blacklist_matching import load_prestartup, set_lists  # noqa: F401 -- fixture
+from test_pip_blacklist_matching import install_by_the_function, load_prestartup, set_lists  # noqa: F401 -- fixture
 
 INDEX = 'https://example.invalid/whl/cu121'
 MIRROR = 'https://example.invalid/simple'
@@ -53,7 +53,7 @@ EDITABLE_ROWS = {
     '-e requests': ['-e', 'requests'],
     f'-e ./local --extra-index-url {INDEX}': ['-e', './local', '--extra-index-url', INDEX],
 }
-CORE_PATHS = [f'{tree} {path}' for tree in ('glob', 'legacy') for path in ('install', 'fix', 'install from a git url')]
+CORE_PATHS = [f'{tree} {path}' for tree, function in (('glob', 'install from a git url'), ('legacy', 'the requirements of ComfyUI')) for path in ('install', 'fix', function)]
 
 
 @pytest.fixture(params=[*CORE_PATHS, 'start'])
@@ -87,9 +87,10 @@ def installs(request, set_lists, monkeypatch, tmp_path, capsys):  # noqa: F811
     monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, cwd='.': executed.append(cmd[4:]) or int(cmd[4].startswith('-') and cmd[4] != '-e'))
     monkeypatch.setattr(core.unified_manager, 'processed_install', set())
     monkeypatch.setattr(core.unified_manager, 'unknown_active_nodes', {'pack': ('https://example.invalid/pack', str(tmp_path))})
-    action = {'install': lambda: core.unified_manager.execute_install_script(None, str(tmp_path), instant_execution=True),
-              'fix': lambda: core.unified_manager.unified_fix('pack', 'unknown', instant_execution=True).result,
-              'install from a git url': lambda: core.execute_install_script(None, str(tmp_path), instant_execution=True)}[path]
+    action = {'install': lambda: core.unified_manager.execute_install_script(None, str(tmp_path)),
+              'fix': lambda: core.unified_manager.unified_fix('pack', 'unknown').result,
+              'install from a git url': lambda: core.execute_install_script(None, str(tmp_path)),
+              'the requirements of ComfyUI': lambda: install_by_the_function(core, monkeypatch, str(tmp_path))}[path]
 
     def installs(line):
         return ran(action, line)
@@ -181,8 +182,8 @@ def test_a_row_that_names_a_path_of_the_nodepack_is_installed_for_each_nodepack_
     monkeypatch.setattr(core.unified_manager, 'processed_install', set())
     monkeypatch.setattr(core.unified_manager, 'unknown_active_nodes', {pack.name: (f'https://example.invalid/{pack.name}', str(pack)) for pack in packs})
     fixed = set()
-    action = {'install': lambda pack: core.unified_manager.execute_install_script(None, str(pack), instant_execution=True),
-              'fix': lambda pack: core.unified_manager.unified_fix(pack.name, 'unknown', instant_execution=True, fixed=fixed)}[path]
+    action = {'install': lambda pack: core.unified_manager.execute_install_script(None, str(pack)),
+              'fix': lambda pack: core.unified_manager.unified_fix(pack.name, 'unknown', fixed=fixed)}[path]
 
     for pack in packs:
         action(pack)
@@ -190,9 +191,8 @@ def test_a_row_that_names_a_path_of_the_nodepack_is_installed_for_each_nodepack_
     assert installed_in == SAME_ROW_OF_TWO_NODEPACKS[row]
 
 
-@pytest.mark.parametrize('tree', ['glob', 'legacy'])
-def test_the_manager_requirements_of_comfyui_are_read_by_the_same_rule(tree, set_lists, monkeypatch, tmp_path):  # noqa: F811
-    core = import_reader(tree)
+def test_the_manager_requirements_of_comfyui_are_read_by_the_same_rule(set_lists, monkeypatch, tmp_path):  # noqa: F811
+    core = import_reader('legacy')
     executed = []
     monkeypatch.setattr(core.subprocess, 'run', lambda cmd, **kwargs: executed.append(cmd[4:]))
     monkeypatch.delenv('COMFYUI_MANAGER_SKIP_MANAGER_REQUIREMENTS', raising=False)
