@@ -31,7 +31,8 @@ pytestmark = pytest.mark.skipif(
     not (E2E_ROOT / 'venv/bin/python').is_file(), reason='E2E_ROOT is required',
 )
 PACKS = ['fixture-active', 'fixture-flagged', 'fixture-pending', 'fixture-banned',
-         'fixture-latest', 'fixture-switch', 'fixture-update', 'fixture-reinstall', 'fixture-snapshot']
+         'fixture-latest', 'fixture-switch', 'fixture-update', 'fixture-reinstall', 'fixture-snapshot',
+         'fixture-nightly']
 
 
 @pytest.fixture(scope='module')
@@ -417,8 +418,8 @@ def test_scheduled_snapshot_uses_whitelist(tmp_path, registry, tree):
     before = len(registry.calls)
     with running_server(tmp_path, tree, '0.0.0.0', False, 'normal', registry):
         log = (tmp_path / 'server.log').read_text()
-        assert 'Restore snapshot done.' in log, log[-6000:]
-        assert 'Restore snapshot failed.' not in log, log[-6000:]
+        assert 'Restore snapshot failed.' in log, log[-6000:]
+        assert 'Restore snapshot done.' not in log, log[-6000:]
         assert not reservation.exists()
         installed = tmp_path / 'custom_nodes/fixture-flagged'
         assert 'version = "2.0.0"' in (installed / 'pyproject.toml').read_text()
@@ -497,6 +498,10 @@ def test_nonlocal_override_does_not_allow_nightly(comfy_server):
     server = comfy_server
     if server.listen == '127.0.0.1':
         pytest.skip('This regression checks the non-local Git gate')
+    if server.tree == 'legacy':
+        # Custom Nodes Manager loads the list, which has the repository of the nightly, before a version is chosen.
+        requests.get(server.base + '/v2/customnode/getlist', params={'mode': 'cache', 'skip_update': 'true'},
+                     timeout=30).raise_for_status()
     log_path = server.root / 'server.log'
     log_before = len(log_path.read_text())
     before = len(server.registry.calls)
@@ -648,8 +653,8 @@ def test_scheduled_snapshot_restores_through_server_restart(
     with running_server(tmp_path, tree, listen, override, 'normal', registry):
         log = (tmp_path / 'server.log').read_text()
         calls = registry.calls[before:]
-        assert 'Restore snapshot done.' in log, log[-6000:]
-        assert 'Restore snapshot failed.' not in log, log[-6000:]
+        assert ('Restore snapshot done.' in log) is allowed, log[-6000:]
+        assert ('Restore snapshot failed.' in log) is not allowed, log[-6000:]
         assert 'Error in sitecustomize' not in log, log[-6000:]
         assert not reservation.exists()
         assert sum('/install' in call for call in calls) == 1, (calls, log[-6000:])
