@@ -8,7 +8,7 @@ import {
 	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
 	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
-	showPopover, hidePopover, generateUUID, sanitizeUrl, leven
+	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme
 } from  "./common.js";
 
 // Registry titles, names and descriptions are server-escaped; other fields are raw.
@@ -791,17 +791,16 @@ export class CustomNodesManager {
 			borderColor: globalStyle.getPropertyValue('--border-color')
 		}
 
-		const colorPalette = this.app.ui.settings.settingsValues['Comfy.ColorPalette'];
-		this.colorPalette = colorPalette;
+		const theme = getDialogTheme(this.app);
 		Array.from(this.element.classList).forEach(cn => {
 			if (cn.startsWith("cn-manager-")) {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`cn-manager-${colorPalette}`);
+		this.element.classList.add(`cn-manager-${theme}`);
 
 		const options = {
-			theme: colorPalette === "light" ? "" : "dark"
+			theme: theme === "light" ? "" : "dark"
 		};
 
 
@@ -1182,7 +1181,7 @@ export class CustomNodesManager {
 			return;
 		}
 		const html = this.createNodePreview(nodeItem);
-		showPopover(target, html, "cn-preview cn-preview-"+this.colorPalette, {
+		showPopover(target, html, "cn-preview", {
 			positions: ['left'],
 			bgColor: this.colorVars.bgColor,
 			borderColor: this.colorVars.borderColor

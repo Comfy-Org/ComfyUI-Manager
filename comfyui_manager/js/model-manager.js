@@ -4,7 +4,7 @@ import {
 	manager_instance, rebootAPI, 
 	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, generateUUID,
-	sanitizeHTML, sanitizeUrl
+	sanitizeHTML, sanitizeUrl, getDialogTheme
 } from  "./common.js";
 
 // Model names and descriptions are server-escaped; other fields are raw.
@@ -293,16 +293,16 @@ export class ModelManager {
 	renderGrid() {
 
 		// update theme
-		const colorPalette = this.app.ui.settings.settingsValues['Comfy.ColorPalette'];
+		const theme = getDialogTheme(this.app);
 		Array.from(this.element.classList).forEach(cn => {
 			if (cn.startsWith("cmm-manager-")) {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`cmm-manager-${colorPalette}`);
+		this.element.classList.add(`cmm-manager-${theme}`);
 
 		const options = {
-			theme: colorPalette === "light" ? "" : "dark"
+			theme: theme === "light" ? "" : "dark"
 		};
 
 		const rows = this.modelList || [];

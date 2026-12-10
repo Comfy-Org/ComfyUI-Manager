@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A dialog of the legacy UI is drawn with a custom theme. A custom theme of
+  ComfyUI has an id that its author writes, such as `Dark (Better)`. The
+  Custom Nodes Manager and the Model Manager of the legacy UI put that id into
+  a class name of the dialog, and a browser refuses a class name that holds a
+  space: with such a theme the dialog stayed at its loading message and showed
+  no rows. The dialogs also took their light look only for the theme with the
+  id `light`, so a custom light theme got the dark grid and the link colors
+  that are meant for a dark background. A dialog now takes its look from the
+  theme itself: light for the built-in light theme and for a custom theme that
+  declares `light_theme`, dark for every other theme. The id of a theme is no
+  longer used as a class name.
 - An install by git URL is cloned into the folder of the whole repository
   name. **Install via Git URL** of the legacy UI and `cm-cli install <git url>`
   named the folder after the repository name up to its last dot:
