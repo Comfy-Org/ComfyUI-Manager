@@ -35,7 +35,8 @@ Per-row map (goal60-scenarios.md, 24 rows — spec §3 BINDING):
   SC-33  collection safety by construction: stdlib + pytest + requests
          (via pytest.importorskip) ONLY — no glob/ imports, no server imports,
          HTTP only at test time
-  SC-40  TestPublicListener (opt-in E2E_PUBLIC_LISTEN=1; L-P @ 0.0.0.0)
+  SC-40  TestPublicListener (opt-in E2E_PUBLIC_LISTEN=1; L-P @ 0.0.0.0,
+         loopback peer -> ALLOW, non-loopback peer -> 403)
   SC-41  batch S-C/S-C' E2E — DEFERRED (Q-5; spec FREEZE item 3; recorded here)
   SC-42  TestAllowArms.test_06_requirements_watchdog (L-A launch log)
 
@@ -487,9 +488,20 @@ def public_server(mount_worktree):
         _stop_server(holder)
     finally:
         try:
-            _reservation_guard()
+            # SC-40 rows now ALLOW from a loopback peer, so the L-P launch
+            # leaves the same residue classes as L-A: sweep them here so
+            # the SC-24 zero-residual sweep stays green.
+            _remove_pack(PACK_NAME)  # defensive re-sweep (primary assert is SC-40)
+            _pip_uninstall()         # defensive (primary assert is SC-40)
+            # Amendment A2: sweep the S-A fixture's transitive-dep residual
+            # class (python-slugify + text-unidecode ride the git
+            # transaction; verified NOT in ComfyUI's own requirements).
+            _run([str(VENV_PY), "-m", "pip", "uninstall", "-y", *TRANSITIVE_DEPS])
         finally:
-            _restore_config()
+            try:
+                _reservation_guard()
+            finally:
+                _restore_config()
 
 
 # ---------------------------------------------------------------------------
@@ -729,7 +741,9 @@ class TestPublicListener:
 
     @needs_network
     def test_01_sa_public_allow(self, public_server):
-        """Loopback peer on a public listener: git URL install allowed."""
+        """E2E-SC-40: S-A allow from a loopback peer on a public listener —
+        200 + real clone + clone-target proof. The pack is removed at the
+        end of the row so the SC-24 zero-residual sweep stays green."""
         _require_smoke(public_server)
         r = requests.post(f"{BASE_URL}/customnode/install/git_url",
                           json={"url": NODEPACK_URL}, timeout=120)
@@ -750,10 +764,18 @@ class TestPublicListener:
         assert remote_url in (expected, expected + ".git"), (
             f"clone targeted the WRONG repo: {remote_url!r} != {expected!r} (SC-40)"
         )
+        # Cleanup: the public fixture has no allow-style sweep of its own
+        # beyond the defensive teardown, so remove the pack here — a
+        # leftover clone would fail SC-24 (TestZeroResidual).
+        _remove_pack(PACK_NAME)
+        assert not _pack_exists(PACK_NAME), "clone dir still present after SC-40 cleanup"
 
     @needs_network
     def test_02_sb_public_allow(self, public_server):
-        """Loopback peer on a public listener: pip install reserved (200)."""
+        """E2E-SC-40: S-B allow from a loopback peer on a public listener —
+        200 = RESERVED, NOT INSTALLED (same VERBATIM oracle as SC-13).
+        The reservation line is cleared by the fixture teardown guard
+        (SC-23), so no restart is needed in this row."""
         _require_smoke(public_server)
         r = requests.post(f"{BASE_URL}/customnode/install/pip",
                           json={"packages": PIP_URL}, timeout=30)
@@ -786,7 +808,9 @@ class TestPublicListener:
         except requests.RequestException:
             pytest.skip("non-loopback address unreachable in this env (SC-40 remote arm)")
         assert probe.status_code == 200, "non-loopback smoke failed (SC-40 remote arm)"
-        # Clear the allow half's residue so the deny assertions read clean.
+        # Clear the allow half's residue so the deny assertions read clean
+        # (test_01 already removed the pack; the reservation line from
+        # test_02 is cleared here, teardown also guards it).
         _remove_pack(PACK_NAME)
         _reservation_guard()
         r = requests.post(f"{remote_base}/customnode/install/git_url",
