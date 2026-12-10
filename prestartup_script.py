@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 import atexit
@@ -836,7 +835,7 @@ def execute_startup_script():
             return
 
         try:
-            shutil.rmtree(path)
+            manager_util.force_rmtree(path)
             logging.info(f"## ComfyUI-Manager: DELETE => '{path}'")
         except Exception as e:
             logging.error(f"## ComfyUI-Manager: Failed to delete '{path}' ({e})")

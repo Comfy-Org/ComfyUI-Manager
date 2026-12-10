@@ -2286,7 +2286,7 @@ def reserve_script(repo_path, install_cmds):
 
 def try_rmtree(title, fullpath):
     try:
-        shutil.rmtree(fullpath)
+        manager_util.force_rmtree(fullpath)
     except Exception as e:
         logging.warning(f"[ComfyUI-Manager] An error occurred while deleting '{fullpath}', so it has been scheduled for deletion upon restart.\nEXCEPTION: {e}")
         reserve_script(title, ["#LAZY-DELETE-NODEPACK", fullpath])

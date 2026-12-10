@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Uninstall deletes a registry or nightly nodepack on Windows
+
+On Windows, uninstalling a registry or nightly nodepack that is a git clone
+failed with `[WinError 5] Access is denied` on a file under
+`.git\objects\pack`, which git makes read-only. The deletion scheduled for the
+restart failed the same way, so the nodepack stayed installed. Both now clear
+the read-only attribute of what Windows refuses to delete and delete it again.
+
 ### The nightly of a registry nodepack is cloned from the repository of the registry
 
 A channel entry of a repository that the registry does not list is known by
