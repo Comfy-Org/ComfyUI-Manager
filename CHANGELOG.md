@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Changed
+
+- When several nodepacks of the registry name one repository, a clone of it
+  is the nightly of the one whose `repository` is written without a `/` at
+  the end, before one written with it, and otherwise of the last one in the
+  registry, as before.
+
+- A URL of a branch, a folder, a page or a file of a repository of GitHub,
+  such as `https://github.com/owner/repo/tree/main/nodes/pack`,
+  `.../tree/dev`, `.../wiki/Home`, `.../releases/download/v1/pack.zip` or
+  `.../blob/main/pack.py`, names no repository. It was read by its last two
+  parts: the nightly install of a registry nodepack whose `repository` is
+  such a URL, and **Install via Git URL** of it, cloned
+  `https://github.com/nodes/pack`, which can be the repository of someone
+  else. Such a URL is now given to git as it is written, which git refuses
+  unless it is a repository, and a clone of the repository is not taken for
+  the nodepack of its branch or folder.
+
+- An empty `GITHUB_ENDPOINT` is no mirror. It used to make the Manager read a
+  URL of any host as one of GitHub, and clone `/owner/repo`. A clone whose
+  origin is a URL of GitHub behind a proxy, such as
+  `https://mirror.ghproxy.com/https://github.com/owner/repo`, is now the
+  nightly of the nodepack of that repository whatever `GITHUB_ENDPOINT` is;
+  when it was not set, such a clone was listed as `unknown`. Install via Git
+  URL and a snapshot restore clone such a URL as it is written, as before.
+
 ### Fixed
 
 - The Restart button of the Manager menu of the legacy UI restarts also when
@@ -37,6 +63,42 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   install by URL cloned into the shorter folder stays there and is still
   recognised as installed: an install of its URL again is refused with
   `Already exists:` and that folder, as before.
+- A URL of GitHub is read one way for its key, its clone address, its folder
+  and its nodepack, in the new UI, the legacy UI and `cm-cli` alike. A URL of
+  GitHub was read by its last two parts, and the address of a clone and the
+  name of its folder were each taken from the URL in a way of their own. A
+  `repository` of the registry that ends with `/`, such as
+  `https://github.com/owner/repo/`, was read as `repo/`, so a clone of the
+  repository was listed as `unknown` and not as the nightly of the nodepack.
+  It is now `owner/repo` (as #3664 for `main`). An entry of a channel written
+  with `.git` or a `/` at the end is now the row of its clone: its row stayed
+  `not installed` after its install. With `GITHUB_ENDPOINT` written with a `/`
+  at the end, a clone address had `//` before the owner.
+
+  **Install via Git URL** of the legacy UI, `cm-cli install <url>` and
+  `cm-cli reinstall <url>` with a URL that has a query or a fragment, such as
+  `https://github.com/owner/repo?tab=readme-ov-file`, named the folder
+  `repo?tab=readme-ov-file`. They now install the repository into the folder
+  `repo`, or as the nightly of the registry nodepack of the repository.
+
+  When an extension asks the Manager to install a nodepack of the node list
+  (`cm.try-install-custom-node`), the Manager finds a clone of it in the
+  folder it knows for the repository, also one that an earlier install by
+  URL cloned into the name up to the last dot, else in the folder of the
+  whole repository name. It looked only for the name up to the last dot, and
+  took a nodepack whose URL ends with `/` for installed when it was not.
+
+  A URL on `raw.githubusercontent.com` or `gist.github.com` names no
+  repository. A registry nodepack whose `repository` is a gist is cloned from
+  the gist, and no longer from `https://github.com/<owner>/<gist id>`.
+
+- In the legacy Custom Nodes Manager, a node that a workflow records with the
+  `owner/repo` of a repository of GitHub (`aux_id`) now finds its nodepack
+  also when the registry writes that repository with `.git` or a `/` at the
+  end. When several nodepacks name one repository, the
+  page shows the one that a clone of the repository is listed as, and no
+  longer the one that happened to come last in the list.
+
 - Uninstall deletes a registry or nightly nodepack on Windows. Uninstalling
   one that is a git clone could not delete the files under
   `.git\objects\pack`, which git makes read-only: the folder was moved to

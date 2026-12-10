@@ -520,7 +520,7 @@ async def task_worker():
                 # the remote URL. Downstream branches at L504/507 already
                 # handle url is None, so we just need a None-safe title.
                 url = core.unified_manager.unknown_active_nodes.get(node_name, (None,))[0]
-                title = os.path.basename(url) if url else node_name
+                title = core.unknown_node_id(url) if url else node_name
             else:
                 url = core.unified_manager.cnr_map[node_name].get('repository')
                 title = core.unified_manager.cnr_map[node_name]['name']
@@ -1579,7 +1579,7 @@ async def _queue_node_install(json_data, operation):
 
     else:
         # unknown
-        unknown_name = os.path.basename(json_data['files'][0])
+        unknown_name = core.unknown_node_id(json_data['files'][0])
         node_spec_str = f"{unknown_name}@unknown"
         git_url = json_data.get('files')
 
@@ -1644,7 +1644,7 @@ async def _fix_custom_node(json_data):
         node_name = node_id
     else:
         # unknown
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, json_data['version']
     temp_queue_batch.append(("fix", update_item))
@@ -1722,7 +1722,7 @@ async def _uninstall_custom_node(json_data):
     else:
         # unknown
         is_unknown = True
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     uninstall_item = json_data.get('ui_id'), node_name, is_unknown
     temp_queue_batch.append(("uninstall", uninstall_item))
@@ -1740,7 +1740,7 @@ async def _update_custom_node(json_data):
         node_name = node_id
     else:
         # unknown
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, json_data['version']
     temp_queue_batch.append(("update", update_item))
@@ -1805,7 +1805,7 @@ async def _disable_node(json_data):
     else:
         # unknown
         is_unknown = True
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, is_unknown
     temp_queue_batch.append(("disable", update_item))

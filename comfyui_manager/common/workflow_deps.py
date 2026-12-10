@@ -1,5 +1,7 @@
 import re
 
+from . import git_utils
+
 
 def recorded_identity(node):
     properties = node.get('properties')
@@ -10,7 +12,7 @@ def recorded_identity(node):
 
 
 def _repository_key(url):
-    return url.lower().rstrip('/').removesuffix('.git')
+    return git_utils.normalize_url(url).lower().rstrip('/').removesuffix('.git')
 
 
 def resolve_node_extension(node_name, cnr_id, aux_id, rext_map, preemption_map, patterns, cnr_map):

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from js_lift import NODE, JsSource, run_node, slice_braced, slice_object_entry
+from test_pack_with_two_mappings import served
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "comfyui_manager" / "js")))
 MANAGER = "custom-nodes-manager.js"
@@ -19,7 +20,7 @@ def nodes_column_and_list_text(states, mappings):
         JS.lift_declaration("common.js", "export function sanitizeHTML("),
         "const icons = {conflicts: '<svg></svg>'};",
         "const manager_instance = {datasrc_combo: {value: 'cache'}};",
-        "const fetchData = async () => ({data: %s});" % json.dumps(mappings),
+        "const fetchData = async () => ({data: %s});" % json.dumps(served(mappings)),
         "const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();",
         "const column = {%s};" % nodes_column,
         "const manager = {showStatus() {}, flyover: {show(title, body) { manager.list = body; }},",
