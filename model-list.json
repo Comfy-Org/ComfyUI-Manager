@@ -3372,17 +3372,6 @@
       "type": "zero123",
       "base": "zero123",
       "save_path": "checkpoints/zero123",
-      "description": "Stable Zero123 is a model for view-conditioned image generation based on [a/Zero123](https://github.com/cvlab-columbia/zero123).",
-      "reference": "https://huggingface.co/stabilityai/stable-zero123",
-      "filename": "stable_zero123.ckpt",
-      "url": "https://huggingface.co/stabilityai/stable-zero123/resolve/main/stable_zero123.ckpt",
-      "size": "8.58GB"
-    },
-    {
-      "name": "Zero123 3D object Model",
-      "type": "zero123",
-      "base": "zero123",
-      "save_path": "checkpoints/zero123",
       "description": "Zero123 original checkpoints in 105000 steps.",
       "reference": "https://huggingface.co/cvlab/zero123-weights",
       "filename": "zero123-105000.ckpt",
@@ -4693,17 +4682,6 @@
       "filename": "MoGe_ViT_L_fp16.safetensors",
       "url": "https://huggingface.co/Kijai/MoGe_safetensors/resolve/main/MoGe_ViT_L_fp16.safetensors",
       "size": "628MB"
-    },
-    {
-      "name": "kijai/MoGe_ViT_L_fp16.safetensors",
-      "type": "MoGe",
-      "base": "MoGe",
-      "save_path": "MoGe",
-      "description": "Safetensors versions of [a/https://github.com/microsoft/MoGe](https://github.com/microsoft/MoGe)",
-      "reference": "https://huggingface.co/Kijai/MoGe_safetensors",
-      "filename": "MoGe_ViT_L_fp16.safetensors",
-      "url": "https://huggingface.co/Kijai/MoGe_safetensors/resolve/main/MoGe_ViT_L_fp16.safetensors",
-      "size": "1.26GB"
     },
     
     {
