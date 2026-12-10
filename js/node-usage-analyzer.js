@@ -5,7 +5,7 @@ import {
 	fetchData, md5, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, uninstallNodes,
 	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager,
-	sanitizeHTML, safeHref
+	sanitizeHTML, safeHref, getDialogTheme
 } from "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -199,16 +199,16 @@ export class NodeUsageAnalyzer {
 	renderGrid() {
 
 		// update theme
-		const colorPalette = this.app.ui.settings.settingsValues['Comfy.ColorPalette'];
+		const theme = getDialogTheme(this.app);
 		Array.from(this.element.classList).forEach(cn => {
 			if (cn.startsWith("nu-manager-")) {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`nu-manager-${colorPalette}`);
+		this.element.classList.add(`nu-manager-${theme}`);
 
 		const options = {
-			theme: colorPalette === "light" ? "" : "dark"
+			theme: theme === "light" ? "" : "dark"
 		};
 
 		const rows = this.modelList || [];

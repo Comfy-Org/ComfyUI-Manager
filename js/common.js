@@ -634,6 +634,13 @@ export function getTimeAgo(dateStr) {
     return format(diff, 31536000000, 'year', 'last year', 'in a year', diff < 0);
 };
 
+export function getDialogTheme(app) {
+	const settings = app.ui.settings.settingsValues;
+	const id = settings['Comfy.ColorPalette'];
+	const light = id === "light" || settings['Comfy.CustomColorPalettes']?.[id]?.light_theme === true;
+	return light ? "light" : "dark";
+}
+
 export const loadCss = (cssFile) => {
 	const cssPath = import.meta.resolve(cssFile);
 	//console.log(cssPath);
