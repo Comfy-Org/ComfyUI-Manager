@@ -258,7 +258,7 @@ export async function install_via_git_url(url, manager_dialog) {
 	}
 
 	if(res.status == 200) {
-		show_message(`'${url}' is installed<BR>To apply the installed custom node, please <button id='cm-reboot-button4'><font size='3px'>RESTART</font></button> ComfyUI.`);
+		show_message(`The install of '${url}' is reserved.<BR>To carry it out, please <button id='cm-reboot-button4'><font size='3px'>RESTART</font></button> ComfyUI.`);
 
 		const rebootButton = document.getElementById('cm-reboot-button4');
 		const self = this;
@@ -469,6 +469,21 @@ export function showTerminal() {
 	catch(exception) {
 		// do nothing
 	}
+}
+
+const SHOWN_RESERVED_FAILURES = "comfyui-manager-reserved-failures-shown-for";
+export const COMFYUI_KEY = '/comfyui';
+
+export async function showReservedFailures() {
+	const { data } = await fetchData('/v2/manager/reserved', { cache: "no-store" });
+	const failed = Object.entries(data?.last_result ?? {}).filter(([key, result]) => result.status === 'error');
+	if (!failed.length || localStorage.getItem(SHOWN_RESERVED_FAILURES) === data.last_applied_at) {
+		return;
+	}
+
+	localStorage.setItem(SHOWN_RESERVED_FAILURES, data.last_applied_at);
+	const items = failed.map(([key, result]) => `<li>${sanitizeHTML(`${key == COMFYUI_KEY ? 'ComfyUI' : key} (${result.kind}): ${result.msg ?? ''}`)}</li>`);
+	show_message(`These reserved actions failed when ComfyUI started:<ul>${items.join('')}</ul>`);
 }
 
 let need_restart = false;

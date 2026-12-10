@@ -37,12 +37,10 @@ It reuses `manager_util` utilities and `cm_global` global state from the same pa
 
 ```mermaid
 flowchart TD
-    subgraph INSTALL_TIME["Install Time (immediate)"]
-        MC["manager_core.py<br/>execute_install_script() — 2 locations"]
-        MC -->|"use_unified_resolver=True"| SKIP["Skip per-node pip install<br/>(deps deferred to restart)"]
-        MC -->|"use_unified_resolver=False"| PIP["Existing pip install loop"]
-        SKIP --> INST["Run install.py"]
-        PIP --> INST
+    subgraph APPLY["Start: cm-cli apply-reserved (before the resolver)"]
+        MC["manager_core.py<br/>install script runner of a nodepack"]
+        MC -->|"use_unified_resolver=True<br/>(--resolver-runs-next)"| SKIP["Leave a #LAZY-INSTALL-SCRIPT line<br/>(no pip, no install.py)"]
+        MC -->|"use_unified_resolver=False"| PIP["pip install loop, then install.py"]
     end
 
     subgraph STARTUP["ComfyUI Restart (prestartup_script.py)"]
@@ -64,15 +62,17 @@ flowchart TD
 ```
 
 > **Key design change**: The unified resolver runs at **startup time** (module scope), not at install time.
-> At install time, `execute_install_script()` skips the pip loop when unified mode is active.
+> The server reserves installs; the start carries them out with `cm-cli apply-reserved` right before the resolver, and
+> with the resolver on, `execute_install_script()` leaves each nodepack's requirements and `install.py` to the start.
 > At startup, `prestartup_script.py` runs the resolver at module scope — unconditionally when enabled,
 > independent of `install-scripts.txt` existence. Blacklist/overrides/downgrade_blacklist are bypassed
 > (empty values passed); `uv pip compile` handles all conflict resolution natively.
 >
-> **Note**: `execute_install_script()` exists in 2 locations in the codebase (excluding legacy module).
-> - `UnifiedManager.execute_install_script()` (class method): Used for CNR installs, etc.
-> - Standalone function `execute_install_script()`: Used for updates, git installs, etc.
-> Both skip per-node pip install when unified mode is active.
+> **Note**: `execute_install_script()` exists as a method in both cores and as a function in the glob core.
+> - `UnifiedManager.execute_install_script()` (method): the install script runner of a nodepack.
+> - Function `execute_install_script()`: a clone by git URL.
+> Both ask `leave_install_script_to_the_start(repo_path)` first. The requirements of ComfyUI itself are installed at
+> once by the legacy core's `install_comfyui_requirements()`, also with the resolver on.
 
 ### 1.3 uv Command Strategy
 
@@ -389,24 +389,29 @@ for url in deps.extra_index_urls:
 
 ### 4.1 manager_core.py Modification Points
 
-**2 `execute_install_script()` locations — both skip deps in unified mode:**
+**The install script runners of a nodepack ask `leave_install_script_to_the_start(repo_path)`, which reads `manager_util.use_unified_resolver`:**
 
 #### 4.1.1 UnifiedManager.execute_install_script() (Class Method)
 
+The install script runner of a nodepack, in both cores. With `use_unified_resolver` on, it runs neither pip nor
+`install.py`: `leave_install_script_to_the_start(repo_path)` leaves a `#LAZY-INSTALL-SCRIPT` line, which the start runs
+after its resolver, with pip only when the resolver did not succeed. Only `cm-cli apply-reserved --resolver-runs-next`,
+which the start runs right before its resolver, turns the flag on in a process that installs nodepacks or updates
+ComfyUI.
+
 #### 4.1.2 Standalone Function execute_install_script()
 
-**Both locations use the same pattern when unified mode is active:**
+Runs the pip install loop and `install.py` at once. Used for a clone by git URL (the glob core's `gitclone_install`,
+which asks `leave_install_script_to_the_start(repo_path)` first, as the method does).
 
-1. `lazy_mode=True` → schedule and return early (unchanged)
-2. If `not no_deps and manager_util.use_unified_resolver`:
-   - **Skip** the `requirements.txt` pip install loop entirely (deps deferred to startup)
-   - Log: `"[UnifiedDepResolver] deps deferred to startup batch resolution"`
-3. If `not manager_util.use_unified_resolver`: existing pip install loop runs (unchanged)
-4. `install.py` execution: **always runs immediately** regardless of resolver mode
+The update and the version switch of ComfyUI (the legacy core's `update_comfyui` / `switch_comfyui`, carried out by
+`cm-cli` and by the start's apply) install its requirements with `install_comfyui_requirements()`, at once, also with
+the resolver on: the resolver reads them only as constraints, so it would not install them. It goes on past a line that
+fails and returns the lines that failed. `install_manager_requirements()` stays at once after an update of ComfyUI.
 
-> **Parameter ordering differs:**
-> - Method: `(self, url, repo_path, instant_execution, lazy_mode, no_deps)`
-> - Standalone: `(url, repo_path, lazy_mode, instant_execution, no_deps)`
+> **Signatures:**
+> - Method: `(self, url, repo_path, no_deps=False, fixed=None)`
+> - Standalone: `(url, repo_path, no_deps=False)`
 
 ### 4.1.3 Startup Batch Resolver (`prestartup_script.py`)
 
@@ -578,7 +583,7 @@ flowchart TD
     IL --> IL_TIMEOUT["TimeoutExpired 600s → fallback"]
 
     IL_OK --> PF["PIPFixer.fix_broken()<br/>Restore torch/opencv/frontend"]
-    PF --> LAZY["execute_lazy_install_script()<br/>(install.py only, deps skipped)"]
+    PF --> LAZY["execute_lazy_install_script()<br/>(install.py; pip only when the resolver failed)"]
 ```
 
 > **Fallback model**: On resolver failure at startup, `execute_lazy_install_script()` runs normally
@@ -638,15 +643,15 @@ sequenceDiagram
     participant UDR as UnifiedDepResolver
     participant UV as uv (CLI)
 
-    Note over User,MC: Install Time (immediate)
+    Note over User,MC: Request
     User->>MC: Install node pack X
-    MC->>MC: Git clone / download X
-    MC->>MC: Skip per-node pip (unified mode)
-    MC->>MC: Run X's install.py
-    MC-->>User: Node pack installed (deps pending)
+    MC-->>User: Install reserved
 
     Note over User,UV: ComfyUI Restart
     User->>PS: Start ComfyUI
+    PS->>MC: cm-cli apply-reserved --resolver-runs-next
+    MC->>MC: Git clone / download X
+    MC->>MC: Leave #LAZY-INSTALL-SCRIPT for X (no pip, no install.py)
     PS->>PS: Check use_unified_resolver
     PS->>UDR: Create resolver (module scope)
     UDR->>UDR: collect_requirements()<br/>(ALL installed node packs)
@@ -656,7 +661,7 @@ sequenceDiagram
     UV-->>UDR: Install result
     UDR-->>PS: ResolveResult(success=True)
     PS->>PS: PIPFixer.fix_broken()
-    PS->>PS: execute_lazy_install_script()<br/>(install.py only, deps skipped)
+    PS->>PS: execute_lazy_install_script()<br/>(X's install.py; pip only when the resolver failed)
     PS-->>User: ComfyUI ready
 ```
 
@@ -697,7 +702,7 @@ sequenceDiagram
 - Existing pip fallback path test
 - config.ini setting toggle test
 - Environment integrity verification after PIPFixer call
-- lazy_mode scheduling behavior verification (Windows simulation)
+- The `#LAZY-INSTALL-SCRIPT` line that the apply leaves, and its pip fallback when the resolver fails
 - `use_uv=False` + `use_unified_resolver=True` combination test
 - Large-scale dependency (50+ node packs) performance test
 

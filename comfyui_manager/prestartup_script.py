@@ -7,7 +7,6 @@ import re
 import locale
 import platform
 import json
-import ast
 import logging
 import traceback
 
@@ -76,6 +75,7 @@ manager_security.ensure_nodepack_whitelist(manager_files_path)
 manager_pip_overrides_path = os.path.join(manager_files_path, "pip_overrides.json")
 manager_pip_blacklist_path = os.path.join(manager_files_path, "pip_blacklist.list")
 restore_snapshot_path = os.path.join(manager_files_path, "startup-scripts", "restore-snapshot.json")
+reserved_actions_path = os.path.join(manager_files_path, "startup-scripts", "reserved-actions.json")
 manager_config_path = os.path.join(manager_files_path, 'config.ini')
 
 default_conf = {}
@@ -165,7 +165,7 @@ std_log_lock = threading.Lock()
 
 
 def handle_stream(stream, prefix):
-    stream.reconfigure(encoding=locale.getpreferredencoding(), errors='replace')
+    stream.reconfigure(encoding=locale.getpreferredencoding(), errors='backslashreplace')
     for msg in stream:
         if prefix == '[!]' and ('it/s]' in msg or 's/it]' in msg) and ('%|' in msg or 'it [' in msg):
             if msg.startswith('100%'):
@@ -621,49 +621,43 @@ def is_installed(name, reinstall=False):
     return True       # prevent downgrade
 
 
+def run_scheduled_cm_cli(command, path, *options):
+    def msg_capture(stream, prefix):
+        stream.reconfigure(encoding=locale.getpreferredencoding(), errors='backslashreplace')
+        for msg in stream:
+            if prefix == '[!]' and ('it/s]' in msg or 's/it]' in msg) and ('%|' in msg or 'it [' in msg):
+                if msg.startswith('100%'):
+                    print('\r' + msg, end="", file=sys.stderr),
+                else:
+                    print('\r'+msg[:-1], end="", file=sys.stderr),
+            else:
+                if prefix == '[!]':
+                    print(prefix, msg, end="", file=sys.stderr)
+                else:
+                    print(prefix, msg, end="")
+
+    new_env = os.environ.copy()
+    if 'COMFYUI_FOLDERS_BASE_PATH' not in new_env:
+        new_env["COMFYUI_FOLDERS_BASE_PATH"] = comfy_path
+
+    if 'COMFYUI_PATH' not in new_env:
+        new_env['COMFYUI_PATH'] = os.path.dirname(folder_paths.__file__)
+
+    from comfy.cli_args import args
+
+    allow_flagged = default_conf.get('allow_flagged_nodepack_install', '').lower() == 'true'
+    new_env['_COMFYUI_MANAGER_CNR_ALLOW_FLAGGED'] = str(
+        allow_flagged or manager_security.is_loopback_listener(args.listen)
+    ).lower()
+    new_env['_COMFYUI_MANAGER_CNR_WHITELIST_DIR'] = manager_files_path
+    cmd_str = [sys.executable, '-m', 'cm_cli', command, path, '--user-directory', manager_files_path, *options]
+    return process_wrap(cmd_str, custom_nodes_base_path, handler=msg_capture, env=new_env)
+
+
 if os.path.exists(restore_snapshot_path):
     try:
-        cloned_repos = []
-
-        def msg_capture(stream, prefix):
-            stream.reconfigure(encoding=locale.getpreferredencoding(), errors='replace')
-            for msg in stream:
-                if msg.startswith("CLONE: "):
-                    cloned_repos.append(msg[7:])
-                    if prefix == '[!]':
-                        print(prefix, msg, end="", file=sys.stderr)
-                    else:
-                        print(prefix, msg, end="")
-
-                elif prefix == '[!]' and ('it/s]' in msg or 's/it]' in msg) and ('%|' in msg or 'it [' in msg):
-                    if msg.startswith('100%'):
-                        print('\r' + msg, end="", file=sys.stderr),
-                    else:
-                        print('\r'+msg[:-1], end="", file=sys.stderr),
-                else:
-                    if prefix == '[!]':
-                        print(prefix, msg, end="", file=sys.stderr)
-                    else:
-                        print(prefix, msg, end="")
-
         print("[ComfyUI-Manager] Restore snapshot.")
-        new_env = os.environ.copy()
-        if 'COMFYUI_FOLDERS_BASE_PATH' not in new_env:
-            new_env["COMFYUI_FOLDERS_BASE_PATH"] = comfy_path
-
-        if 'COMFYUI_PATH' not in new_env:
-            new_env['COMFYUI_PATH'] = os.path.dirname(folder_paths.__file__)
-
-        from comfy.cli_args import args
-
-        allow_flagged = default_conf.get('allow_flagged_nodepack_install', '').lower() == 'true'
-        new_env['_COMFYUI_MANAGER_CNR_ALLOW_FLAGGED'] = str(
-            allow_flagged or manager_security.is_loopback_listener(args.listen)
-        ).lower()
-        new_env['_COMFYUI_MANAGER_CNR_WHITELIST_DIR'] = manager_files_path
-        cmd_str = [sys.executable, '-m', 'cm_cli', 'restore-snapshot', restore_snapshot_path,
-                   '--user-directory', manager_files_path, '--restore-to', custom_nodes_base_path]
-        exit_code = process_wrap(cmd_str, custom_nodes_base_path, handler=msg_capture, env=new_env)
+        exit_code = run_scheduled_cm_cli('restore-snapshot', restore_snapshot_path, '--restore-to', custom_nodes_base_path)
 
         if exit_code != 0:
             print("[ComfyUI-Manager] Restore snapshot failed.")
@@ -675,6 +669,29 @@ if os.path.exists(restore_snapshot_path):
         print("[ComfyUI-Manager] Restore snapshot failed.")
 
     os.remove(restore_snapshot_path)
+
+
+script_executed = False
+
+if os.path.exists(reserved_actions_path):
+    try:
+        print("[ComfyUI-Manager] Carry out the reserved actions.")
+        options = [option for path in folder_paths.get_folder_paths('custom_nodes') for option in ('--custom-nodes-path', path)]
+        if manager_util.use_unified_resolver and manager_util.dependency_management_enabled:
+            options.append('--resolver-runs-next')
+        exit_code = run_scheduled_cm_cli('apply-reserved', reserved_actions_path, *options)
+
+        if exit_code != 0:
+            print("[ComfyUI-Manager] A reserved action failed.")
+        else:
+            print("[ComfyUI-Manager] The reserved actions are done.")
+
+    except Exception as e:
+        print(e)
+        print("[ComfyUI-Manager] The reserved actions failed.")
+
+    os.remove(reserved_actions_path)
+    script_executed = True
 
 
 def execute_lazy_install_script(repo_path, executable):
@@ -751,46 +768,53 @@ def execute_lazy_cnr_switch(target, zip_url, from_path, to_path, no_deps, custom
     return True
 
 
-script_executed = False
-
 def execute_startup_script():
     global script_executed
     print("\n#######################################################################")
     print("[ComfyUI-Manager] Starting dependency installation/(de)activation for the extension\n")
 
-    custom_nodelist_cache = None
+    deletable_paths_cache = None
 
-    def get_custom_node_paths():
-        nonlocal custom_nodelist_cache
-        if custom_nodelist_cache is None:
-            custom_nodelist_cache = set()
+    def deletable_paths():
+        nonlocal deletable_paths_cache
+        if deletable_paths_cache is None:
+            deletable_paths_cache = set()
             for base in folder_paths.get_folder_paths('custom_nodes'):
                 for x in os.listdir(base):
                     fullpath = os.path.join(base, x)
                     if os.path.isdir(fullpath):
-                        custom_nodelist_cache.add(fullpath)
+                        deletable_paths_cache.add(fullpath)
 
-        return custom_nodelist_cache
+                for folder in (os.path.join(base, '.disabled'), os.path.join(base, '.disabled', '.trash')):
+                    if os.path.isdir(folder):
+                        deletable_paths_cache.update(os.path.join(folder, x) for x in os.listdir(folder))
+
+        return deletable_paths_cache
 
     def execute_lazy_delete(path):
-        # Validate to prevent arbitrary paths from being deleted
-        if path not in get_custom_node_paths():
-            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a custom node path, so the deletion has been canceled.")
-            return
-
+        """False when the deletion failed again, so it stays put off to the next start."""
         if not os.path.exists(path):
             logging.info(f"## ComfyUI-Manager: SKIP-DELETE => '{path}' (already deleted)")
-            return
+            return True
+
+        # Validate to prevent arbitrary paths from being deleted
+        if path not in deletable_paths():
+            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a custom node path, so the deletion has been canceled.")
+            return True
 
         try:
             manager_util.force_rmtree(path)
             logging.info(f"## ComfyUI-Manager: DELETE => '{path}'")
+            return True
         except Exception as e:
-            logging.error(f"## ComfyUI-Manager: Failed to delete '{path}' ({e})")
+            logging.error(f"## ComfyUI-Manager: Failed to delete '{path}' ({e}); it is put off to the next start.")
+            return False
 
     executed = set()
+    put_off = {}
+    put_off_lines = 0
     # Read each line from the file and convert it to a list using eval
-    with open(script_list_path, 'r', encoding="UTF-8", errors="ignore") as file:
+    with open(script_list_path, 'rb') as file:
         for line in file:
             if line in executed:
                 continue
@@ -798,7 +822,7 @@ def execute_startup_script():
             executed.add(line)
 
             try:
-                script = ast.literal_eval(line)
+                script = manager_util.parse_install_script_line(line)
 
                 if script[1].startswith('#') and script[1] != '#FORCE':
                     if script[1] == "#LAZY-INSTALL-SCRIPT":
@@ -811,7 +835,9 @@ def execute_startup_script():
                             execute_lazy_install_script(to_path, script[7])
 
                     elif script[1] == "#LAZY-DELETE-NODEPACK":
-                        execute_lazy_delete(script[2])
+                        if not execute_lazy_delete(script[2]):
+                            put_off.setdefault(script[2], line if line.endswith(b'\n') else line + b'\n')
+                            put_off_lines += 1
 
                 elif os.path.exists(script[0]):
                     reinstall = False
@@ -841,12 +867,16 @@ def execute_startup_script():
                     print(f"\n## ComfyUI-Manager: CANCELED => {script[1:]}")
 
             except Exception as e:
-                print(f"[ERROR] Failed to execute management script: {line} / {e}")
+                print(f"[ERROR] Failed to execute management script: {line.decode('utf-8', 'replace')} / {e}")
 
-    # Remove the script_list_path file
+    # a start that only failed to delete again does not restart for it, or it would restart for as long as the folder is held
     if os.path.exists(script_list_path):
-        script_executed = True
+        if len(executed) > put_off_lines:
+            script_executed = True
         os.remove(script_list_path)
+    if put_off:
+        with open(script_list_path, 'wb') as file:
+            file.writelines(put_off.values())
         
     print("\n[ComfyUI-Manager] Startup script completed.")
     print("#######################################################################\n")
@@ -911,9 +941,12 @@ if script_executed:
     else:
         cmds = manager_util.build_restart_command(sys.argv)
 
-        print(f"Command: {cmds}", flush=True)
+        print(f"Command: {cmds}")
         print("--------------------------------------------------------------------------\n")
 
+        # os.execv drops what the streams still hold; ComfyUI's log wrapper does not write through under PYTHONUNBUFFERED
+        sys.stdout.flush()
+        sys.stderr.flush()
         os.execv(sys.executable, cmds)
 
 

@@ -171,4 +171,4 @@ cm-cli uv-compile --user-directory /path/to/comfyui
 
 ### 8. Clear
 
-In the GUI, installations, updates, or snapshot restorations are scheduled to execute the next time ComfyUI is launched. The `clear` command clears this scheduled state, ensuring no pre-execution actions are applied.
+In the GUI, installations, updates, other custom node actions, the update or version switch of ComfyUI, and snapshot restorations are scheduled to execute the next time ComfyUI is launched. The `clear` command clears this scheduled state, ensuring no pre-execution actions are applied. The commands of `cm-cli` itself are carried out at once. A running ComfyUI takes the cleared state at its next request.

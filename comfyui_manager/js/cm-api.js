@@ -3,7 +3,7 @@ import { app } from "../../scripts/app.js";
 import { sleep, customConfirm, customAlert, show_message, sanitizeHTML, generateUUID, md5 } from "./common.js";
 
 // Enable a disabled node pack as the Enable button of the Custom Nodes Manager does: find the pack
-// in the node list, put it in the queue, and wait until the queue has finished it.
+// in the node list, put it in the queue, and wait until the queue has reserved it for the restart.
 // Returns { failure }, the reason, when the pack was not enabled, and otherwise { busy }: whether
 // the queue still holds other work.
 async function enableNodePack(target) {
@@ -128,7 +128,7 @@ async function tryInstallCustomNode(event) {
 
 		// A restart would cut off the work that was queued behind the pack.
 		if(busy) {
-			show_message(`'${title}' is enabled.<BR><BR>Other tasks are still in progress. Please restart ComfyUI after they are completed.`);
+			show_message(`The enable of '${title}' is reserved.<BR><BR>Other tasks are still in progress. Please restart ComfyUI after they are completed.`);
 			return false;
 		}
 

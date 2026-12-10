@@ -365,7 +365,7 @@ def test_install_that_is_run_at_once_is_left_to_pip(install, monkeypatch, tree):
     monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, cwd='.': executed.append(cmd) or 0)
     install_cmd = ['python', '-m', 'pip', 'install', f'git+{REPO}']
 
-    assert core.try_install_script(None, '.', install_cmd, instant_execution=True) is True
+    assert core.try_install_script(None, '.', install_cmd) is True
     assert executed == [install_cmd]
 
 
@@ -575,13 +575,8 @@ def packs(request, install, monkeypatch, tmp_path):
     return packs
 
 
-def reserved(tmp_path):
-    with open(tmp_path / 'install-scripts.txt', encoding='utf-8') as file:
-        return [ast.literal_eval(line) for line in file]
-
-
 def test_fix_of_a_pack_installs_its_url_requirement_again(packs, set_lists, monkeypatch, tmp_path):  # noqa: F811
-    """What a fix of a pack runs at once and what it reserves, also right after an install of the same pack in this session."""
+    """What a fix of a pack runs, also right after an install of the same pack in this session."""
     core = packs(pack=f'git+{REPO}\nscipy\n')
     pack = tmp_path / 'pack'
     executed = []
@@ -595,16 +590,11 @@ def test_fix_of_a_pack_installs_its_url_requirement_again(packs, set_lists, monk
 
     plain = ['install', f'git+{REPO}']
     forced = [*plain, '--force-reinstall', '--no-deps', '--no-cache-dir']
-    assert ran(lambda: manager.execute_install_script(None, str(pack), instant_execution=True)) == [plain, ['install', 'scipy']]
-    assert ran(lambda: manager.unified_fix('pack', 'unknown', instant_execution=True)) == [plain, forced, ['install', 'scipy']]
+    assert ran(lambda: manager.execute_install_script(None, str(pack))) == [plain, ['install', 'scipy']]
+    assert ran(lambda: manager.unified_fix('pack', 'unknown')) == [plain, forced, ['install', 'scipy']]
 
     set_lists(blacklist={f'git+{REPO}'})
-    assert ran(lambda: manager.unified_fix('pack', 'unknown', instant_execution=True)) == [['install', 'scipy']]
-
-    set_lists()
-    monkeypatch.setattr(core, 'get_config', lambda: {'always_lazy_install': True})
-    assert ran(lambda: manager.unified_fix('pack', 'unknown')) == []
-    assert [line[4:] for line in reserved(tmp_path)] == [forced, ['install', 'scipy']]
+    assert ran(lambda: manager.unified_fix('pack', 'unknown')) == [['install', 'scipy']]
 
 
 def test_fix_of_several_packs_by_one_command_runs_a_requirement_they_share_once(packs, monkeypatch, tmp_path):
@@ -613,7 +603,8 @@ def test_fix_of_several_packs_by_one_command_runs_a_requirement_they_share_once(
     An install after it leaves out what the fix has installed.
     """
     core = packs(first=f'git+{REPO}\nscipy\n', second=f'scipy\ngit+{REPO}\npillow\n')
-    monkeypatch.setattr(core, 'get_config', lambda: {'always_lazy_install': True})
+    executed = []
+    monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, cwd='.': executed.append(cmd[3:]) or 0)
     monkeypatch.setattr(core.unified_manager, 'processed_install', {f'git+{REPO}', 'scipy'})
     monkeypatch.setattr(core.unified_manager, 'resolve_node_spec', lambda spec, guess_mode=None: (spec, 'unknown', False))
     commands = [node for node in ast.parse(CM_CLI.read_text(encoding='utf-8')).body
@@ -627,35 +618,35 @@ def test_fix_of_several_packs_by_one_command_runs_a_requirement_they_share_once(
 
     scope['fix'](['first', 'second'], None, None, None, False)
 
-    forced = ['install', f'git+{REPO}', '--force-reinstall', '--no-deps', '--no-cache-dir']
-    assert [line[4:] for line in reserved(tmp_path)] == [forced, ['install', 'scipy'], ['install', 'pillow']]
+    plain = ['install', f'git+{REPO}']
+    assert executed == [plain, [*plain, '--force-reinstall', '--no-deps', '--no-cache-dir'], ['install', 'scipy'], ['install', 'pillow']]
 
     third = tmp_path / 'third'
     third.mkdir()
     (third / 'requirements.txt').write_text('pillow\nnumpy\n', encoding='utf-8')
+    del executed[:]
     core.unified_manager.execute_install_script(None, str(third))
-    assert [line[4:] for line in reserved(tmp_path)][3:] == [['install', 'numpy']]
+    assert executed == [['install', 'numpy']]
 
 
 def test_cm_cli_says_each_command_before_the_command_writes(packs, monkeypatch):
     """cm-cli runs the installer on its own stdout, and a pipe keeps what is printed until it is flushed."""
-    core = packs()
+    core = packs(pack='')
     written, out, said = [], [], []
     monkeypatch.setattr(core, 'manager_funcs', core.ManagerFuncs())
     monkeypatch.setattr(core.subprocess, 'check_call', lambda cmd, **options: said.append(''.join(out)))
     monkeypatch.setattr(sys, 'stdout', SimpleNamespace(write=written.append, flush=lambda: (out.extend(written), written.clear())))
 
-    assert core.try_install_script(None, '.', manager_util().fix_cmd([f'git+{REPO}']), instant_execution=True) is True
+    assert core.try_install_script(None, '.', manager_util().fix_cmd([f'git+{REPO}'])) is True
     assert [text.count('EXECUTE =>') for text in said] == [1, 2]
 
 
-def test_startup_skips_what_an_install_reserved_for_a_url_with_a_fragment(packs, monkeypatch, tmp_path):
-    core = packs(pack=f'git+{REPO}#egg=proto-dist\n{OTHER}#egg=other\n')
-    monkeypatch.setattr(core, 'get_config', lambda: {'always_lazy_install': True})
+def test_startup_skips_what_an_earlier_manager_reserved_for_a_url_with_a_fragment(packs, monkeypatch, tmp_path):
+    core = packs(pack='')
+    lines = [[str(tmp_path / 'pack'), *core.manager_util.make_pip_cmd(['install', *core.manager_util.pip_install_args(line, {})])]
+             for line in (f'git+{REPO}#egg=proto-dist', f'{OTHER}#egg=other')]
 
-    assert core.unified_manager.execute_install_script(None, str(tmp_path / 'pack')) is True
-
-    assert [cmd[-1] for cmd in startup_runs(tmp_path, reserved(tmp_path))] == [f'{OTHER}#egg=other']
+    assert [cmd[-1] for cmd in startup_runs(tmp_path, lines)] == [f'{OTHER}#egg=other']
 
 
 @pytest.fixture(scope='module')

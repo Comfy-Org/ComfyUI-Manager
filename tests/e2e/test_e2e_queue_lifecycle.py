@@ -35,6 +35,11 @@ HISTORY_DIR = (
     if COMFYUI_PATH
     else ""
 )
+RESERVED_FILE = (
+    os.path.join(COMFYUI_PATH, "user", "__manager", "startup-scripts", "reserved-actions.json")
+    if COMFYUI_PATH
+    else ""
+)
 SCRIPTS_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "scripts"
 )
@@ -97,6 +102,25 @@ def _wait_for(predicate, timeout=POLL_TIMEOUT, interval=POLL_INTERVAL):
     return False
 
 
+def _remove_reservations() -> None:
+    if RESERVED_FILE and os.path.isfile(RESERVED_FILE):
+        os.remove(RESERVED_FILE)
+
+
+def _cancel_reservations() -> None:
+    resp = requests.get(f"{BASE_URL}/v2/manager/reserved", timeout=10)
+    resp.raise_for_status()
+    for key in resp.json()["reserved"]:
+        cancel = requests.post(
+            f"{BASE_URL}/v2/manager/reserved/cancel",
+            json={"id": key},
+            timeout=10,
+        )
+        assert cancel.status_code in (200, 404), (
+            f"cancel of the reserved {key!r} returned {cancel.status_code}: {cancel.text[:200]}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -105,8 +129,15 @@ def _wait_for(predicate, timeout=POLL_TIMEOUT, interval=POLL_INTERVAL):
 def comfyui():
     """Start ComfyUI once for the module, stop after all tests."""
     pid = _start_comfyui()
-    yield pid
-    _stop_comfyui()
+    try:
+        yield pid
+    finally:
+        try:
+            _cancel_reservations()
+        except requests.RequestException:
+            pass
+        _stop_comfyui()
+        _remove_reservations()
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +257,6 @@ class TestQueueLifecycle:
         requests.post(f"{BASE_URL}/v2/manager/queue/reset", headers={"Content-Type": "application/json"}, timeout=10)
 
         UI_ID = "e2e-queue-lifecycle"
-        # Queue a lightweight task (install a small CNR package)
         task_payload = {
             "ui_id": UI_ID,
             "client_id": UI_ID,
@@ -276,18 +306,15 @@ class TestQueueLifecycle:
             "Our queued task did not complete within timeout"
         )
 
-        # Check history. If the server returns 400, it is the known
-        # TaskHistoryItem serialization bug — surface it via pytest.skip
-        # with a specific reason rather than silently passing, so the bug
-        # remains visible.
-        resp = requests.get(f"{BASE_URL}/v2/manager/queue/history", timeout=10)
-        # Server-side fix: TaskHistoryItem now serializes via model_dump(mode='json').
-        # Any 400 is a genuine failure, not a tolerated server bug.
-        assert resp.status_code == 200, (
-            f"Queue history unexpected status {resp.status_code}: {resp.text[:200]}"
-        )
-        data = resp.json()
-        assert "history" in data, "History response missing 'history' field"
+        try:
+            resp = requests.get(f"{BASE_URL}/v2/manager/queue/history", timeout=10)
+            assert resp.status_code == 200, (
+                f"Queue history unexpected status {resp.status_code}: {resp.text[:200]}"
+            )
+            data = resp.json()
+            assert "history" in data, "History response missing 'history' field"
+        finally:
+            _cancel_reservations()
 
     def test_history_with_ui_id_filter(self, comfyui):
         """GET /v2/manager/queue/history?ui_id=X returns entries matching the filter.
@@ -363,6 +390,7 @@ class TestQueueLifecycle:
             assert _wait_for(_seed_done, timeout=120), (
                 "seed task for ui_id filter did not complete within timeout"
             )
+            _cancel_reservations()
 
         # Filter request (action under test)
         resp = requests.get(

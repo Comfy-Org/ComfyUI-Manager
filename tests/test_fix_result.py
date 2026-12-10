@@ -19,10 +19,8 @@ def fix(request, set_lists, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(core.unified_manager, 'processed_install', set())
     monkeypatch.setattr(core.unified_manager, 'unknown_active_nodes', {'pack': ('https://example.invalid/pack', str(pack))})
 
-    def fix(fails=(), node='pack', system='Linux', always_lazy_install=False):
+    def fix(fails=(), node='pack'):
         monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, cwd='.': int(cmd[-1] in fails))
-        monkeypatch.setattr(core.platform, 'system', lambda: system)
-        monkeypatch.setattr(core, 'get_config', lambda: {'always_lazy_install': always_lazy_install})
         result = core.unified_manager.unified_fix(node, 'unknown')
         return result.result, result.msg
 
@@ -36,11 +34,6 @@ def test_fix_whose_commands_all_run_succeeds(fix):
 @pytest.mark.parametrize('fails', ['second', 'install.py'])
 def test_fix_fails_when_a_command_of_its_install_script_fails(fix, fails):
     assert fix(fails=[fails]) == (False, 'Failed to execute install script: pack@unknown')
-
-
-@pytest.mark.parametrize('reserved', [{'always_lazy_install': True}, {'system': 'Windows'}])
-def test_fix_that_is_reserved_succeeds_before_its_commands_run(fix, reserved):
-    assert fix(fails=['second'], **reserved) == (True, None)
 
 
 def test_fix_of_a_nodepack_that_is_not_there_fails(fix):

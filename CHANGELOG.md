@@ -9,6 +9,137 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- Nodepack actions that a UI asks for are reserved, and the next start of
+  ComfyUI carries them out. An install, reinstall, uninstall, update, version
+  switch, fix, enable or disable, including Update All and the install by git
+  URL of the legacy UI, no longer changes anything in `custom_nodes` while
+  ComfyUI runs. The server checks it when it is asked, as before: the security
+  level, the install flags, the refusal of ComfyUI-Manager itself, the target
+  and its registry version or repository, and the Flagged policy, and it makes
+  every check that the carrying out makes before it changes anything, such as a
+  folder that is in the way. It answers as before, except that the update of a
+  git nodepack is reserved without a fetch and so is never answered as up to
+  date, and it reserves the action for its nodepack in
+  `startup-scripts/reserved-actions.json`, which only its owner can read. A
+  later action on the same nodepack replaces the reserved one, and one that
+  finds the nodepack already as it asks, such as an uninstall of a nodepack
+  whose install is reserved, cancels it. An install of a version that is
+  disabled is reserved as its enable, and Update All leaves a nodepack that has
+  a reserved action as it is. The next start carries the actions out in order
+  with `cm-cli apply-reserved`, in every custom nodes folder of ComfyUI, before
+  the dependency resolver, checks the Flagged policy and the whitelist again,
+  goes on after an action that failed, writes what it did to
+  `reserved-actions-result.json`, also when it stops early, and restarts once
+  more. When the resolver is on, the start runs the install scripts of what it
+  installed, reinstalled, updated or fixed after the resolver, and installs
+  their requirements by pip when the resolver fails or `uv` is missing; so the
+  failure of such a script shows in the log of the start and not in the
+  results, a reinstall cannot put the previous installation back for it, and a
+  fix does not force the reinstall of the requirements.
+  `GET /v2/manager/reserved` lists the reserved actions, by the registry id in
+  lower case or by the folder name of an unknown nodepack, and what the last
+  start reported, `POST /v2/manager/reserved/cancel` cancels one, the websocket
+  state has `reserved_packs`, and the feature flag
+  `extension.manager.supports_reserved_actions` tells the frontend. The legacy
+  Custom Nodes Manager shows the reserved action on its row with a Cancel
+  button in place of `Restart Required`, offers Restart, with the line `The
+  actions are reserved. Restart ComfyUI to carry them out, then refresh the
+  browser.`, while any action is reserved, also after the page is reloaded,
+  and shows once what failed at the start. Its Enable button, which names no version, enables the installed
+  nodepack: for a nodepack that was no longer disabled it failed with
+  `not available node: <id>@None`. Model downloads, pip installs and
+  snapshots are done as before.
+
+  The update and the version switch of ComfyUI are reserved too, under the key
+  `/comfyui` with the kinds `update-comfyui` and `switch-comfyui`. When it is
+  asked, the server checks without a fetch that ComfyUI is a git repository,
+  that it has a remote and that a switch names a tag ComfyUI has, so an update
+  is never answered as up to date. A release update no longer needs a local
+  `master` branch, where it failed with `Failed to checkout 'master' branch`.
+  The update task answers `success` instead of
+  `success-stable-<tag>`, `success-nightly` or `skip`, and the switch route
+  answers 200 for the reservation. A later update or switch replaces the
+  reserved one, and a switch to the version ComfyUI is at cancels it. The next
+  start carries it out after the nodepack actions and installs the
+  requirements of ComfyUI at once, as `cm-cli update comfyui` does, also when
+  the resolver is on, so a version that ComfyUI pins replaces a newer one that
+  is installed. A switch installed none of them before, and neither did an
+  update asked through the new UI's server with the resolver on. After an
+  update the start installs the Manager's requirements, and it reports the
+  version reached. A requirement that fails does not stop the others; the
+  update or switch, and `cm-cli update comfyui`, then say which failed
+  (`... but these of its requirements could not be installed: <lines>`),
+  where the start stopped at that line or the server reported an update.
+  Updates and switches of ComfyUI fetch from the remote that its `master`
+  branch tracks, and from the first remote otherwise, where the update to the
+  newest release fetched the first remote only. An update to the newest
+  release whose fetch fails was carried out with the releases already in the
+  repository, and is now a failure; an update of a ComfyUI whose repository has
+  no remote is refused with `ComfyUI has no remote to update from` when it is
+  asked, and a switch to nightly with `ComfyUI has no remote to switch from`, as
+  the release refused it. A switch to nightly installs the requirements of the default branch
+  also when ComfyUI is already at its remote head. A nightly update that fails
+  after it moved ComfyUI from a release to its default branch puts ComfyUI back
+  at that release, and a ComfyUI on a branch stays on it.
+  A switch sets `update_policy` when the start carries it out. In the legacy
+  menu, Update ComfyUI and Switch ComfyUI read `Cancel ComfyUI update` and
+  `Cancel switch to <version>` while their action is reserved, also after a
+  reload, and Update All leaves a reserved action of ComfyUI as it is. The
+  result dialog of Update All lists the nodepacks whose update it reserved,
+  says when the update of ComfyUI is reserved and why it was refused, and asks
+  for a restart while anything is reserved.
+
+  `cm-cli` carries its commands out at once. `cm-cli update` reserved the
+  version switch of a registry nodepack for the next start and now switches it
+  at once, and on Windows `cm-cli update` of a nightly or unknown nodepack,
+  `cm-cli fix` and `cm-cli install <git url>` run their scripts at once as
+  well. An update of a version or a kind (registry or nightly) that is not
+  enabled, or of a nodepack whose folder is gone, answers
+  `Update not available` instead of failing with a `KeyError` or a missing
+  file, a version switch of a nodepack whose folder is gone answers
+  `Specified active node not exists`, a git install into a folder that exists
+  answers `Install path already exists`, an uninstall of disabled versions
+  whose folders are gone answers `Not installed` instead of putting their
+  deletion off, and a registry nodepack is found, also by the registry,
+  whatever the letter case of its id. `cm-cli update comfyui` of a ComfyUI whose
+  remote cannot be fetched fails with `Updating ComfyUI has failed.` and
+  changes nothing; it said `ComfyUI is updated.` and moved ComfyUI to the
+  remote branch it had fetched before when that was ahead or when ComfyUI was
+  on no branch, and `ComfyUI is already up to date.` otherwise. An update of a
+  ComfyUI on no branch moves it to its default branch only after the fetch,
+  installs the requirements whenever the checked-out commit changes, also when
+  that branch was level with its remote, where none were installed, and says
+  it is up to date when the commit stays. A nightly update of a `master` that is
+  ahead of its remote says it is up to date and installs nothing, where it
+  installed the requirements again. `cm-cli clear` also clears the
+  reserved actions, and a running ComfyUI takes the cleared state. The server
+  leaves no install script or requirement to the next start apart from a pip
+  install that the user asks for, so `always_lazy_install` is no longer read;
+  a `config.ini` that still has it loads as before.
+
+  An uninstall that cannot delete a folder, as `cm-cli` and the start carry it
+  out, no longer reports the nodepack as removed (#3301), also for a nodepack
+  that no list knows, where it raised and left part of the folder. It fails
+  with `Removal has not completed. Scheduled for deletion upon restart:` and
+  the folders, the Manager keeps each version whose deletion was put off as
+  installed, and the start deletes it; a start that carries out a reserved
+  uninstall deletes it right after. The start now deletes a disabled version
+  whose deletion was put off and a folder that an uninstall moved to the trash,
+  which it refused as `not a custom node path`, and the trash of a disabled
+  version is `custom_nodes/.disabled/.trash`, not
+  `custom_nodes/.disabled/.disabled/.trash`. An install, reinstall, version
+  switch, enable or disable that `cm-cli` or the start carries out into a
+  folder whose deletion was put off, and a deletion of that folder, cancel the
+  put-off deletion, so the start no longer deletes what has been put there
+  since. An install that finds the nodepack installed, an enable that finds it
+  enabled, a disable that finds it disabled, a version switch that finds the
+  version in place, an update and a fix cancel the put-off deletion of the
+  folders they keep, and only of those: an action on an unknown nodepack does
+  not cancel that of a registry nodepack with the same id, nor the reverse. A
+  deletion that fails again keeps its put-off line, also at the start, which
+  dropped the line and left the half-deleted folder to be loaded by every later
+  start; the start keeps one line for the folder and does not restart for it.
+
 - **Update All** of the legacy UI shows its result in a dialog of its own. The
   result was written into the error box of ComfyUI: red text, with the
   Restart button in the middle of a sentence. The stylesheet of ComfyUI takes
@@ -27,6 +158,21 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   which raised an error in the page.
 
 ### Fixed
+
+- The log says why a fetch of ComfyUI failed. `Failed to fetch ComfyUI`, which
+  the list of its versions logs, gave no reason. An update or a switch of
+  ComfyUI whose fetch fails logs `Failed to fetch '<path>':` with the reason.
+
+- The start writes out what it printed before it restarts ComfyUI. With
+  `PYTHONUNBUFFERED=1`, the lines that what the start ran wrote to stderr,
+  such as the reason a snapshot restore or a reserved action failed, were lost
+  at the restart.
+
+- The first disable of a git clone on Windows, when `custom_nodes\.disabled`
+  did not exist yet, left two copies of the nodepack: the move fell back to a
+  copy and a delete, which stopped at git's read-only files. A disable and an
+  enable now move the folder by a rename into a parent that exists, and fail
+  without a copy when they cannot.
 
 - The Restart button of the Manager menu of the legacy UI restarts also when
   an extension translates its label. It restarted ComfyUI only when its label

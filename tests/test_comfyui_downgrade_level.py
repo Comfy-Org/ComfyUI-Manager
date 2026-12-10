@@ -49,8 +49,9 @@ def load(monkeypatch, security_level, listener, described="v0.3.60"):
     core = SimpleNamespace(
         get_config=lambda: {"security_level": security_level,
                             "network_mode": "personal_cloud" if listener == "personal_cloud" else "public"},
-        is_comfyui_downgrade=downgrade["is_comfyui_downgrade"], switch_comfyui=switched.append,
-        update_to_stable_comfyui=lambda path: updated.append(path) or ("skipped", None),
+        is_comfyui_downgrade=downgrade["is_comfyui_downgrade"],
+        check_switch_comfyui=lambda version: switched.append(version) or SimpleNamespace(result=True),
+        check_update_comfyui=lambda stable: updated.append(stable) or SimpleNamespace(result=True),
     )
     security = load_functions(PACKAGE / "glob/utils/security_utils.py", {"is_allowed_security_level"}, {
         "core": core, "args": SimpleNamespace(listen="127.0.0.1" if listener == "loopback" else "0.0.0.0"),
@@ -62,6 +63,7 @@ def load(monkeypatch, security_level, listener, described="v0.3.60"):
         "folder_paths": SimpleNamespace(__file__="comfyui/folder_paths.py"), "core": core,
         "security_utils": SimpleNamespace(**security), "OperationResult": models.OperationResult,
         "UpdateComfyUIParams": models.UpdateComfyUIParams, "SECURITY_MESSAGE_HIGH_P": "",
+        "reserved_actions": SimpleNamespace(COMFYUI_KEY="/comfyui", request=lambda key, outcome: True),
     }
     path = PACKAGE / "glob/manager_server.py"
     nodes = [node for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
@@ -83,7 +85,7 @@ def test_a_task_for_an_older_release_needs_the_level_of_the_switch_route(monkeyp
     result = glob.task("v0.3.59")
 
     if switch_allowed(security_level, listener):
-        assert result == "success-switched-v0.3.59"
+        assert result == "success"
         assert glob.switched == ["v0.3.59"]
     else:
         assert result == "failed"
@@ -98,7 +100,7 @@ def test_a_task_for_an_older_release_needs_the_level_of_the_switch_route(monkeyp
 def test_a_task_for_an_update_is_not_held_to_a_level(monkeypatch, version, security_level, listener):
     glob = load(monkeypatch, security_level, listener)
 
-    assert glob.task(version) == f"success-switched-{version}"
+    assert glob.task(version) == "success"
     assert glob.switched == [version]
 
 
@@ -117,7 +119,7 @@ def test_releases_are_compared_by_their_numbers(monkeypatch, described, version,
 
     result = glob.task(version)
 
-    assert (result, glob.switched) == (("failed", []) if older else (f"success-switched-{version}", [version]))
+    assert (result, glob.switched) == (("failed", []) if older else ("success", [version]))
 
 
 @pytest.mark.parametrize("version", [
@@ -132,7 +134,7 @@ def test_what_is_not_a_release_tag_is_held_like_an_older_release(monkeypatch, ve
     assert glob.switched == []
 
     glob = load(monkeypatch, "normal-", "loopback")
-    assert glob.task(version) == f"success-switched-{version}"
+    assert glob.task(version) == "success"
     assert glob.switched == [version]
 
 
@@ -145,7 +147,7 @@ def test_without_a_release_to_compare_with_every_release_is_held(monkeypatch, de
     assert glob.switched == []
 
     glob = load(monkeypatch, "weak", "personal_cloud", described)
-    assert glob.task(version) == f"success-switched-{version}"
+    assert glob.task(version) == "success"
     assert glob.switched == [version]
 
 
@@ -154,7 +156,7 @@ def test_without_a_release_to_compare_with_every_release_is_held(monkeypatch, de
 def test_nightly_needs_no_release_to_compare_with(monkeypatch, security_level, described):
     glob = load(monkeypatch, security_level, "public", described)
 
-    assert glob.task("nightly") == "success-switched-nightly"
+    assert glob.task("nightly") == "success"
     assert glob.switched == ["nightly"]
 
 
@@ -163,8 +165,8 @@ def test_nightly_needs_no_release_to_compare_with(monkeypatch, security_level, d
 def test_an_update_without_a_version_is_as_before(monkeypatch, security_level, target_version):
     glob = load(monkeypatch, security_level, "public")
 
-    assert glob.task(target_version) == "skip"
-    assert glob.updated == ["comfyui"]
+    assert glob.task(target_version) == "success"
+    assert glob.updated == [True]
     assert glob.switched == []
 
 
@@ -173,7 +175,7 @@ def test_a_security_level_that_is_not_one_of_the_four_allows_no_older_release(mo
     glob = load(monkeypatch, security_level, "loopback")
 
     assert glob.task("v0.3.59") == "failed"
-    assert glob.task("v0.3.61") == "success-switched-v0.3.61"
+    assert glob.task("v0.3.61") == "success"
     assert glob.switched == ["v0.3.61"]
 
 

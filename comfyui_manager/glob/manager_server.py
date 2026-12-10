@@ -48,6 +48,7 @@ from ..common import manager_util, manager_security
 from ..common import cm_global
 from ..common import manager_downloader
 from ..common import context
+from ..common import reserved_actions
 
 
 
@@ -81,6 +82,7 @@ from ..data_models import (
     UpdateAllQueryParams,
     UpdateComfyUIQueryParams,
     ComfyUISwitchVersionParams,
+    ReservedCancelRequest,
 )
 
 from ..common.security_messages import (
@@ -217,6 +219,7 @@ class TaskQueue:
             running_queue=self.get_current_queue()[0],
             pending_queue=self.get_current_queue()[1],
             installed_packs=core.get_installed_node_packs(),
+            reserved_packs=reserved_actions.view(),
         )
 
     @staticmethod
@@ -346,35 +349,6 @@ class TaskQueue:
                 end_time=now,
                 params=item.params,
             )
-
-        # Force cache refresh for successful pack-modifying operations
-        pack_modifying_tasks = {
-            OperationType.install.value,
-            OperationType.reinstall.value,
-            OperationType.uninstall.value,
-            OperationType.enable.value,
-            OperationType.disable.value,
-        }
-        if (
-            item.kind in pack_modifying_tasks
-            and status
-            and status.status_str == OperationResult.success.value
-        ):
-            try:
-                logging.debug(
-                    "[ComfyUI-Manager] Refreshing cache after successful %s operation",
-                    item.kind,
-                )
-                # Force unified_manager to refresh its installed packages cache
-                await core.unified_manager.reload(
-                    ManagerDatabaseSource.cache.value,
-                    dont_wait=True,
-                    update_cnr_map=False,
-                )
-            except Exception as e:
-                logging.warning(
-                    f"[ComfyUI-Manager] Failed to refresh cache after {item.kind}: {e}"
-                )
 
         # Send WebSocket message indicating task is complete
         TaskQueue.send_queue_state_update(
@@ -817,9 +791,12 @@ class TaskQueue:
 task_queue = TaskQueue()
 
 
-def replaces_cnr_with_nightly(node_id):
-    unified = core.unified_manager
-    return unified.is_enabled(node_id, 'cnr') and unified.resolve_unspecified_version(node_id, guess_mode='inactive') == 'nightly'
+def reservation_key(node_name, is_unknown):
+    return node_name if is_unknown else node_name.lower()
+
+
+def replaces_cnr_with_nightly(node_id, outcome):
+    return isinstance(outcome, reserved_actions.Plan) and outcome.params['version'] == 'nightly' and core.unified_manager.is_enabled(node_id, 'cnr')
 
 
 async def task_worker():
@@ -858,32 +835,14 @@ async def task_worker():
                 logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
                 return OperationResult.failed.value
             if operation == OperationType.reinstall.value:
-                res = await core.unified_manager.reinstall_by_id(
-                    node_name, version_spec, channel, mode
-                )
+                outcome = await core.unified_manager.check_reinstall(node_name, version_spec, channel, mode)
             else:
-                res = await core.unified_manager.install_by_id(
-                    node_name,
-                    version_spec,
-                    channel,
-                    mode,
-                    return_postinstall=skip_post_install,
-                )
+                outcome = await core.unified_manager.check_install(node_name, version_spec, channel, mode, skip_post_install=bool(skip_post_install))
+            if not outcome.result:
+                logging.error(f"[ComfyUI-Manager] Installation failed:\n{outcome.msg}")
+                return outcome.msg
 
-            if res.action not in [
-                "skip",
-                "enable",
-                "install-git",
-                "install-cnr",
-                "switch-cnr",
-            ]:
-                logging.error(f"[ComfyUI-Manager] Installation failed:\n{res.msg}")
-                return res.msg
-
-            elif not res.result:
-                logging.error(f"[ComfyUI-Manager] Installation failed:\n{res.msg}")
-                return res.msg
-
+            reserved_actions.request(reservation_key(node_name, version_spec == 'unknown'), outcome)
             return OperationResult.success.value
         except Exception:
             traceback.print_exc()
@@ -892,14 +851,21 @@ async def task_worker():
     async def do_enable(params: EnablePackParams) -> str:
         cnr_id = params.cnr_id
         logging.debug("[ComfyUI-Manager] Enabling node: cnr_id=%s", cnr_id)
-        if replaces_cnr_with_nightly(cnr_id) and not security_utils.is_allowed_security_level('middle+'):
-            logging.error(SECURITY_MESSAGE_MIDDLE_P)
-            return OperationResult.failed.value
-        res = core.unified_manager.unified_enable(cnr_id)
-        if res.result:
-            return OperationResult.success.value
+        try:
+            # the version that the enable takes, or the enabled one for an enable that finds it enabled
+            version = core.unified_manager.resolve_unspecified_version(cnr_id, guess_mode='inactive') or core.unified_manager.resolve_unspecified_version(cnr_id, guess_mode='active')
+            outcome = core.unified_manager.check_enable(cnr_id)
+            if replaces_cnr_with_nightly(cnr_id, outcome) and not security_utils.is_allowed_security_level('middle+'):
+                logging.error(SECURITY_MESSAGE_MIDDLE_P)
+                return OperationResult.failed.value
+            if outcome.result:
+                reserved_actions.request(reservation_key(cnr_id, version == 'unknown'), outcome)
+                return OperationResult.success.value
 
-        logging.error(f"[ComfyUI-Manager] Failed to enable '{cnr_id}': {res.msg}")
+            logging.error(f"[ComfyUI-Manager] Failed to enable '{cnr_id}': {outcome.msg}")
+        except Exception:
+            traceback.print_exc()
+
         return f"Failed to enable: '{cnr_id}'"
 
     async def do_update(params: UpdatePackParams) -> dict[str, str]:
@@ -911,9 +877,12 @@ async def task_worker():
         )
 
         try:
-            res = core.unified_manager.unified_update(node_name, node_ver)
+            if node_ver is None:
+                node_ver = core.unified_manager.resolve_unspecified_version(node_name, guess_mode='active')
+            is_unknown = node_ver == "unknown"
+            res = core.unified_manager.check_update(node_name, node_ver)
 
-            if res.ver == "unknown":
+            if is_unknown:
                 # unknown_active_nodes[node_id] = (url, fullpath) — url can be
                 # None when git_utils.git_url() in manager_core can't determine
                 # the remote URL. Downstream branches at L901/904 already
@@ -925,20 +894,15 @@ async def task_worker():
                 url = core.unified_manager.cnr_map[node_name].get("repository")
                 title = core.unified_manager.cnr_map[node_name]["name"]
 
-            manager_util.clear_pip_cache()
-
             if url is not None:
                 base_res = {"url": url, "title": title}
             else:
                 base_res = {"title": title}
 
             if res.result:
-                if res.action == "skip":
-                    base_res["msg"] = OperationResult.skip.value
-                    return base_res
-                else:
-                    base_res["msg"] = OperationResult.success.value
-                    return base_res
+                changed = reserved_actions.request(reservation_key(node_name, is_unknown), res)
+                base_res["msg"] = OperationResult.success.value if changed else OperationResult.skip.value
+                return base_res
 
             base_res["msg"] = res.msg or f"An error occurred while updating '{node_name}'."
             logging.error(
@@ -952,48 +916,20 @@ async def task_worker():
 
     async def do_update_comfyui(params: UpdateComfyUIParams) -> str:
         try:
-            repo_path = os.path.dirname(folder_paths.__file__)
-
-            # Check if this is a version switch operation
             if params.target_version:
                 if core.is_comfyui_downgrade(params.target_version) and not security_utils.is_allowed_security_level('high+'):
                     logging.error(SECURITY_MESSAGE_HIGH_P)
                     return OperationResult.failed.value
-
-                # Switch to specific version
-                logging.info(f"Switching ComfyUI to version: {params.target_version}")
-                core.switch_comfyui(params.target_version)
-                return f"success-switched-{params.target_version}"
+                outcome = core.check_switch_comfyui(params.target_version)
             else:
-                # Regular update operation
-                is_stable = params.is_stable if params.is_stable is not None else True
-                logging.debug(
-                    "[ComfyUI-Manager] Updating ComfyUI: is_stable=%s, repo_path=%s",
-                    is_stable,
-                    repo_path,
-                )
-                latest_tag = None
-                if is_stable:
-                    res, latest_tag = core.update_to_stable_comfyui(repo_path)
-                else:
-                    res = core.update_path(repo_path)
+                outcome = core.check_update_comfyui(params.is_stable is not False)
 
-                if res == "fail":
-                    logging.error("ComfyUI update failed")
-                    return "fail"
-                elif res == "updated":
-                    core.install_manager_requirements(repo_path)
+            if not outcome.result:
+                logging.error(f"[ComfyUI-Manager] {outcome.msg}")
+                return outcome.msg
 
-                    if is_stable:
-                        logging.info("ComfyUI is updated to latest stable version.")
-                        return "success-stable-" + latest_tag
-                    else:
-                        logging.info("ComfyUI is updated to latest nightly version.")
-                        return "success-nightly"
-                else:  # skipped
-                    logging.info("ComfyUI is up-to-date.")
-                    return OperationResult.skip.value
-
+            changed = reserved_actions.request(reserved_actions.COMFYUI_KEY, outcome)
+            return OperationResult.success.value if changed else OperationResult.skip.value
         except Exception:
             traceback.print_exc()
 
@@ -1012,9 +948,10 @@ async def task_worker():
         node_ver = params.node_ver
 
         try:
-            res = core.unified_manager.unified_fix(node_name, node_ver)
+            res = core.unified_manager.check_fix(node_name, node_ver)
 
             if res.result:
+                reserved_actions.request(reservation_key(node_name, node_ver == 'unknown'), res)
                 return OperationResult.success.value
             else:
                 logging.error(res.msg)
@@ -1042,13 +979,14 @@ async def task_worker():
         )
 
         try:
-            res = core.unified_manager.unified_uninstall(node_name, is_unknown)
+            res = core.unified_manager.check_uninstall(node_name, is_unknown)
 
             if res.result:
+                reserved_actions.request(reservation_key(node_name, is_unknown), res)
                 return OperationResult.success.value
 
             logging.error(
-                f"\nERROR: An error occurred while uninstalling '{node_name}'."
+                f"\nERROR: An error occurred while uninstalling '{node_name}'.\n{res.msg}"
             )
         except Exception:
             traceback.print_exc()
@@ -1066,9 +1004,10 @@ async def task_worker():
         )
 
         try:
-            res = core.unified_manager.unified_disable(node_name, is_unknown)
+            res = core.unified_manager.check_disable(node_name, is_unknown)
 
             if res.result:
+                reserved_actions.request(reservation_key(node_name, is_unknown), res)
                 return OperationResult.success.value
 
             logging.error(f"[ComfyUI-Manager] Failed to disable '{node_name}': {res.msg}")
@@ -1304,6 +1243,33 @@ async def queue_task(request) -> web.Response:
         return web.Response(status=500, text="Internal server error")
 
 
+@routes.get("/v2/manager/reserved")
+async def get_reserved(request) -> web.Response:
+    applied_at, results = reserved_actions.last_apply()
+    return web.json_response({"reserved": reserved_actions.view(), "last_result": results, "last_applied_at": applied_at})
+
+
+@routes.post("/v2/manager/reserved/cancel")
+async def cancel_reserved(request) -> web.Response:
+    rejection = security_utils.reject_non_json_post(request)
+    if rejection is not None:
+        return rejection
+
+    if not security_utils.is_allowed_security_level("middle"):
+        logging.error(SECURITY_MESSAGE_MIDDLE)
+        return web.Response(status=403)
+
+    try:
+        key = ReservedCancelRequest.model_validate(await request.json()).id
+    except (json.JSONDecodeError, ValidationError):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with an 'id' field")
+
+    if not reserved_actions.cancel(key):
+        return web.Response(status=404, text=f"No action is reserved for '{key}'")
+
+    return web.json_response({"reserved": reserved_actions.view()})
+
+
 @routes.get("/v2/manager/queue/history_list")
 async def get_history_list(request) -> web.Response:
     """Get list of available batch history files.
@@ -1516,12 +1482,16 @@ async def _update_all(params: UpdateAllQueryParams) -> web.Response:
     await core.unified_manager.reload(mode)
     await core.unified_manager.get_custom_nodes(channel, mode)
 
+    reserved = reserved_actions.view()
     update_count = 0
     for k, v in core.unified_manager.active_nodes.items():
         if k == "comfyui-manager":
             # skip updating comfyui-manager if desktop version
             if os.environ.get("__COMFYUI_DESKTOP_VERSION__"):
                 continue
+
+        if reservation_key(k, False) in reserved:
+            continue
 
         update_task = QueueTaskItem(
             kind=OperationType.update.value,
@@ -1538,7 +1508,7 @@ async def _update_all(params: UpdateAllQueryParams) -> web.Response:
             if os.environ.get("__COMFYUI_DESKTOP_VERSION__"):
                 continue
 
-        if v[1] in core.unified_manager.invalid_installations:
+        if v[1] in core.unified_manager.invalid_installations or reservation_key(k, True) in reserved:
             continue
 
         update_task = QueueTaskItem(

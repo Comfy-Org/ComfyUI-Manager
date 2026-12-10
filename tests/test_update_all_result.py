@@ -10,6 +10,8 @@ EXTENSION = "http://manager.test/extensions/comfyui-manager-legacy/"
 
 BATCH = "/v2/manager/queue/batch"
 REBOOT = "/v2/manager/reboot"
+RESERVED = "/v2/manager/reserved"
+CANCEL = "/v2/manager/reserved/cancel"
 RESULT = "#cm-update-result-dialog"
 # what the stylesheet of ComfyUI does to every link and list of the page (the preflight of Tailwind, in its base layer),
 # and a color of an error as its themes define one
@@ -24,7 +26,11 @@ ANSWERS = {
     "/v2/manager/policy/update": "stable-comfyui",
     "/v2/manager/notice": "",
     BATCH: {"failed": []},
+    RESERVED: {"reserved": {}, "last_result": {}, "last_applied_at": None},
+    CANCEL: {"reserved": {}},
 }
+UPDATE_RESERVED = {"kind": "update-comfyui", "version": None}
+SWITCH_RESERVED = {"kind": "switch-comfyui", "version": "v0.3.60"}
 
 SCRIPTS = {
     "api.js": """
@@ -32,7 +38,7 @@ SCRIPTS = {
             async fetchApi(path, options) {
                 const answer = window.answers[path.split('?')[0]] ?? '';
                 window.requested.push({path, method: options?.method ?? 'GET', body: options?.body ? JSON.parse(options.body) : null});
-                return {status: 200, json: async () => answer, text: async () => typeof answer == 'string' ? answer : JSON.stringify(answer)};
+                return {status: window.statuses?.[path] ?? 200, json: async () => answer, text: async () => typeof answer == 'string' ? answer : JSON.stringify(answer)};
             }
         }
         export const api = new Api();
@@ -129,7 +135,7 @@ def page(browser):  # noqa: F811
     page.close()
 
 
-def open_menu(page, electron=False):
+def open_menu(page, electron=False, comfyui=None):
     page.evaluate("""async ({module, answers, electron}) => {
         if(electron) {
             window.restarts = 0;
@@ -139,10 +145,19 @@ def open_menu(page, electron=False):
         window.answers = answers;
         await import(module);
         window.extension.commands.find((command) => command.id == 'Comfy.Manager.Menu.ToggleVisibility').function();
-    }""", {"module": EXTENSION + "comfyui-manager.js", "answers": ANSWERS, "electron": electron})
+    }""", {"module": EXTENSION + "comfyui-manager.js", "answers": {**ANSWERS, RESERVED: reserved(comfyui)}, "electron": electron})
+
+
+def reserved(comfyui):
+    return {"reserved": {"/comfyui": comfyui} if comfyui else {}, "last_result": {}, "last_applied_at": None}
+
+
+def the_server_reserves(page, comfyui):
+    page.evaluate("([path, answer]) => answers[path] = answer", [RESERVED, reserved(comfyui)])
 
 
 def sent_batch(page):
+    page.wait_for_function("requested.some((request) => request.path == '%s')" % BATCH)
     batches = page.evaluate("requested.filter((request) => request.path == '%s').map((request) => request.body)" % BATCH)
     assert len(batches) == 1
     return batches[0]
@@ -155,13 +170,13 @@ def report(page, detail):
     }""", detail)
 
 
-def finish(page, nodepack_result):
+def finish(page, nodepack_result, restart_required=False):
     batch_id = sent_batch(page).get("batch_id")
     total = len(nodepack_result)
     for done, target in enumerate(nodepack_result, 1):
         report(page, {"status": "in_progress", "target": target, "batch_id": batch_id, "ui_target": "main",
                       "total_count": total, "done_count": done})
-    report(page, {"status": "batch-done", "nodepack_result": nodepack_result, "model_result": {},
+    report(page, {"status": "batch-done", "nodepack_result": nodepack_result, "model_result": {}, "restart_required": restart_required,
                   "total_count": total, "done_count": total, "batch_id": batch_id, "remaining_batch_count": 1})
     report(page, {"status": "all-done"})
 
@@ -173,11 +188,18 @@ def result(page):
     return box.inner_text(), box.locator("li").all_inner_texts()
 
 
+def message(page):
+    page.wait_for_function("errors.length > 0 || [...document.querySelectorAll('.comfy-modal')].some((box) => box.checkVisibility())",
+                           timeout=5000)
+    assert page.evaluate("errors") == []
+    return page.locator(".comfy-modal:visible .comfy-modal-content > p").inner_text()
+
+
 def restart_buttons(page):
     return page.locator(RESULT).get_by_role("button", name="Restart", exact=True)
 
 
-def test_update_all_shows_what_was_updated_and_restarts_comfyui(page):
+def test_update_all_shows_what_it_reserved_and_restarts_comfyui(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
 
@@ -186,12 +208,12 @@ def test_update_all_shows_what_was_updated_and_restarts_comfyui(page):
     assert batch["update_all"] == "cache"
     assert batch.get("batch_id")
 
-    finish(page, {"comfyui-techstoolz": UPDATED, "comfyui-cyberutils": UP_TO_DATE, "comfyui-manager": FAILED,
-                  "comfyui": "success-stable-v0.3.60"})
+    finish(page, {"comfyui-techstoolz": UPDATED, "comfyui-cyberutils": UP_TO_DATE, "comfyui-manager": FAILED, "comfyui": "success"},
+           restart_required=True)
     text, items = result(page)
     assert "Restart ComfyUI to apply the updates." in text
-    assert "ComfyUI has been updated to v0.3.60." in text
-    assert "The following custom nodes have been updated:" in text
+    assert "The update of ComfyUI is reserved." in text
+    assert "The update of the following custom nodes is reserved:" in text
     assert "The update for the following custom nodes has failed:" in text
     assert items == ["ComfyUI-TechsToolz", "ComfyUI-Manager"]
 
@@ -205,7 +227,7 @@ def test_update_all_says_when_everything_is_up_to_date(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
 
-    finish(page, {"comfyui-cyberutils": UP_TO_DATE, "comfyui": "skip"})
+    finish(page, {"comfyui-cyberutils": UP_TO_DATE})
     text, _ = result(page)
     assert "You are already up to date." in text
     assert "ComfyUI is already up to date." not in text
@@ -253,7 +275,7 @@ def test_a_failed_update_of_comfyui_alone_asks_for_no_restart(page):
 
     finish(page, {"comfyui-cyberutils": UP_TO_DATE, "comfyui": "fail"})
     text, items = result(page)
-    assert "Failed to update ComfyUI." in text
+    assert "Failed to update ComfyUI: fail" in text
     assert "You are already up to date." not in text
     assert "Restart ComfyUI to apply the updates." not in text
     assert items == []
@@ -264,30 +286,30 @@ def test_only_what_failed_is_in_the_color_of_an_error(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
 
-    finish(page, {"comfyui": "fail", "comfyui-techstoolz": UPDATED, "comfyui-manager": FAILED})
+    finish(page, {"comfyui": "fail", "comfyui-techstoolz": UPDATED, "comfyui-manager": FAILED}, restart_required=True)
     result(page)
     colors = dict(page.locator(RESULT + " .cm-update-result").evaluate("""content => [...content.querySelectorAll('div, li, a, span')]
         .filter((element) => element.childElementCount == 0 && element.textContent.trim())
         .map((element) => [element.textContent.trim(), getComputedStyle(element).color])"""))
     assert {text for text, color in colors.items() if color == ERROR_COLOR} == {
-        "Failed to update ComfyUI.", "The update for the following custom nodes has failed:", FAILED["title"]}
-    assert {"The following custom nodes have been updated:", UPDATED["title"], "Restart ComfyUI to apply the updates."} <= set(colors)
+        "Failed to update ComfyUI: fail", "The update for the following custom nodes has failed:", FAILED["title"]}
+    assert {"The update of the following custom nodes is reserved:", UPDATED["title"], "Restart ComfyUI to apply the updates."} <= set(colors)
 
 
-def test_an_update_of_comfyui_alone_asks_for_a_restart(page):
+def test_a_reserved_update_of_comfyui_alone_asks_for_a_restart(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
 
-    finish(page, {"comfyui": "success-nightly", "comfyui-cyberutils": UP_TO_DATE})
+    finish(page, {"comfyui": "success", "comfyui-cyberutils": UP_TO_DATE}, restart_required=True)
     text, items = result(page)
-    assert "ComfyUI has been updated to latest nightly version." in text
+    assert "The update of ComfyUI is reserved." in text
     assert "Restart ComfyUI to apply the updates." in text
     assert items == []
     assert restart_buttons(page).count() == 1
 
 
 @pytest.mark.parametrize("nodepack_result, asked", [
-    ({"comfyui": "skip", "comfyui-techstoolz": UPDATED}, True),
+    ({"comfyui": "success", "comfyui-techstoolz": UPDATED}, True),
     ({"comfyui": "fail", "comfyui-manager": FAILED}, False),
 ], ids=["updated", "nothing-updated"])
 def test_the_page_asks_to_be_loaded_again_after_a_restart_only_when_something_was_updated(page, nodepack_result, asked):
@@ -320,13 +342,13 @@ def test_a_failed_nodepack_is_listed_with_what_happened_to_comfyui(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
 
-    finish(page, {"comfyui": "skip", "comfyui-manager": FAILED, "comfyui-cyberutils": UP_TO_DATE})
+    finish(page, {"comfyui": "success", "comfyui-manager": FAILED, "comfyui-cyberutils": UP_TO_DATE}, restart_required=True)
     text, items = result(page)
-    assert "ComfyUI is already up to date." in text
+    assert "The update of ComfyUI is reserved." in text
     assert "The update for the following custom nodes has failed:" in text
     assert "You are already up to date." not in text
     assert items == ["ComfyUI-Manager"]
-    assert restart_buttons(page).count() == 0
+    assert restart_buttons(page).count() == 1
 
 
 def test_the_x_of_the_frame_and_close_take_the_result_away(page):
@@ -369,6 +391,7 @@ def test_the_electron_button_shows_a_result_without_comfyui(page, nodepack_resul
     assert shown in text
     assert "ComfyUI has been updated" not in text
     assert "ComfyUI is already up to date" not in text
+    assert "The update of ComfyUI" not in text
     assert "Failed to update ComfyUI" not in text
     assert listed == items
     assert restart_buttons(page).count() == (1 if restart else 0)
@@ -389,7 +412,123 @@ def test_the_end_of_another_batch_is_not_shown(page):
                   "nodepack_result": {"foreign-pack": {"msg": "success", "title": "Foreign Pack"}}})
     assert page.locator(RESULT).count() == 0
 
-    finish(page, {"comfyui-techstoolz": UPDATED, "comfyui": "skip"})
+    finish(page, {"comfyui-techstoolz": UPDATED, "comfyui": "success"}, restart_required=True)
     text, items = result(page)
-    assert "ComfyUI is already up to date." in text
+    assert "The update of ComfyUI is reserved." in text
     assert items == ["ComfyUI-TechsToolz"]
+
+
+@pytest.mark.parametrize("comfyui, shown", [(UPDATE_RESERVED, "The update of ComfyUI is reserved."),
+                                            (SWITCH_RESERVED, "The switch of ComfyUI to v0.3.60 is reserved.")], ids=["an update", "a switch"])
+def test_update_all_with_nothing_to_update_still_offers_the_restart_that_a_reserved_action_of_comfyui_needs(page, comfyui, shown):
+    open_menu(page, comfyui=comfyui)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui-cyberutils": UP_TO_DATE}, restart_required=True)
+    text, _ = result(page)
+    assert "You are already up to date." not in text
+    assert "Restart ComfyUI to apply the updates." in text
+    assert shown in text
+    assert restart_buttons(page).count() == 1
+
+
+def test_update_all_does_not_ask_for_the_update_of_comfyui_when_the_reservations_cannot_be_read(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update ComfyUI", exact=True).wait_for()
+    page.evaluate("([path]) => answers[path] = ''", [RESERVED])
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    batch = sent_batch(page)
+    assert "update_comfyui" not in batch
+    assert batch["update_all"] == "cache"
+
+    finish(page, {"comfyui-cyberutils": UP_TO_DATE})
+    text, _ = result(page)
+    assert "You are already up to date." not in text
+    assert "The reservations could not be read, so the update of ComfyUI was left out." in text
+    assert page.locator(RESULT + " .cm-update-result-failed").all_inner_texts() == [
+        "The reservations could not be read, so the update of ComfyUI was left out."]
+    assert restart_buttons(page).count() == 0
+
+
+def test_the_update_of_comfyui_says_it_is_reserved_and_its_button_cancels_it(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update ComfyUI", exact=True).click()
+    assert sent_batch(page)["update_comfyui"] is True
+    the_server_reserves(page, UPDATE_RESERVED)
+
+    finish(page, {"comfyui": "success"}, restart_required=True)
+    text, _ = result(page)
+
+    assert "Restart ComfyUI to apply the updates." in text
+    assert "The update of ComfyUI is reserved." in text
+    cancel = page.get_by_role("button", name="Cancel ComfyUI update", exact=True)
+    cancel.wait_for()
+
+    the_server_reserves(page, None)
+    cancel.dispatch_event("click")
+    page.get_by_role("button", name="Update ComfyUI", exact=True).wait_for()
+    assert page.evaluate("requested.filter((request) => request.path == '%s').map((request) => request.body)" % CANCEL) == [{"id": "/comfyui"}]
+    assert page.evaluate("errors") == []
+
+
+@pytest.mark.parametrize("comfyui, label, idle", [(UPDATE_RESERVED, "Cancel ComfyUI update", "Update ComfyUI"),
+                                                  (SWITCH_RESERVED, "Cancel switch to v0.3.60", "Switch ComfyUI")], ids=["an update", "a switch"])
+def test_a_page_loaded_after_comfyui_was_reserved_shows_the_cancel_and_the_cancel_cancels(page, comfyui, label, idle):
+    open_menu(page, comfyui=comfyui)
+
+    cancel = page.get_by_role("button", name=label, exact=True)
+    cancel.wait_for()
+    other = "Switch ComfyUI" if comfyui == UPDATE_RESERVED else "Update ComfyUI"
+    assert page.get_by_role("button", name=other, exact=True).count() == 1
+
+    the_server_reserves(page, None)
+    cancel.click()
+    page.get_by_role("button", name=idle, exact=True).wait_for()
+    assert page.evaluate("requested.filter((request) => request.path == '%s').map((request) => request.body)" % CANCEL) == [{"id": "/comfyui"}]
+    assert page.evaluate("requested.filter((request) => request.path == '/v2/comfyui_manager/comfyui_versions')") == []
+    assert page.evaluate("errors") == []
+
+
+def test_update_all_leaves_a_reserved_switch_of_comfyui_alone(page):
+    open_menu(page, comfyui=SWITCH_RESERVED)
+    page.get_by_role("button", name="Cancel switch to v0.3.60", exact=True).wait_for()
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    batch = sent_batch(page)
+    assert "update_comfyui" not in batch
+    assert batch["update_all"] == "cache"
+
+    finish(page, {"comfyui-techstoolz": UPDATED}, restart_required=True)
+    text, _ = result(page)
+    assert "The switch of ComfyUI to v0.3.60 is reserved." in text
+    assert "The update of ComfyUI" not in text
+    assert "Failed to update ComfyUI" not in text
+    page.get_by_role("button", name="Cancel switch to v0.3.60", exact=True).wait_for()
+    assert page.evaluate("errors") == []
+
+
+def test_update_all_shows_why_the_update_of_comfyui_was_refused(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui-cyberutils": UP_TO_DATE, "comfyui": "ComfyUI has no remote to update from"})
+    text, _ = result(page)
+
+    assert "Failed to update ComfyUI: ComfyUI has no remote to update from" in text
+    assert page.locator(RESULT + " .cm-update-result-failed").all_inner_texts() == ["Failed to update ComfyUI: ComfyUI has no remote to update from"]
+    assert "You are already up to date." not in text
+    assert restart_buttons(page).count() == 0
+
+
+def test_a_cancel_of_comfyui_that_the_server_refuses_says_why_and_keeps_the_button(page):
+    open_menu(page, comfyui=UPDATE_RESERVED)
+    cancel = page.get_by_role("button", name="Cancel ComfyUI update", exact=True)
+    cancel.wait_for()
+    page.evaluate("([path]) => { window.statuses = {[path]: 403}; answers[path] = 'not at this security level'; }", [CANCEL])
+
+    cancel.click()
+
+    assert message(page).startswith("Failed to cancel the reserved action of ComfyUI: not at this security level")
+    assert cancel.count() == 1
+    assert page.evaluate("errors") == []

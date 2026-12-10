@@ -85,3 +85,22 @@ def test_a_folder_that_is_a_link_is_refused_as_shutil_refuses_it(as_on_windows, 
         import_reader('glob').manager_util.force_rmtree(str(link))
 
     assert link.is_symlink()
+
+
+@pytest.mark.parametrize('folder_name, url, is_unknown, disabled', [
+    ('ComfyUI-Bar', 'https://github.com/example/ComfyUI-Bar', True, 'ComfyUI-Bar'),
+    ('comfyui-foo', FOO_URL, False, 'comfyui-foo@nightly'),
+], ids=['a clone no list knows', 'a nightly'])
+def test_the_first_disable_of_a_clone_moves_it_whole_into_the_disabled_folder(core, custom_nodes, monkeypatch, tmp_path, as_on_windows,  # noqa: F811
+                                                                              folder_name, url, is_unknown, disabled):
+    monkeypatch.setattr(core.context, 'manager_startup_script_path', str(tmp_path / 'startup-scripts'))
+    folder = custom_nodes / folder_name
+    assert a_clone(folder, url, tmp_path), 'git left no read-only file in the clone'
+    manager = reload(core)
+    assert not (custom_nodes / '.disabled').exists()
+
+    assert manager.unified_disable(folder_name, is_unknown).result is True
+
+    assert sorted(x.name for x in custom_nodes.iterdir()) == ['.disabled']
+    assert sorted(x.name for x in (custom_nodes / '.disabled').iterdir()) == [disabled]
+    assert (custom_nodes / '.disabled' / disabled / '.git').is_dir()

@@ -273,7 +273,7 @@ def test_comfyui_does_not_restart_while_other_work_is_queued_behind_the_pack(pag
     ask(page, answers(batch={**ENABLED, "remaining": 2}))
     confirm(page)
 
-    shown(page, "'Other Pack' is enabled.")
+    shown(page, "The enable of 'Other Pack' is reserved.")
     shown(page, "Other tasks are still in progress. Please restart ComfyUI after they are completed.")
     page.wait_for_timeout(300)
     assert requested(page) == ENABLE

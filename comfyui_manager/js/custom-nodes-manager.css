@@ -151,6 +151,10 @@
 	position: relative;
 }
 
+.cn-manager-reserved {
+	color: red;
+}
+
 .cn-manager-footer {
 	display: flex;
 	flex-wrap: wrap;
@@ -669,6 +673,16 @@
 .cn-manager .cn-btn-reinstall {
 	background-color: #993333;
 	color: white;
+}
+
+.cn-manager .cn-btn-cancel {
+	background-color: #4a4a4a;
+	color: white;
+}
+
+.cn-manager .cn-reserved {
+	color: #E0A030;
+	font-size: 11px;
 }
 
 .cn-manager .cn-btn-switch {

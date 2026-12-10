@@ -46,7 +46,7 @@ def stand_ins(module, monkeypatch):
 
 def install(module, path, version):
     manager = module.unified_manager
-    result = asyncio.run(manager.install_by_id('comfyui-foo', version, module.DEFAULT_CHANNEL, 'cache', instant_execution=True))
+    result = asyncio.run(manager.install_by_id('comfyui-foo', version, module.DEFAULT_CHANNEL, 'cache'))
     return [result.result, module.manager_downloader.download_url.call_count + manager.repo_install.call_count, folders(path)]
 
 
@@ -241,7 +241,7 @@ def test_the_v4_queue_tells_the_page_that_an_enable_failed_and_the_terminal_why(
 @pytest.mark.parametrize('core', ['legacy'], indirect=True)
 def test_the_legacy_queue_tells_the_page_that_an_enable_failed_and_the_terminal_why(core, custom_nodes, caplog):  # noqa: F811
     a_version_whose_folder_is_taken(core, custom_nodes)
-    enable = legacy_task('do_enable', core=core, logging=logging, replaces_cnr_with_nightly=lambda cnr_id: False)
+    enable = legacy_task('do_enable', core=core, logging=logging, replaces_cnr_with_nightly=lambda cnr_id, outcome: False)
 
     assert [asyncio.run(enable(('the row', 'comfyui-foo'))), folders(custom_nodes)] == [
         "Failed to enable: 'comfyui-foo'", ['.disabled', '.disabled/comfyui-foo@1_0_1', 'comfyui-foo']]

@@ -13,6 +13,7 @@ BATCH = "/v2/manager/queue/batch"
 RESET = "/v2/manager/queue/reset"
 STATUS = "/v2/manager/queue/status"
 TITLES = ["String Join Tools", "ComfyUI-PromptUtilities", "String Join (Multi)"]
+RESERVED_ROW = "Install reserved | Cancel"
 
 SCRIPTS = {
     "api.js": """
@@ -20,20 +21,23 @@ SCRIPTS = {
             async getNodeDefs() { return {}; }
             async fetchApi(route, options) {
                 const path = route.split('?')[0];
-                requested.push({path, method: options?.method ?? 'GET', body: options?.body ? JSON.parse(options.body) : null});
-                await during[path]?.();
+                const body = options?.body ? JSON.parse(options.body) : null;
+                requested.push({path, method: options?.method ?? 'GET', body});
+                await during[path]?.(body);
                 const answer = server[path];
-                if(answer === undefined) return {status: 404, statusText: 'Not Found'};
+                if(answer === undefined) return {status: 404, statusText: 'Not Found', text: async () => ''};
+                if(refused[path]) return {status: refused[path], statusText: 'Refused', text: async () => answer};
                 return {status: 200, json: async () => structuredClone(answer)};
             }
         }
         export const api = new Api();
     """,
     "app.js": """
+        const dialog = document.createElement('div');
         export const app = {
             graph: {_nodes: [], extra: {}},
             registerExtension() {},
-            ui: {settings: {settingsValues: {}}, dialog: {element: document.createElement('div'), show() {}}},
+            ui: {settings: {settingsValues: {}}, dialog: {element: dialog, show(html) { dialog.innerHTML = html; shownMessages.push(dialog.textContent); }}},
         };
     """,
     "ui.js": """
@@ -84,12 +88,26 @@ def page(browser):  # noqa: F811
     page.goto("http://manager.test/")
     page.evaluate("""async ({module, packs}) => {
         window.requested = [];
-        window.during = {};
+        window.refused = {};
+        window.shownMessages = [];
         window.server = {
             '/v2/customnode/getlist': {channel: 'default', node_packs: Object.fromEntries(packs.map(pack => [pack.id, pack]))},
             '/v2/customnode/getmappings': {},
             '/v2/manager/queue/batch': {failed: []},
             '/v2/manager/queue/reset': '',
+            '/v2/manager/reserved': {reserved: {}, last_result: {}, last_applied_at: null},
+        };
+        window.during = {
+            '/v2/customnode/getlist': async () => {
+                for(const [key, row] of Object.entries(server['/v2/customnode/getlist'].node_packs)) {
+                    row.reserved = server['/v2/manager/reserved'].reserved[key];
+                }
+            },
+            '/v2/manager/reserved/cancel': async (body) => {
+                const {reserved} = server['/v2/manager/reserved'];
+                server['/v2/manager/reserved/cancel'] = body.id in reserved ? {reserved} : undefined;
+                delete reserved[body.id];
+            },
         };
         const {app} = await import('/scripts/app.js');
         const {setManagerInstance} = await import(new URL('common.js', module).href);
@@ -113,7 +131,12 @@ def install_all(page):
     page.locator(".cn-manager-selection button[mode='install']").click()
     page.wait_for_function("requested.some(request => request.path == '%s')" % BATCH)
     batch = page.evaluate("requested.find(request => request.path == '%s').body" % BATCH)
+    page.ids = {item["ui_id"]: item["id"] for item in batch["install"]}
     return batch["batch_id"], [item["ui_id"] for item in batch["install"]]
+
+
+def reserved_on_the_server(page, key, kind="install", version="1.0.0"):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action", [key, {"kind": kind, "version": version}])
 
 
 def report(page, detail):
@@ -124,15 +147,13 @@ def report(page, detail):
     }""", detail)
 
 
-def asks(target, results, changed):
-    return results[target] == "success" or target in changed
-
-
-def installed(page, batch_id, targets, results=None, changed=()):
+def installed(page, batch_id, targets, results=None):
     results = results or dict.fromkeys(targets, "success")
     for done, target in enumerate(targets, 1):
+        if results[target] == "success":
+            reserved_on_the_server(page, page.ids.get(target, target))
         report(page, {"status": "in_progress", "target": target, "batch_id": batch_id, "ui_target": "nodepack_manager",
-                      "restart_required": asks(target, results, changed), "total_count": len(TITLES), "done_count": done})
+                      "restart_required": results[target] == "success", "total_count": len(TITLES), "done_count": done})
 
 
 def end(page, batch_id, results, restart_required):
@@ -141,10 +162,10 @@ def end(page, batch_id, results, restart_required):
     report(page, {"status": "all-done"})
 
 
-def finish(page, batch_id, targets, results=None, changed=()):
+def finish(page, batch_id, targets, results=None):
     results = results or dict.fromkeys(targets, "success")
-    installed(page, batch_id, targets, results, changed)
-    end(page, batch_id, results, any(asks(target, results, changed) for target in targets))
+    installed(page, batch_id, targets, results)
+    end(page, batch_id, results, "success" in results.values())
 
 
 def shown(page):
@@ -153,8 +174,9 @@ def shown(page):
         return {
             rows: rows.filter(row => row.querySelector('.cn-pack-name')).map(row => {
                 const right = rows.find(other => other.getAttribute('row') == row.getAttribute('row') && other != row);
-                const action = right.querySelector('.cn-install-buttons, font');
-                return [row.querySelector('.cn-pack-name').innerText.trim(), action.innerText.trim(), !!action.querySelector('.cn-btn-loading')];
+                const action = right.querySelector('.cn-install-buttons');
+                const said = [...action.querySelectorAll('.cn-reserved, button')].map(element => element.innerText.trim()).join(' | ');
+                return [row.querySelector('.cn-pack-name').innerText.trim(), said, !!action.querySelector('.cn-btn-loading')];
             }),
             stop: document.querySelector('.cn-manager-stop').checkVisibility(),
             restart: document.querySelector('.cn-manager-restart').checkVisibility(),
@@ -174,7 +196,7 @@ def test_stop_returns_the_rows_that_were_not_installed_to_install(page, done):
     report(page, {"status": "all-done"})
 
     assert shown(page) == {
-        "rows": [[title, "Restart Required" if i < done else "Install", False] for i, title in enumerate(TITLES)],
+        "rows": [[title, RESERVED_ROW if i < done else "Install", False] for i, title in enumerate(TITLES)],
         "stop": False, "restart": done > 0}
     assert page.errors == []
 
@@ -187,7 +209,7 @@ def test_the_end_of_an_earlier_queue_leaves_a_running_install_waiting(page):
     assert shown(page) == {"rows": [[title, "Install", True] for title in TITLES], "stop": True, "restart": False}
 
     finish(page, batch_id, targets)
-    assert shown(page) == {"rows": [[title, "Restart Required", False] for title in TITLES], "stop": False, "restart": True}
+    assert shown(page) == {"rows": [[title, RESERVED_ROW, False] for title in TITLES], "stop": False, "restart": True}
     assert page.errors == []
 
 
@@ -203,16 +225,21 @@ def test_the_end_of_an_earlier_queue_while_the_install_is_being_queued_leaves_it
     assert shown(page) == {"rows": [[title, "Install", True] for title in TITLES], "stop": True, "restart": False}
 
     finish(page, batch_id, targets)
-    assert shown(page) == {"rows": [[title, "Restart Required", False] for title in TITLES], "stop": False, "restart": True}
+    assert shown(page) == {"rows": [[title, RESERVED_ROW, False] for title in TITLES], "stop": False, "restart": True}
     assert page.errors == []
 
 
-FAILED = "Install(git-clone) error[2]: https://github.com/someone/string-join-tools / the clone failed"
-RESTART = "To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser."
+FAILED = "Not available node: string-join-tools@1.0.0"
+RESTART = "The actions are reserved. Restart ComfyUI to carry them out, then refresh the browser."
 
 
 def message(page):
     return page.locator(".cn-manager-message").text_content()
+
+
+def lines(page):
+    """The message line, which has only errors, and the line that says actions are reserved."""
+    return message(page), page.locator(".cn-manager-reserved").text_content()
 
 
 def show_the_list_again(page, titles=TITLES):
@@ -224,7 +251,7 @@ def show_the_list_again(page, titles=TITLES):
     page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '%d custom nodes'" % len(titles))
 
 
-@pytest.mark.parametrize("result, row, restart", [("success", "Restart Required", True), ("skip", "Install", False),
+@pytest.mark.parametrize("result, row, restart", [("success", RESERVED_ROW, True), ("skip", "Install", False),
                                                   (FAILED, "Install", False)], ids=["success", "skip", "failed"])
 def test_a_row_asks_for_a_restart_only_when_its_task_succeeded(page, result, row, restart):
     queue_is_running(page, False)
@@ -253,9 +280,9 @@ def test_a_batch_with_one_success_asks_for_a_restart_for_that_row_only(page):
 
     finish(page, batch_id, targets, {targets[0]: FAILED, targets[1]: "success", targets[2]: FAILED})
 
-    assert shown(page) == {"rows": [[TITLES[0], "Install", False], [TITLES[1], "Restart Required", False],
+    assert shown(page) == {"rows": [[TITLES[0], "Install", False], [TITLES[1], RESERVED_ROW, False],
                                     [TITLES[2], "Install", False]], "stop": False, "restart": True}
-    assert message(page) == RESTART
+    assert lines(page) == ((FAILED + "\n") * 2, RESTART)
     assert page.errors == []
 
 
@@ -266,7 +293,7 @@ def test_the_rows_of_the_tasks_that_succeeded_keep_their_mark_when_the_list_is_s
 
     show_the_list_again(page)
 
-    assert shown(page)["rows"] == [[TITLES[0], "Install", False], [TITLES[1], "Restart Required", False],
+    assert shown(page)["rows"] == [[TITLES[0], "Install", False], [TITLES[1], RESERVED_ROW, False],
                                    [TITLES[2], "Install", False]]
     assert page.errors == []
 
@@ -292,31 +319,21 @@ def test_a_task_that_ended_while_its_row_was_not_listed_has_its_mark_when_the_ro
 
     show_the_list_again(page)
 
-    assert shown(page)["rows"] == [[title, "Restart Required", False] for title in TITLES]
-    assert page.errors == []
-
-
-def test_a_failed_task_that_changed_its_nodepack_asks_for_a_restart(page):
-    queue_is_running(page, False)
-    batch_id, targets = install_all(page)
-
-    finish(page, batch_id, targets, dict.fromkeys(targets, FAILED), changed=targets[:1])
-
-    assert shown(page) == {"rows": [[TITLES[0], "Restart Required", False], [TITLES[1], "Install", False],
-                                    [TITLES[2], "Install", False]], "stop": False, "restart": True}
-    assert message(page) == RESTART
+    assert shown(page)["rows"] == [[title, RESERVED_ROW, False] for title in TITLES]
     assert page.errors == []
 
 
 def test_the_end_of_a_batch_asks_for_a_restart_when_the_reports_of_its_tasks_did_not_arrive(page):
     queue_is_running(page, False)
     batch_id, targets = install_all(page)
+    for target in targets:
+        reserved_on_the_server(page, page.ids[target])
 
     end(page, batch_id, dict.fromkeys(targets, "success"), restart_required=True)
 
     data = shown(page)
     assert (data["stop"], data["restart"]) == (False, True)
-    assert message(page) == RESTART
+    assert lines(page) == ("", RESTART)
     assert page.errors == []
 
 
@@ -327,8 +344,8 @@ def test_the_end_of_the_queue_asks_for_a_restart_when_the_list_was_loaded_again_
 
     finish(page, batch_id, targets)
 
-    assert shown(page) == {"rows": [[title, "Restart Required", False] for title in TITLES], "stop": False, "restart": True}
-    assert message(page) == RESTART
+    assert shown(page) == {"rows": [[title, RESERVED_ROW, False] for title in TITLES], "stop": False, "restart": True}
+    assert lines(page) == ("", RESTART)
     assert page.errors == []
 
 
@@ -342,4 +359,271 @@ def test_a_task_of_a_row_that_is_not_in_the_list_still_asks_for_a_restart_at_the
     data = shown(page)
     assert data["rows"] == [[title, "Install", False] for title in TITLES]
     assert data["restart"] is True
+    assert page.errors == []
+
+
+def test_cancel_removes_the_reservation_and_gives_the_row_its_buttons_back(page):
+    queue_is_running(page, False)
+    batch_id, targets = install_all(page)
+    finish(page, batch_id, targets, {targets[0]: "success", targets[1]: "success", targets[2]: FAILED})
+
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").first.click()
+    page.wait_for_function("requested.filter(request => request.path == '/v2/manager/reserved').length > 4 && "
+                           "document.querySelectorAll('.cn-manager-grid .tg-body .cn-btn-cancel').length == 1")
+
+    assert [request["body"] for request in page.evaluate("requested") if request["path"] == "/v2/manager/reserved/cancel"] == [
+        {"id": page.ids[targets[0]]}]
+    assert shown(page) == {"rows": [[TITLES[0], "Install", False], [TITLES[1], RESERVED_ROW, False], [TITLES[2], "Install", False]],
+                           "stop": False, "restart": True}
+
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").click()
+    page.wait_for_function("document.querySelectorAll('.cn-manager-grid .tg-body .cn-btn-cancel').length == 0")
+    assert shown(page) == {"rows": [[title, "Install", False] for title in TITLES], "stop": False, "restart": False}
+    assert page.errors == []
+
+
+def cancel_the_first_reservation(page):
+    left = page.evaluate("document.querySelectorAll('.cn-manager-grid .tg-body .cn-btn-cancel').length")
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").first.click()
+    page.wait_for_function("document.querySelectorAll('.cn-manager-grid .tg-body .cn-btn-cancel').length == %d" % (left - 1))
+
+
+def test_the_cancel_of_the_last_reservation_takes_away_its_sentence_with_the_restart(page):
+    queue_is_running(page, False)
+    batch_id, targets = install_all(page)
+    finish(page, batch_id, targets, {targets[0]: "success", targets[1]: "skip", targets[2]: "skip"})
+    assert (lines(page), shown(page)["restart"]) == (("", RESTART), True)
+
+    cancel_the_first_reservation(page)
+
+    assert (lines(page), shown(page)["restart"]) == (("", ""), False)
+    assert page.errors == []
+
+
+def test_the_cancel_of_one_of_two_reservations_leaves_the_sentence_and_the_restart(page):
+    queue_is_running(page, False)
+    batch_id, targets = install_all(page)
+    finish(page, batch_id, targets, {targets[0]: "success", targets[1]: "success", targets[2]: "skip"})
+
+    cancel_the_first_reservation(page)
+
+    assert (lines(page), shown(page)["restart"]) == (("", RESTART), True)
+    assert page.errors == []
+
+
+def test_the_cancel_of_a_reservation_leaves_an_error_that_is_not_about_it(page):
+    queue_is_running(page, False)
+    batch_id, targets = install_all(page)
+    finish(page, batch_id, targets, {targets[0]: "success", targets[1]: "skip", targets[2]: "skip"})
+    page.evaluate("refused['%s'] = 500" % BATCH)
+    page.locator(".cn-manager-grid .tg-select-icon-all").click()
+    page.locator(".cn-manager-selection button[mode='install']").click()
+    page.wait_for_function("document.querySelector('.cn-manager-message').textContent.startsWith('Failed to submit installation request')")
+    error = message(page)
+    assert (lines(page), shown(page)["restart"]) == ((error, RESTART), True)
+
+    cancel_the_first_reservation(page)
+
+    assert (lines(page), shown(page)["restart"]) == ((error, ""), False)
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("action, state, said", [
+    ({"kind": "install", "version": "1.0.0"}, "not-installed", "Install reserved | Cancel"),
+    ({"kind": "install", "version": "1.2.0"}, "enabled", "Switch to 1.2.0 reserved | Cancel"),
+    ({"kind": "uninstall", "version": None}, "enabled", "Uninstall reserved | Cancel"),
+    ({"kind": "update", "version": None}, "enabled", "Update reserved | Cancel"),
+    ({"kind": "enable", "version": None}, "disabled", "Enable reserved | Cancel"),
+], ids=["install", "switch", "uninstall", "update", "enable"])
+def test_a_page_opened_after_the_actions_were_reserved_shows_them_and_offers_the_restart(page, action, state, said):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action", ["string-join-tools", action])
+    show_the_list_again(page, [])
+    page.evaluate("""async ({module, packs, state}) => {
+        packs[0].state = state;
+        server['/v2/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, pack]));
+        const {CustomNodesManager} = await import(module);
+        CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+    }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES], "state": state})
+    page.wait_for_function("document.querySelector('.cn-manager-restart').checkVisibility()")
+
+    assert shown(page)["rows"][0] == [TITLES[0], said, False]
+    assert shown(page)["restart"] is True
+    assert lines(page) == ("", RESTART)
+    assert page.errors == []
+
+
+def test_the_failures_of_a_start_are_shown_once(page):
+    report = {"string-join-tools": {"kind": "install", "status": "error", "msg": "Failed to extract archive"},
+              "comfyui-promptutilities": {"kind": "uninstall", "status": "success", "msg": ""},
+              "string-join-multi": {"kind": "enable", "status": "skip", "msg": "Already enabled"}}
+    shown_after = []
+    for applied_at in ["2026-12-09T10:00:00+00:00", "2026-12-09T10:00:00+00:00", "2026-12-09T11:00:00+00:00"]:
+        page.evaluate("""async ([module, report, applied_at]) => {
+            Object.assign(server['/v2/manager/reserved'], {last_result: report, last_applied_at: applied_at});
+            const {showReservedFailures} = await import(new URL('common.js', module).href);
+            await showReservedFailures();
+        }""", [EXTENSION + "custom-nodes-manager.js", report, applied_at])
+        shown_after.append(len(page.evaluate("shownMessages")))
+
+    assert shown_after == [1, 1, 2]
+    assert page.evaluate("shownMessages")[0] == (
+        "These reserved actions failed when ComfyUI started:string-join-tools (install): Failed to extract archive")
+    assert page.errors == []
+
+
+def test_a_failure_of_the_reserved_update_of_comfyui_is_shown_under_its_name(page):
+    page.evaluate("""async ([module, report]) => {
+        Object.assign(server['/v2/manager/reserved'], {last_result: report, last_applied_at: '2026-12-10T10:00:00+00:00'});
+        const {showReservedFailures} = await import(new URL('common.js', module).href);
+        await showReservedFailures();
+    }""", [EXTENSION + "custom-nodes-manager.js", {"/comfyui": {"kind": "update-comfyui", "status": "error", "msg": "Updating ComfyUI has failed."}}])
+
+    assert page.evaluate("shownMessages") == ["These reserved actions failed when ComfyUI started:ComfyUI (update-comfyui): Updating ComfyUI has failed."]
+    assert page.errors == []
+
+
+MARKUP = '<img src=x onerror="window.pwned=1">'
+
+
+def test_a_reserved_version_from_the_server_is_shown_as_text(page):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action",
+                  ["string-join-tools", {"kind": "install", "version": MARKUP}])
+    page.evaluate("""async ({module, packs}) => {
+        packs[0].state = 'enabled';
+        server['/v2/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, pack]));
+        const {CustomNodesManager} = await import(module);
+        CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+    }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES]})
+    page.wait_for_function("document.querySelector('.cn-manager-restart').checkVisibility()")
+
+    assert shown(page)["rows"][0] == [TITLES[0], f"Switch to {MARKUP} reserved | Cancel", False]
+    assert page.evaluate("document.querySelectorAll('.cn-manager-grid img').length") == 0
+    assert page.evaluate("window.pwned") is None
+    assert page.errors == []
+
+
+def test_a_failure_message_from_the_server_is_shown_as_text(page):
+    page.evaluate("""async ([module, report]) => {
+        Object.assign(server['/v2/manager/reserved'], {last_result: report, last_applied_at: '2026-12-09T12:00:00+00:00'});
+        const {showReservedFailures} = await import(new URL('common.js', module).href);
+        await showReservedFailures();
+    }""", [EXTENSION + "custom-nodes-manager.js", {"string-join-tools": {"kind": "install", "status": "error", "msg": MARKUP}}])
+
+    assert page.evaluate("shownMessages") == [f"These reserved actions failed when ComfyUI started:string-join-tools (install): {MARKUP}"]
+    assert page.evaluate("document.querySelectorAll('img').length") == 0
+    assert page.evaluate("window.pwned") is None
+    assert page.errors == []
+
+
+def test_a_row_whose_id_is_not_lower_case_shows_its_reservation_and_cancels_it_by_the_key_of_the_server(page):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action",
+                  ["string-join-tools", {"kind": "uninstall", "version": None}])
+    page.evaluate("""async ({module, packs}) => {
+        packs[0].id = 'String-Join-Tools';
+        packs[0].state = 'enabled';
+        server['/v2/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, pack]));
+        const {CustomNodesManager} = await import(module);
+        CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+    }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES]})
+    page.wait_for_function("document.querySelector('.cn-manager-restart').checkVisibility()")
+
+    assert shown(page)["rows"][0] == [TITLES[0], "Uninstall reserved | Cancel", False]
+
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").click()
+    page.wait_for_function("requested.some(request => request.path == '/v2/manager/reserved/cancel')")
+
+    assert [request["body"] for request in page.evaluate("requested") if request["path"] == "/v2/manager/reserved/cancel"] == [
+        {"id": "string-join-tools"}]
+    assert page.errors == []
+
+
+def test_a_reserved_uninstall_leaves_the_row_installed_and_cancel_gives_it_its_buttons_back(page):
+    queue_is_running(page, False)
+    page.evaluate("""async ({module, packs}) => {
+        window.app = {extensionManager: {dialog: {confirm: async () => true}}};
+        packs[0].state = 'enabled';
+        server['/v2/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, pack]));
+        const {CustomNodesManager} = await import(module);
+        CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+    }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES]})
+    page.wait_for_function("document.querySelector('.cn-manager-grid .tg-body button[mode=\"uninstall\"]')")
+    before = shown(page)["rows"][0]
+
+    page.locator(".cn-manager-grid .tg-body button[mode='uninstall']").first.click()
+    page.wait_for_function("requested.some(request => request.path == '%s')" % BATCH)
+    batch = page.evaluate("requested.find(request => request.path == '%s').body" % BATCH)
+    (task,) = batch["uninstall"]
+    reserved_on_the_server(page, task["id"], "uninstall", None)
+    report(page, {"status": "in_progress", "target": task["ui_id"], "batch_id": batch["batch_id"], "ui_target": "nodepack_manager",
+                  "restart_required": True, "total_count": 1, "done_count": 1})
+    end(page, batch["batch_id"], {task["ui_id"]: "success"}, True)
+    page.wait_for_function("document.querySelector('.cn-manager-grid .tg-body .cn-btn-cancel')")
+
+    assert shown(page)["rows"][0] == [TITLES[0], "Uninstall reserved | Cancel", False]
+    assert lines(page) == ("", RESTART)
+
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").click()
+    page.wait_for_function("document.querySelectorAll('.cn-manager-grid .tg-body .cn-btn-cancel').length == 0")
+
+    assert shown(page)["rows"][0] == before
+    assert lines(page) == ("", "")
+    assert page.errors == []
+
+
+def test_a_row_of_an_unknown_nodepack_named_like_a_registry_nodepack_in_other_letters_shows_its_own_reservation(page):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action",
+                  ["String-Join-Tools", {"kind": "disable", "version": None}])
+    page.evaluate("""async ({module, packs}) => {
+        const unknown = {...packs[0], id: 'String-Join-Tools', title: 'String-Join-Tools', version: 'unknown', install_type: 'git-clone', state: 'enabled'};
+        packs[0].state = 'enabled';
+        server['/v2/customnode/getlist'].node_packs = Object.fromEntries([...packs, unknown].map(pack => [pack.id, pack]));
+        const {CustomNodesManager} = await import(module);
+        CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+    }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES]})
+    page.wait_for_function("document.querySelector('.cn-manager-restart').checkVisibility()")
+
+    rows = {title: said for title, said, _ in shown(page)["rows"]}
+    assert (rows["String-Join-Tools"], rows[TITLES[0]].endswith("reserved | Cancel")) == ("Disable reserved | Cancel", False)
+
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").click()
+    page.wait_for_function("requested.some(request => request.path == '/v2/manager/reserved/cancel')")
+
+    assert [request["body"] for request in page.evaluate("requested") if request["path"] == "/v2/manager/reserved/cancel"] == [
+        {"id": "String-Join-Tools"}]
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("state, said", [("enabled", "Switch to 1.0.0 reserved | Cancel"), ("disabled", "Enable reserved | Cancel")],
+                         ids=["a switch to a disabled version", "an enable of a disabled nodepack"])
+def test_a_reserved_enable_of_a_version_reads_as_a_switch_while_another_version_is_enabled(page, state, said):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action",
+                  ["string-join-tools", {"kind": "enable", "version": "1.0.0"}])
+    page.evaluate("""async ({module, packs, state}) => {
+        packs[0].state = state;
+        server['/v2/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, pack]));
+        const {CustomNodesManager} = await import(module);
+        CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+    }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES], "state": state})
+    page.wait_for_function("document.querySelector('.cn-manager-restart').checkVisibility()")
+
+    assert shown(page)["rows"][0] == [TITLES[0], said, False]
+    assert page.errors == []
+
+
+def test_a_cancel_that_the_server_refuses_says_why_and_keeps_the_reservation(page):
+    page.evaluate("([key, action]) => server['/v2/manager/reserved'].reserved[key] = action",
+                  ["string-join-tools", {"kind": "install", "version": "1.0.0"}])
+    page.evaluate("""() => {
+        server['/v2/manager/reserved/cancel'] = 'the security level does not allow it';
+        refused['/v2/manager/reserved/cancel'] = 403;
+        during['/v2/manager/reserved/cancel'] = async () => {};
+    }""")
+    show_the_list_again(page)
+    page.wait_for_function("document.querySelector('.cn-manager-grid .tg-body .cn-btn-cancel')")
+
+    page.locator(".cn-manager-grid .tg-body .cn-btn-cancel").click()
+    page.wait_for_function("shownMessages.length > 0")
+
+    assert page.evaluate("shownMessages") == [f"Failed to cancel the reserved action of {TITLES[0]}: the security level does not allow it"]
+    assert shown(page)["rows"][0] == [TITLES[0], RESERVED_ROW, False]
     assert page.errors == []

@@ -6,19 +6,22 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
+from _install_flags_testutil import _import_real
 from legacy_html_testutil import PACKAGE, load_functions
 
 
 def load():
     cloned, installed = [], []
+    Plan = _import_real("comfyui_manager.common.reserved_actions").Plan
 
-    async def gitclone_install(url):
-        cloned.append(url)
-        return SimpleNamespace(action="install", result=True, target=url, msg="")
+    async def check_gitclone_install(url):
+        return url.rsplit("/", 1)[-1], Plan("install", {"id": url.rsplit("/", 1)[-1], "version": "unknown", "url": url})
 
     namespace = {
         "routes": web.RouteTableDef(), "web": web, "logging": logging,
-        "core": SimpleNamespace(gitclone_install=gitclone_install, pip_install=installed.append),
+        "core": SimpleNamespace(check_gitclone_install=check_gitclone_install, pip_install=installed.append),
+        "reserved_actions": SimpleNamespace(Plan=Plan, request=lambda key, outcome: cloned.append(outcome.params["url"])),
+        "reservation_key": lambda node_id, is_unknown: node_id,
         "manager_security": SimpleNamespace(reject_non_json_post=lambda request: None),
         "_dedicated_install_allowed": lambda flag: True,
     }
@@ -33,7 +36,7 @@ def post(handler, text):
     return asyncio.run(handler(SimpleNamespace(json=read_json))).status
 
 
-def test_a_git_url_is_installed_from_the_url_field():
+def test_a_git_url_install_is_reserved_from_the_url_field():
     git_url, _, cloned, _ = load()
 
     assert post(git_url, '{"url": "https://github.com/someone/a-pack"}') == 200

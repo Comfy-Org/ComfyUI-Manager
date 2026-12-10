@@ -208,6 +208,7 @@ def test_clone_of_the_snapshot_is_restored_when_the_version_that_the_snapshot_na
         manager._cnr_install = lambda name, version, *args: core.ManagedResult('install-cnr').fail('the download failed')
     else:
         manager.cnr_inactive_nodes['fixture'] = {'2.0.0': str(tmp_path / '.disabled/fixture@2_0_0')}
+        (tmp_path / '.disabled/fixture@2_0_0').mkdir(parents=True)
         manager._cnr_switch_version = lambda name, version, *args: core.ManagedResult('switch-cnr').fail('the download failed')
 
     assert summary(cnr_custom_nodes={'fixture': '1.0.0'}, git_custom_nodes={REPO_URL: {'hash': COMMIT, 'disabled': True}}) == lines
@@ -573,7 +574,7 @@ def installs(core, monkeypatch):  # noqa: F811
     def installs(*answers):
         answers, ran = list(answers), []
 
-        def try_install_script(url, repo_path, install_cmd, instant_execution=False):
+        def try_install_script(url, repo_path, install_cmd):
             ran.append(os.path.basename(repo_path) + ' ' + install_cmd[-1])
             return answers.pop(0)
 
@@ -644,7 +645,7 @@ def test_install_script_of_a_pack_that_is_cloned_where_another_was_installed_is_
     for name, value in {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': f'url.{origin}.insteadOf', 'GIT_CONFIG_VALUE_0': REPO_URL}.items():
         monkeypatch.setenv(name, value)
 
-    assert manager.repo_install(REPO_URL, first, instant_execution=True).result
+    assert manager.repo_install(REPO_URL, first).result
     assert ran == ['first install.py', 'first install.py']
 
 

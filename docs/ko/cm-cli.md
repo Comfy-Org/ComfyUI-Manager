@@ -171,4 +171,4 @@ cm-cli uv-compile --user-directory /path/to/comfyui
 
 ### 8. clear
 
-GUI에서 install, update를 하거나 snapshot을 restore하는 경우 예약을 통해서 다음번 ComfyUI를 실행할 경우 실행되는 구조입니다. `clear` 는 이런 예약 상태를 clear해서, 아무런 사전 실행이 적용되지 않도록 합니다.
+GUI에서 install, update 등 custom node 작업이나 ComfyUI의 update, version switch를 하거나 snapshot을 restore하는 경우 예약을 통해서 다음번 ComfyUI를 실행할 경우 실행되는 구조입니다. `clear` 는 이런 예약 상태를 clear해서, 아무런 사전 실행이 적용되지 않도록 합니다. `cm-cli` 자체의 명령은 즉시 실행됩니다. 실행 중인 ComfyUI는 다음 요청 때 지워진 상태를 따릅니다.

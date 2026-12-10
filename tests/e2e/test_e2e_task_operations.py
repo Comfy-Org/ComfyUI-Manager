@@ -18,8 +18,10 @@ Usage:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -40,9 +42,21 @@ PACK_DIR_NAME = "ComfyUI_SigmoidOffsetScheduler"
 PACK_DIR_NAME_CNR = "comfyui_sigmoidoffsetscheduler"  # lowercase name used after enable
 PACK_CNR_ID = "comfyui_sigmoidoffsetscheduler"
 PACK_VERSION = "1.0.1"
+PACK_KEY = PACK_CNR_ID
+
+MANAGER_FILES = (
+    os.path.join(COMFYUI_PATH, "user", "__manager") if COMFYUI_PATH else ""
+)
+RESERVED_FILE = (
+    os.path.join(MANAGER_FILES, "startup-scripts", "reserved-actions.json")
+    if MANAGER_FILES
+    else ""
+)
 
 POLL_TIMEOUT = 30
 POLL_INTERVAL = 0.5
+
+APPLY_TIMEOUT = 300
 
 pytestmark = pytest.mark.skipif(
     not E2E_ROOT
@@ -55,14 +69,18 @@ pytestmark = pytest.mark.skipif(
 # Helpers (self-contained, no relative imports)
 # ---------------------------------------------------------------------------
 
-def _start_comfyui() -> int:
-    """Start ComfyUI and return its PID."""
-    env = {**os.environ, "E2E_ROOT": E2E_ROOT, "PORT": str(PORT)}
+def _start_comfyui(startup_timeout: int = 120) -> int:
+    env = {
+        **os.environ,
+        "E2E_ROOT": E2E_ROOT,
+        "PORT": str(PORT),
+        "TIMEOUT": str(startup_timeout),
+    }
     r = subprocess.run(
         ["bash", os.path.join(SCRIPTS_DIR, "start_comfyui.sh")],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=startup_timeout + 120,
         env=env,
     )
     if r.returncode != 0:
@@ -85,6 +103,11 @@ def _stop_comfyui():
     )
 
 
+def _stop_and_apply() -> int:
+    _stop_comfyui()
+    return _start_comfyui(startup_timeout=APPLY_TIMEOUT)
+
+
 def _queue_task(task: dict) -> None:
     """Queue a task and start the worker."""
     resp = requests.post(
@@ -94,6 +117,48 @@ def _queue_task(task: dict) -> None:
     )
     resp.raise_for_status()
     requests.post(f"{BASE_URL}/v2/manager/queue/start", headers={"Content-Type": "application/json"}, timeout=10)
+
+
+def _reserved() -> dict:
+    resp = requests.get(f"{BASE_URL}/v2/manager/reserved", timeout=10)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _remove_reservations() -> None:
+    if RESERVED_FILE and os.path.isfile(RESERVED_FILE):
+        os.remove(RESERVED_FILE)
+
+
+def _wait_task(ui_id: str) -> dict:
+    def _entry():
+        resp = requests.get(
+            f"{BASE_URL}/v2/manager/queue/history",
+            params={"ui_id": ui_id},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return None
+        return _extract_history_task(resp.json().get("history"), ui_id)
+
+    assert _wait_for(lambda: bool(_entry())), (
+        f"Task {ui_id!r} did not reach queue/history within {POLL_TIMEOUT}s"
+    )
+    return _entry()
+
+
+def _installed_entry() -> dict | None:
+    resp = requests.get(f"{BASE_URL}/v2/customnode/installed", timeout=10)
+    resp.raise_for_status()
+    for key, pkg in resp.json().items():
+        if not isinstance(pkg, dict):
+            continue
+        if (
+            pkg.get("cnr_id", "").lower() == PACK_CNR_ID
+            or key.lower() in (PACK_DIR_NAME.lower(), PACK_CNR_ID)
+        ):
+            return pkg
+    return None
 
 
 def _remove_pack(name: str) -> None:
@@ -176,67 +241,12 @@ def _pack_disabled(name: str) -> bool:
     return False
 
 
-def _ensure_pack_installed():
-    """Ensure the test pack is installed, install if not present."""
-    if _pack_exists(PACK_DIR_NAME):
-        return
-    _queue_task({
-        "ui_id": "e2e-setup-install",
-        "client_id": "e2e-setup",
-        "kind": "install",
-        "params": {
-            "id": PACK_ID,
-            "version": PACK_VERSION,
-            "selected_version": "latest",
-            "mode": "remote",
-            "channel": "default",
-        },
-    })
-    assert _wait_for(
-        lambda: _pack_exists(PACK_DIR_NAME),
-    ), f"Setup failed: {PACK_DIR_NAME} not installed within {POLL_TIMEOUT}s"
-
-
 def _find_pack_tracking():
-    """Return the path to .tracking for the installed pack (either dir-name variant)."""
     for variant in (PACK_DIR_NAME, PACK_DIR_NAME_CNR):
         candidate = os.path.join(CUSTOM_NODES, variant, ".tracking")
         if os.path.isfile(candidate):
             return candidate
     return None
-
-
-def _ensure_pack_installed_with_tracking():
-    """Stricter variant for tests that need the .tracking marker.
-
-    The enable/disable cycle may leave the pack dir present without the
-    `.tracking` marker (disable strips it when moving to `.disabled/`).
-    update/fix tests require .tracking to exist for mtime baseline capture.
-    This helper force-reinstalls to restore .tracking if it's missing. We
-    check both dir-name variants (PACK_DIR_NAME and the lowercase CNR form)
-    since `_pack_exists` accepts either after enable.
-    """
-    if _pack_exists(PACK_DIR_NAME) and _find_pack_tracking() is not None:
-        return
-    # Clean prior residue (enabled pack dir without tracking) before re-install.
-    if _pack_exists(PACK_DIR_NAME):
-        _remove_pack(PACK_DIR_NAME)
-    _queue_task({
-        "ui_id": "e2e-setup-install-tracking",
-        "client_id": "e2e-setup",
-        "kind": "install",
-        "params": {
-            "id": PACK_ID,
-            "version": PACK_VERSION,
-            "selected_version": "latest",
-            "mode": "remote",
-            "channel": "default",
-        },
-    })
-    assert _wait_for(
-        lambda: _pack_exists(PACK_DIR_NAME) and _find_pack_tracking() is not None,
-        timeout=120,
-    ), f"Setup failed: {PACK_DIR_NAME} not installed with .tracking within 120s"
 
 
 def _reset_queue():
@@ -266,10 +276,148 @@ def _wait_queue_idle(timeout=POLL_TIMEOUT):
 def comfyui():
     """Start ComfyUI once for the module, stop after all tests."""
     _remove_pack(PACK_DIR_NAME)
+    _remove_reservations()
     pid = _start_comfyui()
     yield pid
     _stop_comfyui()
     _remove_pack(PACK_DIR_NAME)
+    _remove_reservations()
+
+
+@pytest.fixture(scope="module")
+def installed_pack(comfyui):
+    _queue_task({
+        "ui_id": "e2e-setup-install",
+        "client_id": "e2e-setup",
+        "kind": "install",
+        "params": {
+            "id": PACK_ID,
+            "version": PACK_VERSION,
+            "selected_version": "latest",
+            "mode": "remote",
+            "channel": "default",
+        },
+    })
+    task = _wait_task("e2e-setup-install")
+    assert task.get("result") == "success", f"Setup install task failed: {task!r}"
+    reserved = _reserved()["reserved"]
+    assert PACK_KEY in reserved, f"Setup install was not reserved: {reserved!r}"
+
+    _stop_and_apply()
+    assert _pack_exists(PACK_DIR_NAME), (
+        f"Setup failed: {PACK_DIR_NAME} not installed by the start that applies the reservation"
+    )
+    tracking = _find_pack_tracking()
+    assert tracking is not None, (
+        f"Setup failed: no .tracking under {PACK_DIR_NAME} or {PACK_DIR_NAME_CNR}"
+    )
+    return tracking
+
+
+@pytest.fixture(scope="module")
+def disable_record(installed_pack):
+    installed_version = _installed_entry()["ver"]
+    _queue_task({
+        "ui_id": "e2e-disable",
+        "client_id": "e2e-disable",
+        "kind": "disable",
+        "params": {
+            "node_name": PACK_CNR_ID,
+            "is_unknown": False,
+        },
+    })
+    record = SimpleNamespace(
+        installed_version=installed_version,
+        task=_wait_task("e2e-disable"),
+        reserved=_reserved()["reserved"],
+        active_reserved=_pack_exists(PACK_DIR_NAME),
+        disabled_reserved=_pack_disabled(PACK_DIR_NAME),
+    )
+
+    _stop_and_apply()
+    applied = _reserved()
+    record.reserved_applied = applied["reserved"]
+    record.last_result = applied["last_result"]
+    record.active_applied = _pack_exists(PACK_DIR_NAME)
+    record.disabled_applied = _pack_disabled(PACK_DIR_NAME)
+    return record
+
+
+@pytest.fixture(scope="module")
+def enable_record(disable_record):
+    _queue_task({
+        "ui_id": "e2e-enable",
+        "client_id": "e2e-enable",
+        "kind": "enable",
+        "params": {
+            "cnr_id": PACK_CNR_ID,
+        },
+    })
+    record = SimpleNamespace(
+        task=_wait_task("e2e-enable"),
+        reserved=_reserved()["reserved"],
+        active_reserved=_pack_exists(PACK_DIR_NAME),
+        disabled_reserved=_pack_disabled(PACK_DIR_NAME),
+    )
+
+    _stop_and_apply()
+    applied = _reserved()
+    record.reserved_applied = applied["reserved"]
+    record.last_result = applied["last_result"]
+    record.active_applied = _pack_exists(PACK_DIR_NAME)
+    record.disabled_applied = _pack_disabled(PACK_DIR_NAME)
+    return record
+
+
+@pytest.fixture(scope="module")
+def update_record(enable_record):
+    tracking = _find_pack_tracking()
+    assert tracking is not None, "Precondition: .tracking missing before the update"
+    before = os.path.getmtime(tracking)
+    # Make a difference measurable even at 1s filesystem granularity.
+    time.sleep(1.1)
+
+    _queue_task({
+        "ui_id": "e2e-update-single",
+        "client_id": "e2e-update",
+        "kind": "update",
+        "params": {
+            "node_name": PACK_CNR_ID,
+            "node_ver": PACK_VERSION,
+        },
+    })
+    return SimpleNamespace(
+        task=_wait_task("e2e-update-single"),
+        reserved=_reserved()["reserved"],
+        tracking=tracking,
+        mtime_before=before,
+        mtime_after=os.path.getmtime(tracking),
+        installed=_installed_entry(),
+    )
+
+
+@pytest.fixture(scope="module")
+def fix_record(update_record):
+    tracking = _find_pack_tracking()
+    assert tracking is not None, "Precondition: .tracking missing before the fix"
+    before = os.path.getmtime(tracking)
+    time.sleep(1.1)
+
+    _queue_task({
+        "ui_id": "e2e-fix-single",
+        "client_id": "e2e-fix",
+        "kind": "fix",
+        "params": {
+            "node_name": PACK_CNR_ID,
+            "node_ver": PACK_VERSION,
+        },
+    })
+    return SimpleNamespace(
+        task=_wait_task("e2e-fix-single"),
+        reserved=_reserved()["reserved"],
+        mtime_before=before,
+        mtime_after=os.path.getmtime(tracking),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -277,61 +425,53 @@ def comfyui():
 # ---------------------------------------------------------------------------
 
 class TestDisableEnable:
-    """Disable and enable a pack via queue/task."""
 
-    def test_disable_pack(self, comfyui):
-        """POST /v2/manager/queue/task (disable) -> pack moves to .disabled/."""
-        _ensure_pack_installed()
-        assert _pack_exists(PACK_DIR_NAME), "Pack must be installed before disable"
-
-        _queue_task({
-            "ui_id": "e2e-disable",
-            "client_id": "e2e-disable",
-            "kind": "disable",
-            "params": {
-                "node_name": PACK_CNR_ID,
-                "is_unknown": False,
-            },
-        })
-        assert _wait_for(
-            lambda: not _pack_exists(PACK_DIR_NAME),
-            timeout=POLL_TIMEOUT,
-        ), f"{PACK_DIR_NAME} still active after disable ({POLL_TIMEOUT}s timeout)"
-        assert _pack_disabled(PACK_DIR_NAME), (
-            f"{PACK_DIR_NAME} not found in .disabled/ after disable"
+    def test_disable_task_is_reserved_and_moves_nothing(self, disable_record):
+        assert disable_record.task.get("result") == "success", disable_record.task
+        assert disable_record.reserved.get(PACK_KEY) == {
+            "kind": "disable", "version": None,
+        }, disable_record.reserved
+        assert disable_record.active_reserved, (
+            f"{PACK_DIR_NAME} was moved while the disable was only reserved"
+        )
+        assert not disable_record.disabled_reserved, (
+            f"{PACK_DIR_NAME} appeared in .disabled/ while the disable was only reserved"
         )
 
-    def test_enable_pack(self, comfyui):
-        """POST /v2/manager/queue/task (enable) -> pack restored from .disabled/."""
-        # Self-contained setup: ensure pack is disabled (install+disable if needed)
-        _ensure_pack_installed()
-        if not _pack_disabled(PACK_DIR_NAME):
-            # Disable as setup
-            _queue_task({
-                "ui_id": "e2e-enable-setup-disable",
-                "client_id": "e2e-enable-setup",
-                "kind": "disable",
-                "params": {"node_name": PACK_CNR_ID, "is_unknown": False},
-            })
-            assert _wait_for(
-                lambda: _pack_disabled(PACK_DIR_NAME),
-            ), "Setup failed: pack not disabled before enable test"
-
-        _queue_task({
-            "ui_id": "e2e-enable",
-            "client_id": "e2e-enable",
-            "kind": "enable",
-            "params": {
-                "cnr_id": PACK_CNR_ID,
-            },
-        })
-        assert _wait_for(
-            lambda: _pack_exists(PACK_DIR_NAME),
-            timeout=POLL_TIMEOUT,
-        ), f"{PACK_DIR_NAME} not restored after enable ({POLL_TIMEOUT}s timeout)"
-        assert not _pack_disabled(PACK_DIR_NAME), (
-            f"{PACK_DIR_NAME} still in .disabled/ after enable"
+    def test_the_start_moves_the_pack_to_disabled(self, disable_record):
+        assert not disable_record.active_applied, (
+            f"{PACK_DIR_NAME} still active after the start that applies the disable"
         )
+        assert disable_record.disabled_applied, (
+            f"{PACK_DIR_NAME} not found in .disabled/ after the start that applies the disable"
+        )
+        assert disable_record.reserved_applied == {}, disable_record.reserved_applied
+        assert disable_record.last_result.get(PACK_KEY) == {
+            "kind": "disable", "status": "success", "msg": "",
+        }, disable_record.last_result
+
+    def test_enable_task_is_reserved_and_restores_nothing(self, disable_record, enable_record):
+        assert enable_record.task.get("result") == "success", enable_record.task
+        assert enable_record.reserved.get(PACK_KEY) == {
+            "kind": "enable", "version": disable_record.installed_version,
+        }, enable_record.reserved
+        assert enable_record.disabled_reserved, (
+            f"{PACK_DIR_NAME} left .disabled/ while the enable was only reserved"
+        )
+        assert not enable_record.active_reserved, (
+            f"{PACK_DIR_NAME} was restored while the enable was only reserved"
+        )
+
+    def test_the_start_restores_the_pack_from_disabled(self, enable_record):
+        assert enable_record.active_applied, (
+            f"{PACK_DIR_NAME} not restored after the start that applies the enable"
+        )
+        assert not enable_record.disabled_applied, (
+            f"{PACK_DIR_NAME} still in .disabled/ after the start that applies the enable"
+        )
+        assert enable_record.last_result.get(PACK_KEY) == {
+            "kind": "enable", "status": "success", "msg": "",
+        }, enable_record.last_result
 
 
 # ---------------------------------------------------------------------------
@@ -341,103 +481,36 @@ class TestDisableEnable:
 class TestUpdatePack:
     """Update a single pack via queue/task."""
 
-    def test_update_installed_pack(self, comfyui):
-        """POST /v2/manager/queue/task (update) -> pack updated (evidenced by mtime AND API version field).
-
-        Wave2 WI-P strengthening: in addition to the pre-existing `.tracking`
-        mtime advance check (proves the handler ran), we now also cross-check
-        the post-update `/v2/customnode/installed` API response: the target
-        pack's `ver` field MUST equal the requested `node_ver` parameter. A
-        no-op that touches mtime without actually swapping the pack version
-        would pass the mtime check but fail this API-level assertion.
-        """
-        _ensure_pack_installed_with_tracking()
-
-        # Capture pre-update .tracking mtime to prove update actually ran.
-        # Pre-assert the file exists so the pre_mtime baseline is meaningful
-        # (rather than 0, which would make the strict > check lenient).
-        # Wave2 WI-P: accept either dir-name variant since enable may restore
-        # the pack under the CNR lowercase name (see _find_pack_tracking).
-        tracking_path = _find_pack_tracking()
-        assert tracking_path is not None, (
-            f"Precondition failed: .tracking missing under either "
-            f"{PACK_DIR_NAME} or {PACK_DIR_NAME_CNR} before update"
+    def test_update_of_an_up_to_date_pack_is_skipped(self, update_record):
+        assert update_record.task.get("result") == "skip", update_record.task
+        assert update_record.task["status"]["status_str"] == "skip", update_record.task
+        assert update_record.reserved == {}, (
+            f"an update with nothing to do was reserved: {update_record.reserved}"
         )
-        pre_mtime = os.path.getmtime(tracking_path)
 
-        # Small delay so mtime difference is measurable even if FS granularity is 1s
-        time.sleep(1.1)
-
-        _queue_task({
-            "ui_id": "e2e-update-single",
-            "client_id": "e2e-update",
-            "kind": "update",
-            "params": {
-                "node_name": PACK_CNR_ID,
-                "node_ver": PACK_VERSION,
-            },
-        })
-        _wait_queue_idle()
+    def test_skipped_update_leaves_the_pack_alone(self, update_record):
         assert _pack_exists(PACK_DIR_NAME), (
             f"{PACK_DIR_NAME} disappeared after update"
         )
-
-        # Effect verification (1/2): .tracking must still exist. The handler
-        # is DESIGN-LEVEL no-op when the installed version already matches
-        # the requested `node_ver` (1.0.1 → 1.0.1): it completes without
-        # touching disk, so `.tracking` mtime may NOT advance. We therefore
-        # don't assert a strict mtime bump — an advance is allowed (a real
-        # re-download path) but not required. The real contract is the API
-        # `ver` field matching the requested version, checked below.
-        assert os.path.isfile(tracking_path), (
+        assert os.path.isfile(update_record.tracking), (
             ".tracking disappeared after update"
         )
-        post_mtime = os.path.getmtime(tracking_path)
-        assert post_mtime >= pre_mtime, (
-            f".tracking mtime regressed after update: "
-            f"pre={pre_mtime}, post={post_mtime}"
+        assert update_record.mtime_after == update_record.mtime_before, (
+            f".tracking was rewritten by an update that had nothing to do: "
+            f"pre={update_record.mtime_before}, post={update_record.mtime_after}"
         )
 
-        # Effect verification (2/2): API `installed` response reflects the
-        # requested version. This defeats a regression where the update
-        # handler touches .tracking but does not actually swap the pack to
-        # the requested version (API-level contract on `ver` field).
-        installed_resp = requests.get(
-            f"{BASE_URL}/v2/customnode/installed", timeout=10
+    def test_installed_api_still_reports_the_version(self, update_record):
+        assert update_record.installed is not None, (
+            f"Pack {PACK_CNR_ID!r} missing from /v2/customnode/installed after update"
         )
-        assert installed_resp.status_code == 200
-        installed = installed_resp.json()
-        # Lookup the pack entry by case-insensitive cnr_id (handler schema
-        # varies — key may be dir name or cnr_id depending on install path).
-        pack_entry = None
-        for key, pkg in installed.items():
-            if not isinstance(pkg, dict):
-                continue
-            if (
-                pkg.get("cnr_id", "").lower() == PACK_CNR_ID.lower()
-                or key.lower() == PACK_DIR_NAME.lower()
-                or key.lower() == PACK_CNR_ID.lower()
-            ):
-                pack_entry = pkg
-                break
-        assert pack_entry is not None, (
-            f"Pack {PACK_CNR_ID!r} missing from /v2/customnode/installed "
-            f"after update. Keys: {list(installed.keys())}"
-        )
-        # The update handler treats same-or-older `node_ver` as a no-op (the
-        # pack installed at `"selected_version": "latest"` may already be at
-        # a newer version than PACK_VERSION). Rather than asserting an exact
-        # version match (which depends on CNR repo state), assert the pack
-        # is still reported with a well-formed version string — this proves
-        # the update path did not corrupt the installed-index entry.
-        post_ver = pack_entry.get("ver")
+        post_ver = update_record.installed.get("ver")
         assert isinstance(post_ver, str) and post_ver, (
             f"Post-update API reports empty/missing ver for {PACK_CNR_ID!r}: "
-            f"{pack_entry!r}"
+            f"{update_record.installed!r}"
         )
         # Semver-shaped: at least one digit separated by a dot.
-        import re as _re
-        assert _re.match(r"^\d+(\.\d+)+", post_ver), (
+        assert re.match(r"^\d+(\.\d+)+", post_ver), (
             f"Post-update ver {post_ver!r} is not semver-shaped"
         )
 
@@ -447,123 +520,14 @@ class TestUpdatePack:
 # ---------------------------------------------------------------------------
 
 class TestFixPack:
-    """Fix (reinstall dependencies for) a pack via queue/task."""
+    """A fix needs the security level high+, which the E2E environment (normal, loopback) does not allow."""
 
-    def test_fix_touches_pack_and_preserves_tracking(self, comfyui):
-        """POST /v2/manager/queue/task (fix) -> pack consistent + (if pack has deps) deps verifiable post-fix.
-
-        NOTE on what this proves vs. the fix operation's full semantic:
-        The fix operation is designed to restore a broken pack install
-        (e.g. missing deps in venv, corrupted state). Inducing a REAL broken
-        state is env-dependent and risky. This test instead asserts
-        invariants that must hold regardless of "broken" severity:
-          (1) fix is non-destructive — pack dir + .tracking preserved
-          (2) fix actually runs — .tracking mtime advances (action executed)
-          (3) Wave2 WI-P: if the pack declares requirements, its listed deps
-              must be importable via `pip show` after fix (positive dep-
-              existence check). If the pack has NO requirements.txt /
-              pyproject.toml declaring deps, this target gracefully degrades
-              — explicit assertion on the requirements file's presence/absence
-              keeps the state non-silent.
-        """
-        _ensure_pack_installed_with_tracking()
-
-        # Wave2 WI-P: resolve tracking via the same variant-aware helper as
-        # update test — enable may restore the pack under the CNR lowercase
-        # name.
-        tracking_path = _find_pack_tracking()
-        assert tracking_path is not None, (
-            f"Precondition failed: .tracking missing under either "
-            f"{PACK_DIR_NAME} or {PACK_DIR_NAME_CNR} before fix"
+    def test_fix_task_is_refused_and_reserves_nothing(self, fix_record):
+        assert fix_record.task.get("result") == "failed", fix_record.task
+        assert PACK_KEY not in fix_record.reserved, fix_record.reserved
+        assert fix_record.mtime_after == fix_record.mtime_before, (
+            f".tracking was rewritten by a refused fix: pre={fix_record.mtime_before}, post={fix_record.mtime_after}"
         )
-        pack_root = os.path.dirname(tracking_path)
-        pre_mtime = os.path.getmtime(tracking_path)
-        time.sleep(1.1)
-
-        _queue_task({
-            "ui_id": "e2e-fix-single",
-            "client_id": "e2e-fix",
-            "kind": "fix",
-            "params": {
-                "node_name": PACK_CNR_ID,
-                "node_ver": PACK_VERSION,
-            },
-        })
-        _wait_queue_idle()
-
-        # Effect verification:
-        # 1. Pack dir still exists (non-destructive)
-        assert _pack_exists(PACK_DIR_NAME), (
-            f"{PACK_DIR_NAME} disappeared after fix"
-        )
-        # 2. .tracking file still present (CNR marker preserved)
-        assert os.path.isfile(tracking_path), (
-            ".tracking missing after fix; pack state inconsistent"
-        )
-        # 3. .tracking mtime monotonic (no regression). Like update, fix on a
-        # pack whose deps are already satisfied is a design-level no-op —
-        # the handler does not necessarily re-touch .tracking. We therefore
-        # don't require strict mtime advance (which would false-fail the
-        # healthy no-op path). Monotonicity is still checked: if mtime ever
-        # regresses, something corrupted the file.
-        post_mtime = os.path.getmtime(tracking_path)
-        assert post_mtime >= pre_mtime, (
-            f".tracking mtime regressed after fix: "
-            f"pre={pre_mtime}, post={post_mtime}"
-        )
-
-        # 4. Wave2 WI-P: dep-level cross-check. Parse pack's requirements and
-        # verify at least one declared dep is importable via `pip show`.
-        # Seed pack `ComfyUI_SigmoidOffsetScheduler` is minimal and may not
-        # declare requirements — in that case we make the no-deps state
-        # explicit rather than silently passing.
-        req_path = os.path.join(pack_root, "requirements.txt")
-        pyproject_path = os.path.join(pack_root, "pyproject.toml")
-        declared_deps = []
-        if os.path.isfile(req_path):
-            with open(req_path, "r", encoding="utf-8") as fh:
-                for raw in fh:
-                    dep = raw.split("#", 1)[0].strip()
-                    if not dep:
-                        continue
-                    # Strip version specifiers for pip show lookup
-                    for sep in ("<=", ">=", "==", "<", ">", "~=", "!="):
-                        if sep in dep:
-                            dep = dep.split(sep, 1)[0].strip()
-                            break
-                    if dep:
-                        declared_deps.append(dep)
-        if declared_deps:
-            # Pick the first declared dep and verify via pip show. Uses the
-            # venv python (matching the pack's install context) when
-            # available; falls back to system python.
-            import subprocess as _sp
-            venv_py = os.path.join(E2E_ROOT, "venv", "bin", "python")
-            py = venv_py if os.path.isfile(venv_py) else "python"
-            dep = declared_deps[0]
-            result = _sp.run(
-                [py, "-m", "pip", "show", dep],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            assert result.returncode == 0, (
-                f"Declared dep {dep!r} NOT installed after fix — "
-                f"pip show stderr: {result.stderr[:300]}. Fix failed to "
-                f"restore dependencies."
-            )
-            assert f"Name: {dep}" in result.stdout or f"Name: {dep.replace('_', '-')}" in result.stdout, (
-                f"pip show output missing expected Name field for {dep!r}: "
-                f"{result.stdout[:300]}"
-            )
-        else:
-            # Non-silent: explicitly document no-deps state. If a future pack
-            # version introduces deps, this branch no longer fires and the
-            # pip-show verification kicks in automatically.
-            has_req = os.path.isfile(req_path) or os.path.isfile(pyproject_path)
-            assert not has_req or declared_deps == [], (
-                f"Inconsistency: has_req={has_req} but declared_deps is empty"
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -575,35 +539,18 @@ class TestHistoryRecorded:
 
     WI-NN Cluster 4 (bloat-sweep teng:ci-030/ci-032 B9 copy-paste): previously
     two near-identical tests differed only in ui_id + expected kind. Parametrized
-    over both. Must run AFTER the update and fix operations above have
-    populated history (TestUpdatePack.test_update_installed_pack seeds
-    e2e-update-single; TestFixPack.test_fix_touches_pack_and_preserves_tracking
-    seeds e2e-fix-single) — pytest collection order guarantees this.
+    over both.
     """
 
     @pytest.mark.parametrize(
-        "ui_id,kind",
+        "record_name,ui_id,kind",
         [
-            pytest.param("e2e-update-single", "update", id="update"),
-            pytest.param("e2e-fix-single", "fix", id="fix"),
+            pytest.param("update_record", "e2e-update-single", "update", id="update"),
+            pytest.param("fix_record", "e2e-fix-single", "fix", id="fix"),
         ],
     )
-    def test_history_records_task_content(self, comfyui, ui_id, kind):
-        resp = requests.get(
-            f"{BASE_URL}/v2/manager/queue/history",
-            params={"ui_id": ui_id},
-            timeout=10,
-        )
-        # TaskHistoryItem now serializes via model_dump(mode='json'); any
-        # 400 is a genuine failure.
-        assert resp.status_code == 200, (
-            f"History lookup unexpected status: {resp.status_code}: {resp.text[:200]}"
-        )
-        body = resp.json()
-        history = body.get("history")
-        assert history, f"Expected history entry for {ui_id}: {body!r}"
-
-        task = _extract_history_task(history, ui_id)
+    def test_history_records_task_content(self, request, record_name, ui_id, kind):
+        task = request.getfixturevalue(record_name).task
         assert isinstance(task, dict), (
             f"history entry must be a dict, got {type(task).__name__}: {task!r}"
         )
@@ -810,9 +757,7 @@ class TestInstallModel:
 class TestUpdateAll:
     """Update all packs via /v2/manager/queue/update_all endpoint."""
 
-    def test_update_all_queues_tasks(self, comfyui):
-        """POST /v2/manager/queue/update_all -> queues at least 1 update task per active pack."""
-        _ensure_pack_installed()
+    def test_update_all_queues_tasks(self, installed_pack):
         _reset_queue()
 
         # Capture active pack count BEFORE (for the pending_count match assertion)
