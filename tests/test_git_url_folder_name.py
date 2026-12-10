@@ -126,3 +126,17 @@ def test_reason_of_a_git_error_is_the_line_where_git_says_why_without_the_creden
 ], ids=['quote', 'double-quote', 'at', 'colon', 'hash-and-question-mark', 'in-quotes-without-a-path', 'two-addresses', 'port-without-a-user', 'at-outside-an-address'])
 def test_a_reason_has_no_user_and_password_of_an_address_whatever_characters_they_have(core, said, reason):
     assert core.failure_reason(Exception(said)) == reason
+
+
+SHAPES = [URL + '?tab=readme-ov-file', URL + '#readme', 'git@github.com:grp/zz.pack.git']
+
+
+@pytest.mark.parametrize('url', SHAPES)
+def test_url_of_another_shape_is_cloned_into_the_folder_named_after_the_repository(core, custom_nodes, url):
+    assert by_url(core, custom_nodes, url) == [True, None, ['zz.pack']]
+
+
+@pytest.mark.parametrize('url', SHAPES)
+def test_url_of_another_shape_of_the_repository_in_the_folder_of_an_earlier_url_install_is_not_cloned_again(core, custom_nodes, url):
+    git(custom_nodes, 'clone', '-q', URL, 'zz')
+    assert by_url(core, custom_nodes, url) == [False, "Already exists: '<custom_nodes>/zz'", ['zz']]

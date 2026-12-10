@@ -14,7 +14,7 @@ from test_snapshot_restore_pins import core, manager  # noqa: F401
 
 
 @pytest.fixture
-def show(manager, tmp_path):  # noqa: F811
+def show(core, manager, tmp_path):  # noqa: F811
     manager.get_custom_nodes = AsyncMock(return_value={
         'listed-pack': {'title': 'Listed Pack', 'author': 'someone', 'files': ['https://github.com/someone/listed-pack']},
     })
@@ -30,7 +30,7 @@ def show(manager, tmp_path):  # noqa: F811
         load_functions(ROOT / 'cm_cli/__main__.py', {name, 'show_list'}, {
             'app': SimpleNamespace(command=lambda *args, **kwargs: lambda function: function),
             'typer': typer, 'Annotated': Annotated, 'asyncio': asyncio, 'os': os,
-            'print': Console(file=out, width=1000, color_system=None).print, 'cmd_ctx': Mock(), 'unified_manager': manager,
+            'print': Console(file=out, width=1000, color_system=None).print, 'cmd_ctx': Mock(), 'glob_core': core, 'unified_manager': manager,
         })[name](kind, None, None, None)
         return [' '.join(line.split()) for line in out.getvalue().splitlines()]
 

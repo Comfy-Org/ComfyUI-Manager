@@ -421,3 +421,27 @@ def test_update_of_a_nodepack_whose_fetch_fails_says_why(cm_cli, manager, git_pa
 
     assert cm_cli.said() == ["ERROR: An error occurred while updating 'git-pack'.",
                              f"Failed to fetch: {git_pack[1]} / fatal: 'gone' does not appear to be a git repository"]
+
+
+ZZ_LISTED = {'zz-pack': {'title': 'ZZ Pack', 'author': 'zz-owner', 'files': ['https://github.com/zz-owner/zz-pack.git']},
+             'zz-other': {'title': 'ZZ Other', 'author': 'zz-owner', 'files': ['https://github.com/zz-owner/zz-other/']}}
+
+
+def test_show_knows_an_entry_of_the_node_list_by_the_name_of_its_repository(cm_cli, manager, tmp_path):  # noqa: F811
+    manager.get_custom_nodes = AsyncMock(return_value=ZZ_LISTED)
+    manager.unknown_active_nodes['zz-pack'] = ('https://github.com/zz-owner/zz-pack', str(tmp_path / 'zz-pack'))
+    scope = cm_cli('show', 'show_list')
+
+    scope['show']('installed', None, None, None)
+    scope['show']('not-installed', None, None, None)
+
+    assert cm_cli.said() == ['[ ENABLED ] ZZ Pack zz-pack (author: zz-owner ) [UNKNOWN]',
+                             '[ NOT INSTALLED ] ZZ Other zz-other (author: zz-owner ) [UNKNOWN]']
+
+
+def test_export_custom_node_ids_writes_an_entry_of_the_node_list_by_the_name_of_its_repository(cm_cli, manager, tmp_path):  # noqa: F811
+    manager.get_custom_nodes = AsyncMock(return_value=ZZ_LISTED)
+
+    command(cm_cli('export_custom_node_ids'), 'export_custom_node_ids', path=str(tmp_path / 'ids.txt'))
+
+    assert (tmp_path / 'ids.txt').read_text().split() == ['zz-pack@unknown', 'zz-other@unknown']
