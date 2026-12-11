@@ -63178,6 +63178,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Relic-Studios",
+            "title": "ComfyUI Universal LoRA Hub",
+            "id": "comfyui-universal-lora-hub",
+            "reference": "https://github.com/Relic-Studios/ComfyUI-Universal-LoRA-Hub",
+            "files": [
+                "https://github.com/Relic-Studios/ComfyUI-Universal-LoRA-Hub"
+            ],
+            "install_type": "git-clone",
+            "description": "Architecture-agnostic, source-free Multi-LoRA Stack Orchestrator and zero-rewire Inline Chain Filter for Image and Video diffusion models (Kroma, Krea 2, Flux, SDXL, SD 3.5, Qwen-Image, Chroma, MiniMax H3, Wan 2.1/2.2, LTX-2). Features Tier-0 distillation ordering, live model.patches SVD null-space rotation, Two-Pass Streaming TIES, Pythagorean spectral budgeting, live sample_sigmas scheduling, and Zero-VRAM Stage-4 hooks."
         }
     ]
 }
