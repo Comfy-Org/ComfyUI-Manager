@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import importlib.util
 import json
 import logging
 import os
@@ -17,6 +18,18 @@ class InvalidChannel(Exception):
 
 LISTED = "https://github.com/listed/pack"
 UNLISTED = "https://github.com/owner/pack"
+
+
+def unknown_node_id():
+    """The real `unknown_node_id` of manager_core, which names an unknown nodepack by the repository of its URL."""
+    spec = importlib.util.spec_from_file_location("_git_utils_under_test", GLOB_DIR / "git_utils.py")
+    git_utils = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(git_utils)
+    found = [n for n in ast.parse((GLOB_DIR / "manager_core.py").read_text(encoding="utf-8")).body
+             if isinstance(n, ast.FunctionDef) and n.name == "unknown_node_id"]
+    namespace = {"os": os, "git_utils": git_utils}
+    exec(compile(ast.Module(body=found, type_ignores=[]), "manager_core.py", "exec"), namespace)
+    return namespace["unknown_node_id"]
 
 
 def load_queue_node_install(found=None, git_url_install_allowed=True):
@@ -47,6 +60,7 @@ def load_queue_node_install(found=None, git_url_install_allowed=True):
         unified_manager=SimpleNamespace(nightly_inactive_nodes={}, cnr_inactive_nodes={}, get_git_install_url=get_git_install_url),
         get_config=lambda: {"allow_git_url_install": "true"},
         InvalidChannel=InvalidChannel,
+        unknown_node_id=unknown_node_id(),
     )
     ns = {
         "os": os,

@@ -9,6 +9,7 @@ resolver now prefers the candidate that matches.
 """
 
 import ast
+import importlib.util
 import re
 
 import pytest
@@ -25,7 +26,10 @@ def resolvers():
     functions = [node for node in tree.body
                  if isinstance(node, ast.FunctionDef) and node.name in names]
     assert len(functions) == len(names), "resolution helpers not found in manager_core"
-    namespace = {"re": re}
+    spec = importlib.util.spec_from_file_location("_git_utils_under_test", GLOB_DIR / "git_utils.py")
+    git_utils = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(git_utils)
+    namespace = {"re": re, "git_utils": git_utils}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), namespace)
     return namespace
 
@@ -82,6 +86,14 @@ def test_candidate_that_ends_in_dot_git_is_the_recorded_repository(resolvers):
     cnr_map = {"sdxl_prompt_styler": {"repository": TWRI}}
     assert resolvers["prefer_recorded_extension"](candidates, {"aux_id": "twri/sdxl_prompt_styler"}) == [TWRI + ".git"]
     assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "sdxl_prompt_styler"}, cnr_map) == [TWRI + ".git"]
+
+
+def test_registry_repository_written_another_way_is_the_candidate_and_a_folder_of_it_is_not(resolvers):
+    candidates = [ADHERENCE, "https://github.com/zz-owner/zz-mono"]
+    cnr_map = {"zz-root": {"repository": "git@github.com:zz-owner/zz-mono.git"},
+               "zz-folder": {"repository": "https://github.com/zz-owner/zz-mono/tree/main/nodes/zz-folder"}}
+    assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "zz-root"}, cnr_map) == ["https://github.com/zz-owner/zz-mono"]
+    assert resolvers["prefer_recorded_extension"](candidates, {"cnr_id": "zz-folder"}, cnr_map) == candidates
 
 
 def test_recorded_cnr_id_without_map_entry_keeps_map_order(resolvers):

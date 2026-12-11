@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from js_lift import NODE, JsSource, run_node, slice_braced, slice_object_entry
+from test_queue_node_install_spec import unknown_node_id
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js")))
 MANAGER = "custom-nodes-manager.js"
@@ -37,6 +38,12 @@ class NodesFlyover(HTMLParser):
             self.nodes[self.row].append(data)
 
 
+def served(mappings):
+    """The mappings as /customnode/getmappings serves them: one by a URL carries the id of the row of the URL."""
+    row_of = unknown_node_id()
+    return {k: [nodes, dict(metadata, id=row_of(k)) if "/" in k else metadata] for k, (nodes, metadata) in mappings.items()}
+
+
 def shown(packs, mappings, fields={}):
     source = JS.text(MANAGER)
     column = slice_object_entry(source, 'id: "nodes",')
@@ -64,7 +71,7 @@ def shown(packs, mappings, fields={}):
     """ % (JS.lift_declaration("common.js", "export function sanitizeHTML("),
            JS.lift_declaration("common.js", "export const icons = "),
            column[column.index("formatter:") + len("formatter:"):].strip(),
-           json.dumps(mappings),
+           json.dumps(served(mappings)),
            slice_braced(source, "\tasync loadNodes(node_packs) "),
            JS.lift_span(MANAGER, "\tshowNodes(d) {", "\t\tthis.flyover.show(titleHtml, bodyHtml);\n\t}"),
            json.dumps({key: {"key": key, "title": key, "hash": key, "state": "enabled", **fields.get(key, {})} for key in packs}))

@@ -57,9 +57,11 @@ def clones(kind, clone):
 
 def steps():
     done = []
+    core.git_utils.GITHUB_ENDPOINT = None
     manager.unified_disable = lambda name, is_unknown: done.append('disable ' + name) or core.ManagedResult('disable')
     manager.unified_enable = lambda name, version: done.append('enable %s@%s' % (name, version)) or core.ManagedResult('enable')
-    manager.repo_install = lambda url, path, **options: done.append('clone %s into %s' % (url, os.path.basename(path))) or core.ManagedResult('install-git')
+    # what git is given to clone
+    manager.repo_install = lambda url, path, **options: done.append('clone %s into %s' % (core.git_utils.get_url_for_clone(url), os.path.basename(path))) or core.ManagedResult('install-git')
     manager._cnr_install = lambda name, version, *args: done.append('install %s@%s' % (name, version.version)) or core.ManagedResult('install-cnr')
     cnr_utils.install_node = lambda name, version: SimpleNamespace(version=version, download_url='https://registry.invalid/' + name, status='NodeVersionStatusActive')
     core.repo_switch_commit = Mock(return_value=True)

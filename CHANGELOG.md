@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+### A URL of GitHub is read one way for its key, its clone, its folder and its nodepack
+
+A URL of GitHub was read by its last two parts, and the address of a clone and
+the name of its folder were each taken from the URL in a way of their own. A
+`repository` of the registry that ends with `/`, such as
+`https://github.com/owner/repo/`, was read as `repo/`, so a clone of the
+repository was listed as `unknown` and not as the nightly of the nodepack. It
+is now read as `owner/repo` (#3664). When several nodepacks of the registry
+name one repository, a clone of it is the nightly of the one whose
+`repository` is written without a `/` at the end before one written with it,
+and otherwise of the last one in the registry, as before.
+
+A URL names a repository only when owner and name are all that follow the
+host, apart from `.git`, a `/` at the end, a query and a fragment. A URL of a
+branch, a folder, a file or a page, such as
+`https://github.com/owner/repo/tree/main/nodes/pack`, names none. It was read
+by its last two parts, and the nightly install of a registry nodepack whose
+`repository` is such a URL cloned `https://github.com/nodes/pack`, which can
+be another repository. That nightly is now tried at the URL as it is written,
+and so is **Install via Git URL** of such a URL. A URL on
+`raw.githubusercontent.com` or `gist.github.com` names no repository either:
+a registry nodepack whose `repository` is a gist is cloned from the gist, and
+no longer from `https://github.com/<owner>/<gist id>`.
+
+**Install via Git URL**, `cm-cli install <url>` and `cm-cli reinstall <url>`
+with a URL that has a query, such as
+`https://github.com/owner/repo?tab=readme-ov-file`, named the folder
+`repo?tab=readme-ov-file`. They now install the repository into the folder
+`repo`, or as the nightly of the registry nodepack of the repository. When
+another extension asks for a nodepack through `cm.try-install-custom-node`,
+its clone is found in the folder of the whole repository name, where an
+install by git URL now clones it, as well as in the shorter folder of an
+earlier install by git URL.
+
+An empty `GITHUB_ENDPOINT` is no mirror. It used to make the Manager read a
+URL of any host as one of GitHub, and clone `/owner/repo`. A `GITHUB_ENDPOINT`
+that ends with `/` no longer puts `//` before the owner in the address of a
+clone. A clone whose origin is a URL of GitHub behind a proxy, such as
+`https://mirror.ghproxy.com/https://github.com/owner/repo`, is the nightly of
+the nodepack of that repository whatever `GITHUB_ENDPOINT` is; when it was not
+set, such a clone was listed as `unknown`. A URL behind a proxy or of the
+mirror that `GITHUB_ENDPOINT` names is cloned as it is written.
+
+In **Custom Nodes Manager**, a node that a workflow records with the
+`owner/repo` of a repository of GitHub (`aux_id`) now finds its nodepack also
+when the registry writes that repository with `.git` or a `/` at the end; when
+several nodepacks name one repository, the page shows the one that a clone of
+the repository is listed as.
+
 ### The Restart button restarts also when an extension translates its label
 
 The Restart button of the Manager menu restarted ComfyUI only when its label
