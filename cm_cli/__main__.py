@@ -462,8 +462,7 @@ def show_list(kind, simple=False):
     for k, v in custom_nodes.items():
         if 'cnr_latest' not in v:
             if len(v['files']) == 1:
-                repo_url = v['files'][0]
-                node_name = repo_url.split('/')[-1]
+                node_name = glob_core.unknown_node_id(v['files'][0])
                 if node_name not in unified_manager.unknown_inactive_nodes and node_name not in unified_manager.unknown_active_nodes:
                     not_installed_unknown_nodes.append(v)
                 else:
@@ -540,8 +539,7 @@ def show_list(kind, simple=False):
     if flag and kind != 'cnr':
         for x in not_installed_unknown_nodes:
             if len(x['files']) == 1:
-                node_id = os.path.basename(x['files'][0])
-                log_item = "[ NOT INSTALLED ] ", x['title'], node_id, x['author']
+                log_item = "[ NOT INSTALLED ] ", x['title'], glob_core.unknown_node_id(x['files'][0]), x['author']
                 unknown_processed.append(log_item)
 
     for x in processed.values():
@@ -1499,9 +1497,7 @@ def export_custom_node_ids(
         for x in custom_nodes.values():
             if 'cnr_latest' not in x:
                 if len(x['files']) == 1:
-                    repo_url = x['files'][0]
-                    node_id = repo_url.split('/')[-1]
-                    print(f"{node_id}@unknown", file=output_file)
+                    print(f"{glob_core.unknown_node_id(x['files'][0])}@unknown", file=output_file)
 
                 if 'id' in x:
                     print(f"{x['id']}@unknown", file=output_file)

@@ -1,12 +1,16 @@
+import asyncio
 import json
 import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from _install_flags_testutil import import_reader
 from js_lift import NODE, JsSource, run_node, slice_braced, slice_object_entry
+from legacy_html_testutil import PACKAGE, load_functions
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "comfyui_manager" / "js")))
 MANAGER = "custom-nodes-manager.js"
@@ -37,6 +41,20 @@ class NodesFlyover(HTMLParser):
             self.nodes[self.row].append(data)
 
 
+def served(node_map):
+    """What the legacy server answers to /v2/customnode/getmappings for the node map, when the registry has none of its repositories."""
+    async def get_data_by_mode(mode, filename):
+        return json.loads(json.dumps(node_map))
+
+    legacy = import_reader('legacy')
+    core = SimpleNamespace(get_data_by_mode=get_data_by_mode, map_to_unified_keys=load_functions(PACKAGE / 'legacy/manager_core.py', {'map_to_unified_keys'}, {
+        'unified_manager': legacy.UnifiedManager(), 'unknown_node_id': legacy.unknown_node_id})['map_to_unified_keys'])
+    server = load_functions(PACKAGE / 'legacy/manager_server.py', {'fetch_customnode_mappings', 'nickname_filter'}, {
+        'core': core, 're': re, 'routes': SimpleNamespace(get=lambda path: lambda function: function),
+        'nodes': SimpleNamespace(NODE_CLASS_MAPPINGS={}), 'web': SimpleNamespace(json_response=lambda body, content_type: body)})
+    return asyncio.run(server['fetch_customnode_mappings'](SimpleNamespace(rel_url=SimpleNamespace(query={'mode': 'cache'}))))
+
+
 def shown(packs, mappings, fields={}):
     source = JS.text(MANAGER)
     column = slice_object_entry(source, 'id: "nodes",')
@@ -64,7 +82,7 @@ def shown(packs, mappings, fields={}):
     """ % (JS.lift_declaration("common.js", "export function sanitizeHTML("),
            JS.lift_declaration("common.js", "export const icons = "),
            column[column.index("formatter:") + len("formatter:"):].strip(),
-           json.dumps(mappings),
+           json.dumps(served(mappings)),
            slice_braced(source, "\tasync loadNodes(node_packs) "),
            JS.lift_span(MANAGER, "\tshowNodes(d) {", "\t\tthis.flyover.show(titleHtml, bodyHtml);\n\t}"),
            json.dumps({key: {"key": key, "title": key, "hash": key, "state": "enabled", **fields.get(key, {})} for key in packs}))
@@ -172,4 +190,17 @@ def test_a_node_of_another_repository_is_no_conflict_and_a_node_of_its_own_still
     assert view == {
         "zz-dup": {"column": "2 nodes 1 conflict", "nodes": {"ZzDupOwn": [], "ZzShared": ["zz-other"]}},
         "zz-other": {"column": "2 nodes 1 conflict", "nodes": {"ZzShared": ["zz-dup"], "ZzBetaShared": []}},
+    }
+
+
+@pytest.mark.parametrize("url", ["https://github.com/zz-alpha/zz-pack.git", "https://github.com/zz-alpha/zz-pack/"], ids=[".git", "a slash at the end"])
+def test_a_pack_of_the_node_list_written_with_git_or_a_slash_lists_the_nodes_of_its_mapping(url):
+    view = shown(["zz-pack", "zz-other"], {
+        url: [["ZzPackNode", "ZzShared"], {}],
+        "zz-other": [["ZzShared"], {}],
+    }, {"zz-pack": {"repository": url}})
+
+    assert view == {
+        "zz-pack": {"column": "2 nodes 1 conflict", "nodes": {"ZzPackNode": [], "ZzShared": ["zz-other"]}},
+        "zz-other": {"column": "1 node 1 conflict", "nodes": {"ZzShared": ["zz-pack"]}},
     }

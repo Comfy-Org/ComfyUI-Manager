@@ -736,9 +736,10 @@ class UnifiedManager:
 
             for x in cnrs:
                 self.cnr_map[x['id']] = x
-                if 'repository' in x:
-                    normalized_url = git_utils.normalize_url(x['repository'])
-                    self.repo_cnr_map[normalized_url] = x
+
+            # an entry written with a '/' at the end goes in first, so that one written without it wins; otherwise the last one wins
+            for x in sorted((x for x in cnrs if 'repository' in x), key=lambda x: not x['repository'].endswith('/')):
+                self.repo_cnr_map[git_utils.normalize_url(x['repository'])] = x
 
         # reload node status info from custom_nodes/*
         for custom_nodes_path in folder_paths.get_folder_paths('custom_nodes'):
@@ -780,8 +781,7 @@ class UnifiedManager:
             try:
                 for y in x['files']:
                     if 'github.com' in y and not (y.endswith('.py') or y.endswith('.js')):
-                        repo_name = y.split('/')[-1]
-                        res[repo_name] = (x, False)
+                        res[unknown_node_id(y)] = (x, False)
 
                 if 'id' in x:
                     if x['id'] not in res:
@@ -826,7 +826,7 @@ class UnifiedManager:
                     added_cnr.add(cnr['id'])
                     node_id = v['id']
                 else:
-                    node_id = v['files'][0].split('/')[-1]
+                    node_id = unknown_node_id(v['files'][0])
                     v['repository'] = v['files'][0]
                 res[node_id] = v
             elif len(v['files']) > 1:
@@ -1684,22 +1684,21 @@ def identify_node_pack_from_path(fullpath):
         cnr_id = cnr_utils.read_cnr_id(fullpath)
         commit_hash = git_utils.get_commit_hash(fullpath)
 
-        github_id = git_utils.normalize_to_github_id(repo_url)
-        if github_id is None:
-            try:
-                github_id = os.path.basename(repo_url)
-            except Exception:
-                logging.warning(f"[ComfyUI-Manager] unexpected repo url: {repo_url}")
-                github_id = module_name
+        aux_id = aux_id_of(repo_url)
 
         if cnr_id is not None:
-            return module_name, commit_hash, cnr_id, github_id
+            return module_name, commit_hash, cnr_id, aux_id
         else:
-            return module_name, commit_hash, '', github_id
+            return module_name, commit_hash, '', aux_id
+
+
+def aux_id_of(url):
+    """The `aux_id` that the nodes of a nodepack cloned from the URL carry: the `owner/repo` of a repository of GitHub, else the last part of the URL."""
+    return git_utils.normalize_to_github_id(url) or os.path.basename(url)
 
 
 def unknown_node_id(url):
-    name = os.path.basename(url)
+    name = os.path.basename(git_utils.normalize_url(url))
     return name[:-4] if name.endswith('.git') else name
 
 
@@ -2812,16 +2811,25 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
 def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
+            dir_name = unknown_node_id(target)
+            # a clone that the Manager knows by the id is installed, in whichever folder
+            if dir_name in unified_manager.unknown_active_nodes:
+                x['installed'] = 'True'
+                return x
+            if dir_name in unified_manager.unknown_inactive_nodes:
+                x['installed'] = 'Disabled'
+                return x
+
+            # the clone of a repository is a folder: a file of the name is not one
             for custom_nodes_dir in get_custom_nodes_paths():
-                dir_name = os.path.splitext(os.path.basename(target))[0].replace(".git", "")
                 dir_path = os.path.join(custom_nodes_dir, dir_name)
-                if os.path.exists(dir_path):
+                if os.path.isdir(dir_path):
                     x['installed'] = 'True'
                 else:
                     disabled_path1 = os.path.join(custom_nodes_dir, '.disabled', dir_name)
                     disabled_path2 = dir_path + ".disabled"
 
-                    if os.path.exists(disabled_path1) or os.path.exists(disabled_path2):
+                    if os.path.isdir(disabled_path1) or os.path.isdir(disabled_path2):
                         x['installed'] = 'Disabled'
                     else:
                         continue
@@ -3399,6 +3407,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         # for nightly restore
         _git_info = info.get('git_custom_nodes')
         git_info = {}
+        written = {}  # the url of the snapshot is what is cloned: one of a mirror or a proxy is cloned through it
 
         # normalize github repo
         for k, v in _git_info.items():
@@ -3416,7 +3425,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
             # a clone saved as disabled is left out: the restore then disables it, leaves it disabled or does not clone it.
             # A nodepack saved at a version of the registry has such a clone, which is restored when that version could not be
-            cnr = unified_manager.repo_cnr_map.get(norm_k)
+            cnr = unified_manager.get_cnr_by_repo(k)
             version = (cnr_info or {}).get(cnr['id']) if cnr is not None else None
             if version is None:
                 if v.get('disabled'):
@@ -3425,6 +3434,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                 continue
 
             git_info[norm_k] = v
+            written[norm_k] = k
 
         if git_info is not None:
             todo_disable = []
@@ -3496,8 +3506,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                 if x in processed_urls:
                     continue
 
-                normalized_url = git_utils.normalize_url(x)
-                cnr = unified_manager.repo_cnr_map.get(normalized_url)
+                cnr = unified_manager.get_cnr_by_repo(x)
                 if cnr is not None:
                     pack_id = cnr['id']
                     if 'comfyui-manager' in pack_id.lower():
@@ -3507,7 +3516,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                     # the url of the snapshot is what is cloned: the node list may not have the node pack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', x, instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', written[x], instant_execution=True, no_deps=False, return_postinstall=True)
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -3595,12 +3604,9 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             del git_info[x]
 
     for repo_url in git_info.keys():
-        repo_name = os.path.basename(repo_url)
-        if repo_name.endswith('.git'):
-            repo_name = repo_name[:-4]
-
+        repo_name = unknown_node_id(repo_url)
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(repo_url, to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(written[repo_url], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)
@@ -3758,7 +3764,7 @@ def resolve_giturl_from_path(fullpath):
 
     for k, v in config.items():
         if k.startswith('remote ') and v.get('url'):
-            return v['url'].replace("git@github.com:", "https://github.com/")
+            return v['url']
 
     return None
 

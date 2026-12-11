@@ -212,3 +212,23 @@ def test_a_new_node_takes_the_id_of_its_nodepack_as_the_installed_list_spells_it
 @pytest.mark.parametrize("cnr_id", ["comfy-core", "Comfy-Core"])
 def test_a_new_node_of_a_nodepack_that_names_itself_as_the_core_takes_no_id(page, cnr_id):
     assert new_node_properties(page, "core-lookalike", cnr_id) == {}
+
+
+ZZ_MONO = "https://github.com/zz-owner/zz-mono"
+
+
+def rows_of_one_repository(state):
+    """Two rows of one repository: the server gives its aux_id only to the row of the nodepack that a clone of it is."""
+    return {"zz-root": dict(pack("zz-root", "ZZ Root", state, ZZ_MONO + ".git"), aux_id="zz-owner/zz-mono"),
+            "zz-folder": dict(pack("zz-folder", "ZZ Folder", state, ZZ_MONO), aux_id=None)}
+
+
+@pytest.mark.parametrize("mode, state, registered", [("IN_WORKFLOW", "enabled", ["ZzNode"]), ("MISSING", "not-installed", [])],
+                         ids=["in workflow", "missing"])
+def test_a_node_recorded_by_the_aux_id_of_a_repository_is_of_the_row_that_carries_that_aux_id(page, mode, state, registered):
+    node = {"type": "ZzNode", "properties": {"aux_id": "zz-owner/zz-mono", "ver": "0123abcd"}}
+
+    shown = open_list(page, mode, rows_of_one_repository(state), [node], registered, mapped=False)
+
+    assert shown == {"rows": ["ZZ Root"], "status": "1 custom nodes", "message": ""}
+    assert page.errors == []
