@@ -2912,8 +2912,8 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
 def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
+            dir_name = unknown_node_id(target)
             for custom_nodes_dir in get_custom_nodes_paths():
-                dir_name = os.path.splitext(os.path.basename(target))[0].replace(".git", "")
                 dir_path = os.path.join(custom_nodes_dir, dir_name)
                 if os.path.exists(dir_path):
                     x['installed'] = 'True'
