@@ -53,6 +53,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A snapshot that cannot be restored, removed or saved says why in the
+  Snapshot Manager of the legacy UI. When **Restore** or **Remove** failed,
+  the message gave `HTTP 400 Bad Request` as the reason. **Save** that failed
+  showed no message and said `Current snapshot saved.` at the foot of the
+  Snapshot Manager. The message now gives the reason, such as
+  `Permission denied` for a snapshot file that cannot be read or a snapshot
+  folder that cannot be written, or `Snapshot file not found` for a snapshot
+  that is gone. A save that fails shows **Snapshot not saved** with its
+  reason, and the Snapshot Manager says the snapshot is saved only when it is.
+  The terminal log has the full error.
 - The Restart button of the Manager menu of the legacy UI restarts also when
   an extension translates its label. It restarted ComfyUI only when its label
   read `Restart`. When an extension translated the label, a click asked the
