@@ -95,7 +95,7 @@ def _call_sites():
 REGISTRY = {
     # --- custom-nodes-manager.js -------------------------------------------
     ("custom-nodes-manager.js", "showStatus",
-     "`${prevViewRowsLength.toLocaleString()} custom nodes`);"):
+     "prevViewRowsLength === 1 ? \"1 nodepack\" : `${prevViewRowsLength.toLocaleString()} nodepacks`);"):
         (NO_DATA, "a formatted row count"),
     ("custom-nodes-manager.js", "showStatus",
      "`Loading node mappings (${mode}) ...`);"):
@@ -106,7 +106,7 @@ REGISTRY = {
          "item.title comes from /customnode/getlist, where populate_markdown -> "
          "sanitize_tag has already escaped it; escaping again shows entities"),
     ("custom-nodes-manager.js", "showStatus",
-     "`${label} ${Object.keys(result).length} custom node(s) successfully`);"):
+     "`${label} ${Object.keys(result).length} nodepack(s) successfully`);"):
         (NO_DATA, "a count of queue results"),
     ("custom-nodes-manager.js", "showStatus",
      "`Loading missing nodes (${mode}) ...`);"):
@@ -115,7 +115,7 @@ REGISTRY = {
      "`Loading workflow usage analysis ...`);"):
         (NO_DATA, "hardcoded"),
     ("custom-nodes-manager.js", "showStatus",
-     "`Loading custom nodes (${mode}) ...`);"):
+     "`Loading nodepacks (${mode}) ...`);"):
         (NO_DATA, "UI-chosen mode"),
     ("custom-nodes-manager.js", "showStatus", "\"Checking updates ...\");"):
         (NO_DATA, "hardcoded"),
@@ -123,7 +123,7 @@ REGISTRY = {
      "`Checking updates (${sanitizeHTML(String(done_count))}/${sanitizeHTML(String(total_count))}) ...`);"):
         (RAW, "the counts come with the cm-check-update event, so this caller escapes them"),
     ("custom-nodes-manager.js", "showMessage",
-     "`To apply the installed/updated/disabled/enabled custom node, please restart "
+     "`To apply the installed/updated/disabled/enabled nodepack, please restart "
      "ComfyUI. And refresh browser.`, \"red\");"):
         (NO_DATA, "hardcoded"),
     ("custom-nodes-manager.js", "showMessage", "\"\");"):
@@ -164,18 +164,18 @@ REGISTRY = {
          "uninstallNodes preserves the escaped title or escapes the raw name fallback; "
          "test_node_usage_escaping executes that path through the panel sink"),
     ("node-usage-analyzer.js", "showStatus",
-     "`Uninstalled ${targets.length} custom node(s) successfully`);"):
+     "`Uninstalled ${targets.length} nodepack(s) successfully`);"):
         (NO_DATA, "a count of targets"),
     ("node-usage-analyzer.js", "showStatus",
      "`Install ${Object.keys(result).length} models successfully`);"):
         (NO_DATA, "a count of queue results"),
     ("node-usage-analyzer.js", "showStatus",
-     "`Uninstall ${Object.keys(result).length} custom node(s) successfully`);"):
+     "`Uninstall ${Object.keys(result).length} nodepack(s) successfully`);"):
         (NO_DATA, "a count of queue results"),
     ("node-usage-analyzer.js", "showStatus", "`Analyzing node usage ...`);"):
         (NO_DATA, "hardcoded"),
     ("node-usage-analyzer.js", "showMessage",
-     "`To apply the uninstalled custom nodes, please restart ComfyUI and refresh "
+     "`To apply the uninstalled nodepacks, please restart ComfyUI and refresh "
      "browser.`, \"red\");"):
         (NO_DATA, "hardcoded"),
     ("node-usage-analyzer.js", "showMessage",
@@ -238,7 +238,7 @@ class MessageSinkRegistryTest(unittest.TestCase):
         duplicates = {
             ('custom-nodes-manager.js', 'showStatus', '`Loading workflow usage analysis ...`);'),
             ('node-usage-analyzer.js', 'showMessage',
-             '`To apply the uninstalled custom nodes, please restart ComfyUI and refresh browser.`, "red");'),
+             '`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");'),
         }
         expected = Counter({key: 1 + (key in duplicates) for key in REGISTRY})
         self.assertEqual(observed, expected, 'Changed message calls require a provenance review')
@@ -374,7 +374,7 @@ class HtmlByDesignSinkTest(unittest.TestCase):
             "custom-nodes-manager.js": {
                 '`Failed to get custom node mappings: ${sanitizeHTML(String(res.error))}`);',
                 '`Failed to get workflow data: ${sanitizeHTML(String(result.error))}`);',
-                'res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get custom node list.");',
+                'res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get nodepack list.");',
             },
             "node-usage-analyzer.js": {'sanitizeHTML(String(result.error)));'},
         }
@@ -397,26 +397,21 @@ class HtmlByDesignSinkTest(unittest.TestCase):
                 )
 
     def test_every_error_message_builder_escapes_its_server_text(self):
-        common = {
-            'errorMsg = "";',
-            "errorMsg += `This action is not allowed with this security level configuration.\\n`;",
-            "errorMsg += sanitizeHTML(await res.text()) + '\\n';",
-        }
+        common = {'errorMsg = "";'}
         queue_error = "errorMsg += sanitizeHTML(String(v)) + '\\n';"
-        outdated = "errorMsg += `ComfyUI version is outdated. Please update ComfyUI to use Manager normally.\\n`;"
         expected = {
             "custom-nodes-manager.js": common | {
-                "errorMsg = `'${item.title}': `;",
-                "errorMsg = `Not found custom node: ${hash}`;",
-                queue_error, outdated,
+                "errorMsg = `'${item.title}': ${sanitizeHTML(failure.reason)}\\n`;",
+                "errorMsg = `Not found nodepack: ${hash}`;",
+                queue_error,
             },
             "model-manager.js": common | {
-                "errorMsg = `'${item.name}': `;", queue_error, outdated,
+                "errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}\\n`;", queue_error,
             },
             "node-usage-analyzer.js": common | {
-                "errorMsg = `'${sanitizeHTML(String(item.name))}': `;", queue_error,
+                "errorMsg = `'${sanitizeHTML(String(item.name))}': ${sanitizeHTML(failure.reason)}\\n`;", queue_error,
             },
-            "common.js": common | {"errorMsg = `'${displayTitle}': `;",
+            "common.js": common | {"errorMsg = `'${displayTitle}': ${sanitizeHTML(failure.reason)}\\n`;",
                                    "errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\\n`;"},
         }
         mutations = re.compile(r"(?<![\w$.])errorMsg\s*(?:[+*/%&|^?-]*=(?!=)|\+\+|--)[^;]*;")

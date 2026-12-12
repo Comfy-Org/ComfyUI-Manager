@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from js_lift import NODE, JsSource, line_containing, parse, run_node, slice_braced
+from js_lift import NODE, TEXT_OF_HTML, JsSource, line_containing, parse, run_node, slice_braced
 from test_install_flags_config import _run_child
 
 PRELUDE = '''
@@ -1698,7 +1698,9 @@ def legacy_page():
         js.lift_declaration('common.js', 'export function sanitizeHTML('),
         line_containing(manager, 'const INVALID_INSTALLATION_GUIDANCE ='),
         'const messages = [], confirmations = [];',
-        'const show_message = (msg) => messages.push(msg);',
+        TEXT_OF_HTML,
+        "const show_message = ({ title, text, lists = [], hint }) => messages.push([title, text, "
+        "...lists.flatMap(({ items }) => items.flatMap((item) => [item.name, item.reason])), hint].filter(Boolean).join('\\n'));",
         'const customConfirm = async (msg) => { confirmations.push(msg); return false; };',
         'const sanitizeUrl = (url) => url;',
         'const self = {};',
@@ -1729,12 +1731,11 @@ def test_the_legacy_page_explains_an_invalid_installation():
     assert page['cell'] == ['button', 'br', 'a']
     assert page['marker'] == {'label': 'INVALID INSTALLATION \u2197', 'tooltip': GUIDANCE}
     [dialog] = page['dialog']
-    assert "The 'ComfyUI-Foo' nodepack is an invalid installation." in dialog
-    assert GUIDANCE in dialog
+    assert dialog.split("\n") == ["Invalid installation", "ComfyUI-Foo", GUIDANCE, "To fix it, click Reinstall in the Action column of its row."]
     assert buttons.tags == ['button']
     assert dict(buttons.attrs)['title'] == GUIDANCE
     assert page['confirmations'] == ['Reinstall ComfyUI-Foo? This deletes its folder and installs the nodepack again.',
-                                     'Reinstall 3 custom nodes? This deletes their folders and installs the nodepacks again.']
+                                     'Reinstall 3 nodepacks? This deletes their folders and installs the nodepacks again.']
 
     for text in (page['marker']['label'], page['marker']['tooltip'], dialog, page['buttons'], *page['confirmations']):
         assert '.git' not in text and '.tracking' not in text

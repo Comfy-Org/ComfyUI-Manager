@@ -2,6 +2,8 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { $el, ComfyDialog } from "../../scripts/ui.js";
 import { getBestPosition, getPositionStyle, getRect } from './popover-helper.js';
+import { buildGuiFrame } from "./comfyui-gui-builder.js";
+export { loadCss } from "./css-loader.js";
 
 
 function internalCustomConfirm(message, confirmMessage, cancelMessage) {
@@ -95,22 +97,124 @@ function internalCustomConfirm(message, confirmMessage, cancelMessage) {
 	});
 }
 
-export function show_message(msg) {
-	app.ui.dialog.show(msg);
-	app.ui.dialog.element.style.zIndex = 1100;
+const MESSAGE_ICONS = {
+	error: "mdi-alert-circle-outline",
+	warning: "mdi-alert-outline",
+	done: "mdi-check-circle-outline",
+	info: "mdi-information-outline",
+	progress: "mdi-loading",
+};
+
+// The message dialog of the Manager. Every value is text; a new message replaces the one shown.
+// title: what happened. kind: error, warning, done, info or progress.
+// text: the sentences of the Manager, a paragraph per line. lists: [{ heading, kind, items: [name | { name, url, reason }] }].
+// detail: text the Manager did not write (a traceback, an exception, a path, a URL), shown apart with a Copy button.
+// hint: what the user can do. restart: the sentence beside the Restart button.
+export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart }) {
+	document.getElementById("cm-message-dialog")?.parentElement.remove();
+
+	const body = [];
+	if(text) {
+		body.push(...text.split("\n").map((line) => $el("p", { textContent: line })));
+	}
+	for(const { heading, kind: listKind = kind, items } of lists) {
+		body.push($el(`section.cm-message-list.cm-message-${listKind}`, [
+			heading ? $el("h3", [$el("span", { textContent: heading }), $el("span.cm-message-count", { textContent: items.length })]) : "",
+			$el("ul", items.map((item) => {
+				const { name, url, reason } = typeof item == "object" ? item : { name: item };
+				const href = url ? sanitizeUrl(url) : "#";
+				return $el("li", [
+					href != "#" ? $el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: name }) : $el("span", { textContent: name }),
+					reason ? $el("div.cm-message-reason", { textContent: reason }) : ""
+				]);
+			}))
+		]));
+	}
+	if(detail) {
+		const lines = detail.trimEnd().split("\n");
+		const icon = $el("i.mdi.mdi-content-copy", { ariaHidden: "true" });
+		const copy = $el("button.cm-ui-button.cm-message-copy", { type: "button", title: "Copy", ariaLabel: "Copy" }, [icon]);
+		copy.onclick = async () => {
+			if(await copyText(detail)) {
+				icon.className = "mdi mdi-check";
+				setTimeout(() => icon.className = "mdi mdi-content-copy", 1500);
+			}
+		};
+		const block = $el("div.cm-message-from-end", [$el("pre", { textContent: lines.join("\n") })]);
+		body.push($el("div.cm-message-detail", lines.length > 1
+			? [$el("div.cm-message-detail-head", [$el("div.cm-message-last-line", { textContent: lines.at(-1).trim() }), copy]), block]
+			: [$el("div.cm-message-detail-line", [block, copy])]));
+	}
+	if(hint) {
+		body.push($el("p.cm-message-hint", [$el("i.mdi.mdi-information-outline", { ariaHidden: "true" }), $el("span", { textContent: hint })]));
+	}
+
+	const close = () => frame.remove();
+	const footer = [];
+	if(restart) {
+		const reboot = async () => {
+			if(await rebootAPI()) {
+				close();
+				manager_instance.close();
+			}
+		};
+		footer.push(
+			$el("span.cm-message-restart", { textContent: restart }),
+			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Close", onclick: close }),
+			$el("button.cm-ui-button.cm-message-primary", { type: "button", onclick: reboot }, [$el("i.mdi.mdi-restart", { ariaHidden: "true" }), $el("span", { textContent: "Restart" })])
+		);
+	}
+	else {
+		footer.push($el(kind == "progress" ? "button.cm-ui-button.cm-message-secondary" : "button.cm-ui-button.cm-message-primary", { type: "button", textContent: "Close", onclick: close }));
+	}
+
+	const frame = buildGuiFrame(
+		"cm-message-dialog",
+		title,
+		`i.mdi.${MESSAGE_ICONS[kind]}.cm-message-icon`,
+		[body.length ? $el("div.cm-message-body", body) : "", $el("div.cm-message-footer", footer)],
+		{ close }
+	);
+	frame.style.zIndex = 1100;
+	frame.firstChild.classList.add(`cm-message-${kind}`);
+	if(detail?.trimEnd().includes("\n")) {
+		frame.firstChild.classList.add("cm-message-wide");
+	}
 }
 
-export async function handle403Response(res, defaultMessage) {
-	try {
-		const data = await res.json();
-		if(data.error === 'comfyui_outdated') {
-			show_message('ComfyUI version is outdated.<BR>Please update ComfyUI to use Manager normally.');
-		} else {
-			show_message(defaultMessage || 'This action is not allowed with this security level configuration.');
-		}
-	} catch {
-		show_message(defaultMessage || 'This action is not allowed with this security level configuration.');
+export async function handle403Response(res, refusal) {
+	const error = (await res.json().catch(() => null))?.error;
+	if(error === 'comfyui_outdated') {
+		show_message({ kind: "error", title: "ComfyUI is outdated", text: "Update ComfyUI to use the Manager." });
+	} else {
+		show_message(refusal || { kind: "warning", title: "Not allowed", text: "The security level of the Manager does not allow this action.", hint: "security_level in config.ini of the Manager decides what is allowed." });
 	}
+}
+
+export async function failureReason(res) {
+	if(res.status == 403) {
+		const error = (await res.json().catch(() => null))?.error;
+		return error === 'comfyui_outdated' ? "ComfyUI is outdated. Update ComfyUI to use the Manager." : "Not allowed at the current security level.";
+	}
+	const text = (res.headers.get('Content-Type') || '').startsWith('text/plain') ? await res.text() : '';
+	return text || `HTTP ${res.status} ${res.statusText}`.trim();
+}
+
+export function outcomeKind(failed, total) {
+	return failed == 0 ? "done" : failed < total ? "warning" : "error";
+}
+
+function flagRefusal(feature, flag) {
+	return {
+		kind: "warning",
+		title: `${feature} is turned off`,
+		text: "It needs both of these:",
+		lists: [{ kind: "info", items: [
+			{ name: `${flag} = true`, reason: "in config.ini of the Manager, in the [default] section" },
+			{ name: "--listen 127.0.0.1 or ::1", reason: "ComfyUI listens on 127.0.0.1 when it starts without --listen" }
+		] }],
+		hint: "ComfyUI reads both when it starts. Stop ComfyUI, change them, then start it again."
+	};
 }
 
 export async function sleep(ms) {
@@ -224,7 +328,7 @@ function isValidURL(url) {
 
 export async function install_pip(packages) {
 	if(packages.includes('&')) {
-		app.ui.dialog.show(`Invalid PIP package enumeration: '${packages}'`);
+		show_message({ kind: "error", title: "Invalid package list", text: "A package list cannot contain '&'.", detail: packages });
 		return;
 	}
 
@@ -235,34 +339,29 @@ export async function install_pip(packages) {
 	});
 
 	if(res.status == 403) {
-		await handle403Response(res, "To use this feature you need BOTH: (1) 'allow_pip_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1). Both values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: stop ComfyUI, change the setting, then start it again.");
+		await handle403Response(res, flagRefusal("Install PIP packages", "allow_pip_install"));
 		return;
 	}
 
 	if(res.status == 200) {
-		show_message(`PIP package installation is processed.<br>To apply the pip packages, please click the <button id='cm-reboot-button3'><font size='3px'>RESTART</font></button> button in ComfyUI.`);
-
-		const rebootButton = document.getElementById('cm-reboot-button3');
-		const self = this;
-
-		rebootButton.addEventListener("click", rebootAPI);
+		show_message({ kind: "done", title: "Pip packages scheduled", text: "They are installed when ComfyUI starts again.", detail: packages, restart: "Restart ComfyUI to install them." });
 	}
 	else {
-		show_message(`Failed to install '${packages}'<BR>See terminal log.`);
+		show_message({ kind: "error", title: "Pip packages not scheduled", lists: [{ items: [{ name: packages, reason: await failureReason(res) }] }] });
 	}
 }
 
-export async function install_via_git_url(url, manager_dialog) {
+export async function install_via_git_url(url) {
 	if(!url) {
 		return;
 	}
 
 	if(!isValidURL(url)) {
-		show_message(`Invalid Git url '${url}'`);
+		show_message({ kind: "error", title: "Invalid Git URL", text: "Enter the address of a Git repository, such as https://github.com/owner/repo.", detail: url });
 		return;
 	}
 
-	show_message(`Wait...<BR><BR>Installing '${url}'`);
+	show_message({ kind: "progress", title: "Installing nodepack", text: "Cloning the repository. This can take a minute.", detail: url });
 
 	const res = await api.fetchApi("/customnode/install/git_url", {
 		method: "POST",
@@ -271,25 +370,15 @@ export async function install_via_git_url(url, manager_dialog) {
 	});
 
 	if(res.status == 403) {
-		await handle403Response(res, "To use this feature you need BOTH: (1) 'allow_git_url_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1). Both values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: stop ComfyUI, change the setting, then start it again.");
+		await handle403Response(res, flagRefusal("Install via Git URL", "allow_git_url_install"));
 		return;
 	}
 
 	if(res.status == 200) {
-		show_message(`'${url}' is installed<BR>To apply the installed custom node, please <button id='cm-reboot-button4'><font size='3px'>RESTART</font></button> ComfyUI.`);
-
-		const rebootButton = document.getElementById('cm-reboot-button4');
-		const self = this;
-
-		rebootButton.addEventListener("click",
-			async function() {
-				if(await rebootAPI()) {
-					manager_instance.close();
-				}
-			});
+		show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
 	}
 	else {
-		show_message(`Failed to install '${url}'<BR>See terminal log.`);
+		show_message({ kind: "error", title: "Nodepack not installed", text: "The terminal log has the reason.", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }] });
 	}
 }
 
@@ -476,6 +565,10 @@ export const icons = {
 	arrowRight: '<svg xmlns="http://www.w3.org/2000/svg" pointer-events="none" width="100%" height="100%" viewBox="0 0 20 20"><path fill="currentColor" fill-rule="evenodd" d="m2.542 2.154 7.254 7.26c.136.14.204.302.204.483a.73.73 0 0 1-.204.5l-7.575 7.398c-.383.317-.724.317-1.022 0-.299-.317-.299-.643 0-.98l7.08-6.918-6.754-6.763c-.237-.343-.215-.654.066-.935.281-.28.598-.295.951-.045Zm9 0 7.254 7.26c.136.14.204.302.204.483a.73.73 0 0 1-.204.5l-7.575 7.398c-.383.317-.724.317-1.022 0-.299-.317-.299-.643 0-.98l7.08-6.918-6.754-6.763c-.237-.343-.215-.654.066-.935.281-.28.598-.295.951-.045Z"/></svg>'
 }
 
+export function textOfHTML(html) {
+	return new DOMParser().parseFromString(html, "text/html").body.textContent;
+}
+
 export function sanitizeHTML(str) {
 	return str
 		.replace(/&/g, "&amp;")
@@ -541,7 +634,7 @@ async function onReconnected(event) {
 	if(need_restart) {
 		setNeedRestart(false);
 
-		const confirmed = await customConfirm("To apply the changes to the node pack's installation status, you need to refresh the browser. Would you like to refresh?");
+		const confirmed = await customConfirm("To apply the changes to the nodepack's installation status, you need to refresh the browser. Would you like to refresh?");
 		if (!confirmed) {
 			return;
 		}
@@ -641,15 +734,6 @@ export function getDialogTheme(app) {
 	return light ? "light" : "dark";
 }
 
-export const loadCss = (cssFile) => {
-	const cssPath = import.meta.resolve(cssFile);
-	//console.log(cssPath);
-	const $link = document.createElement("link");
-	$link.setAttribute("rel", 'stylesheet');
-	$link.setAttribute("href", cssPath);
-	document.head.appendChild($link);
-};
-
 export const copyText = (text) => {
 	return new Promise((resolve) => {
 		let err;
@@ -715,7 +799,7 @@ export function showPopover(target, text, className, options) {
 
 export async function uninstallNodes(nodeList, options = {}) {
 	const {
-		title = `${nodeList.length} custom nodes`,
+		title = nodeList.length === 1 ? "1 nodepack" : `${nodeList.length} nodepacks`,
 		onProgress = () => {},
 		onError = () => {},
 		onSuccess = () => {},
@@ -738,6 +822,8 @@ export async function uninstallNodes(nodeList, options = {}) {
 	}
 
 	let errorMsg = "";
+	let failure;
+	let refused = false;
 	let target_items = [];
 
 	await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
@@ -761,21 +847,16 @@ export async function uninstallNodes(nodeList, options = {}) {
 		});
 
 		if (res.status != 200) {
-			errorMsg = `'${displayTitle}': `;
-
-			if (res.status == 403) {
-				errorMsg += `This action is not allowed with this security level configuration.\n`;
-			} else {
-				errorMsg += sanitizeHTML(await res.text()) + '\n';
-			}
-
+			failure = { name: textOfHTML(displayTitle), reason: await failureReason(res) };
+			refused = res.status == 403;
+			errorMsg = `'${displayTitle}': ${sanitizeHTML(failure.reason)}\n`;
 			break;
 		}
 	}
 
 	if (errorMsg) {
 		onError(errorMsg);
-		show_message("[Uninstall Errors]\n" + errorMsg);
+		show_message({ kind: refused ? "warning" : "error", title: "Nodepack not uninstalled", lists: [{ items: [failure] }] });
 		return { success: false, error: errorMsg, targets: target_items };
 	} else {
 		// the queue endpoints are POST-only - a GET here silently fails to start the
@@ -786,7 +867,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 		if (startRes.status !== 200 && startRes.status !== 201) {
 			errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\n`;
 			onError(errorMsg);
-			show_message("[Uninstall Errors]\n" + errorMsg);
+			show_message({ kind: "error", title: "Nodepack not uninstalled", text: "The queue did not start, so nothing was uninstalled.", detail: await failureReason(startRes) });
 			return { success: false, error: errorMsg, targets: target_items };
 		}
 

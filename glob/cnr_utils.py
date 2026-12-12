@@ -204,7 +204,7 @@ def read_cnr_info(fullpath):
         tracking_path = os.path.join(fullpath, '.tracking')
 
         if not os.path.exists(toml_path) or not os.path.exists(tracking_path):
-            return None  # not valid CNR node pack
+            return None  # not valid CNR nodepack
 
         with open(toml_path, "r", encoding="utf-8") as f:
             data = toml.load(f)
@@ -230,7 +230,7 @@ def read_cnr_info(fullpath):
 
         return None
     except Exception:
-        return None  # not valid CNR node pack
+        return None  # not valid CNR nodepack
 
 
 def read_project_name(fullpath):

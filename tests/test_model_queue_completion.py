@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from js_lift import NODE, JsSource, run_node, slice_braced
+from js_lift import NODE, TEXT_OF_HTML, JsSource, run_node, slice_braced
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js")))
 
@@ -48,9 +48,9 @@ def run(events, queue_status=DOWNLOADING, install_started_while_asking=False):
         const self = {
             install_context: {
                 btn: {classList: {remove: () => calls.push('button idle')}},
-                targets: [{hash: 'model-a'}, {hash: 'model-b'}],
+                targets: [{hash: 'model-a', name: 'Model A', refresh: true}, {hash: 'model-b', name: 'Model B', refresh: true}],
             },
-            grid: {updateCell: (item) => calls.push('cell ' + item.hash)},
+            grid: {updateCell: (item) => calls.push('cell ' + item.hash + (item.refresh ? ', refresh required' : ''))},
             hideLoading() {},
             hideStop: () => calls.push('stop hidden'),
             showRefresh: () => calls.push('refresh shown'),
@@ -66,12 +66,14 @@ def run(events, queue_status=DOWNLOADING, install_started_while_asking=False):
             if(%s) {
                 self.install_context = {
                     btn: {classList: {remove: () => calls.push('button of the new install idle')}},
-                    targets: [{hash: 'model-c'}],
+                    targets: [{hash: 'model-c', name: 'Model C', refresh: true}],
                 };
             }
             return {json: async () => (%s)};
         }};
-        const show_message = (text) => calls.push('dialog: ' + text);
+        const show_message = (message) => calls.push({dialog: message});
+        %s
+        %s
         const infoToast = () => calls.push('toast');
 
         const steps = [];
@@ -89,6 +91,8 @@ def run(events, queue_status=DOWNLOADING, install_started_while_asking=False):
         slice_braced(source, "async onQueueCompleted(info)"),
         json.dumps(install_started_while_asking),
         json.dumps(queue_status),
+        TEXT_OF_HTML,
+        JS.lift_declaration("common.js", "export function outcomeKind("),
         json.dumps(events),
     )
     return run_node(script)
@@ -105,7 +109,7 @@ def test_queue_without_a_model_result_leaves_the_install_pending(event):
 @pytest.mark.parametrize("queue_status", [NOTHING_LEFT, EARLIER_RESULTS_ONLY])
 def test_install_that_ends_without_a_result_returns_to_idle(queue_status):
     assert run([OTHER_QUEUE], queue_status=queue_status) == [{"pending": False, "calls": [
-        "asked /manager/queue/status", "stop hidden", "button idle", "cell model-a", "cell model-b",
+        "asked /manager/queue/status", "stop hidden", "button idle", "cell model-a, refresh required", "cell model-b, refresh required",
     ]}]
 
 
@@ -123,7 +127,7 @@ def test_queue_with_the_model_results_ends_the_install():
 
     assert other == {"pending": True, "calls": ["asked /manager/queue/status"]}
     assert own == {"pending": False, "calls": [
-        "stop hidden", "button idle", "cell model-a", "cell model-b",
+        "stop hidden", "button idle", "cell model-a, refresh required", "cell model-b, refresh required",
         "status: Install 2 models successfully", "refresh shown", "message: " + REFRESH, "toast",
     ]}
 
@@ -137,8 +141,23 @@ def test_failed_download_is_reported_as_text():
 
     assert step["pending"] is False
     assert "error: " + escaped in step["calls"]
-    assert "dialog: Installation Error:\n" + escaped in step["calls"]
-    assert not [call for call in step["calls"] if call.startswith("status: ")]
+    assert {"dialog": {"kind": "warning", "title": "Model not installed",
+                       "text": "1 of 2 models were installed. The terminal log has the reason for the others.",
+                       "lists": [{"items": [{"name": "Model A", "reason": failure}]}]}} in step["calls"]
+    assert "cell model-a" in step["calls"] and "cell model-b, refresh required" in step["calls"]
+    assert "refresh shown" in step["calls"] and "message: " + REFRESH in step["calls"]
+    assert not [call for call in step["calls"] if str(call).startswith("status: ")]
+
+
+def test_a_failed_download_asks_for_no_refresh():
+    (step,) = run([{"status": "done", "nodepack_result": {},
+                    "model_result": {"model-a": "Model installation error: a", "model-b": "Model installation error: b"}}])
+
+    assert {"dialog": {"kind": "error", "title": "Models not installed", "text": "The terminal log has the reason.",
+                       "lists": [{"items": [{"name": "Model A", "reason": "Model installation error: a"},
+                                            {"name": "Model B", "reason": "Model installation error: b"}]}]}} in step["calls"]
+    assert "cell model-a" in step["calls"] and "cell model-b" in step["calls"]
+    assert "refresh shown" not in step["calls"] and "message: " + REFRESH not in step["calls"]
 
 
 def install(queue_ends_before_the_start_is_answered):
@@ -172,6 +191,8 @@ def install(queue_ends_before_the_start_is_answered):
             return {status: 200};
         }};
         const show_message = () => {};
+        %s
+        %s
         const showTerminal = () => {};
         const infoToast = () => {};
 
@@ -184,6 +205,8 @@ def install(queue_ends_before_the_start_is_answered):
         slice_braced(source, "async onQueueStatus(event)"),
         slice_braced(source, "async onQueueCompleted(info)"),
         json.dumps(queue_ends_before_the_start_is_answered),
+        TEXT_OF_HTML,
+        JS.lift_declaration("common.js", "export function outcomeKind("),
     )
     return run_node(script)
 

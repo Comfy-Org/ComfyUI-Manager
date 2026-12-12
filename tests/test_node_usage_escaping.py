@@ -41,6 +41,7 @@ from pathlib import Path
 
 from js_lift import (
     NODE,
+    TEXT_OF_HTML,
     JsSource,
     event_handlers,
     parse,
@@ -88,6 +89,11 @@ def _preamble() -> str:
 
 
 @unittest.skipIf(NODE is None, "node is required to execute the lifted production JS")
+def failure(out):
+    [item] = out["messages"]["dialog"]["lists"][0]["items"]
+    return item
+
+
 class NodeUsageSinkEscapingTest(unittest.TestCase):
     """Every sink is exercised through the REAL lifted code, never a copy."""
 
@@ -180,6 +186,7 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
             %s
             %s
             %s
+            %s
             const elements = {};
             const messages = {};
             const posts = [];
@@ -188,11 +195,13 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
             const analyzeWorkflowUsage = async () => ({success: true});
             const api = {fetchApi: async (url, options) => {
                 if (options?.body) posts.push(JSON.parse(options.body));
-                return {status: %d, json: async () => ({is_processing: false}), text: async () => %s};
+                return {status: %d, statusText: '', headers: new Headers({'Content-Type': 'text/plain'}),
+                        json: async () => ({is_processing: false}), text: async () => %s};
             }};
             const customConfirm = async () => true;
             const md5 = () => 'hash';
             const show_message = message => messages.dialog = message;
+            %s
             const btn = {classList: {add() {}, remove() {}}};
             const ctx = {
                 %s,
@@ -209,7 +218,8 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
         """ % (_preamble(),
                JS.lift_declaration(COMMON, "export function createUIStateManager(element, selectors)"),
                JS.lift_declaration(COMMON, "export async function uninstallNodes(nodeList, options = {})"),
-               json.dumps(packs or {}), status, json.dumps(TEXT_PAYLOAD), methods, action))
+               JS.lift_declaration(COMMON, "export async function failureReason(res)"),
+               json.dumps(packs or {}), status, json.dumps(TEXT_PAYLOAD), TEXT_OF_HTML, methods, action))
 
     def test_title_fallback_is_escaped_at_its_source(self):
         out = self._run_panel("await ctx.loadData();", {TEXT_PAYLOAD: {"state": "enabled"}})
@@ -226,12 +236,13 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
                 progress = out["elements"][".nu-manager-status"]["innerHTML"]
                 self._assert_inert(progress, allowed_tags=set())
                 self.assertEqual(html.unescape(progress), f"Install {TEXT_PAYLOAD} ...")
-                errors = [out["elements"][".nu-manager-message"]["innerHTML"], out["messages"]["dialog"]]
-                for error in errors:
-                    self._assert_inert(error, allowed_tags={"font"})
-                    self.assertIn(f"'{TEXT_PAYLOAD}': ", html.unescape(error))
-                    if status == 500:
-                        self.assertIn(": " + TEXT_PAYLOAD, html.unescape(error))
+                error = out["elements"][".nu-manager-message"]["innerHTML"]
+                self._assert_inert(error, allowed_tags={"font"})
+                self.assertIn(f"'{TEXT_PAYLOAD}': ", html.unescape(error))
+                self.assertEqual(failure(out)["name"], TEXT_PAYLOAD)
+                if status == 500:
+                    self.assertIn(": " + TEXT_PAYLOAD, html.unescape(error))
+                    self.assertEqual(failure(out)["reason"], TEXT_PAYLOAD)
 
     def test_flyover_escapes_workflow_filename(self):
         for filename in (TEXT_PAYLOAD, "workflow <Flux> & friends.json"):
@@ -256,12 +267,13 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
                                               {name: pack}, status)
                         progress = out["elements"][".nu-manager-status"]["innerHTML"]
                         self.assertEqual(html.unescape(progress), f"Uninstall {name} ...")
-                        errors = [out["elements"][".nu-manager-message"]["innerHTML"], out["messages"]["dialog"]]
-                        for error in errors:
-                            self._assert_inert(error, allowed_tags={"font"})
-                            self.assertIn(f"'{name}': ", html.unescape(error))
-                            if status == 500:
-                                self.assertIn(": " + TEXT_PAYLOAD, html.unescape(error))
+                        error = out["elements"][".nu-manager-message"]["innerHTML"]
+                        self._assert_inert(error, allowed_tags={"font"})
+                        self.assertIn(f"'{name}': ", html.unescape(error))
+                        self.assertEqual(failure(out)["name"], name)
+                        if status == 500:
+                            self.assertIn(": " + TEXT_PAYLOAD, html.unescape(error))
+                            self.assertEqual(failure(out)["reason"], TEXT_PAYLOAD)
 
     def test_uninstall_helper_escapes_a_raw_name_fallback(self):
         out = self._run_panel("""
@@ -270,9 +282,10 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
                 onError: msg => messages.error = msg
             });
         """ % json.dumps(TEXT_PAYLOAD))
-        for message in out["messages"].values():
+        for message in (out["messages"]["progress"], out["messages"]["error"]):
             self._assert_inert(message, allowed_tags=set())
             self.assertIn(TEXT_PAYLOAD, html.unescape(message))
+        self.assertEqual(failure(out)["name"], TEXT_PAYLOAD)
         self.assertEqual(out["posts"][0]["name"], TEXT_PAYLOAD)
 
     def test_grid_has_no_keyword_highlight_path(self):
