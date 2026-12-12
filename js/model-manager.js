@@ -4,7 +4,7 @@ import {
 	manager_instance, rebootAPI,
 	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, formatSize, sizeToBytes,
-	sanitizeHTML, safeHref, getDialogTheme
+	sanitizeHTML, textOfHTML, safeHref, getDialogTheme, failureReason, outcomeKind
 } from  "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -442,6 +442,8 @@ export class ModelManager {
 
 		let needRefresh = false;
 		let errorMsg = "";
+		let failure;
+		let refused = false;
 
 		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
@@ -470,23 +472,9 @@ export class ModelManager {
 			});
 
 			if (res.status != 200) {
-				errorMsg = `'${item.name}': `;
-
-				if(res.status == 403) {
-					try {
-						const data = await res.json();
-						if(data.error === 'comfyui_outdated') {
-							errorMsg += `ComfyUI version is outdated. Please update ComfyUI to use Manager normally.\n`;
-						} else {
-							errorMsg += `This action is not allowed with this security level configuration.\n`;
-						}
-					} catch {
-						errorMsg += `This action is not allowed with this security level configuration.\n`;
-					}
-				} else {
-					errorMsg += sanitizeHTML(await res.text()) + '\n';
-				}
-
+				failure = { name: textOfHTML(item.name), reason: await failureReason(res) };
+				refused = res.status == 403;
+				errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}\n`;
 				break;
 			}
 		}
@@ -496,7 +484,7 @@ export class ModelManager {
 
 		if(errorMsg) {
 			this.showError(errorMsg);
-			show_message("[Installation Errors]\n"+errorMsg);
+			show_message({ kind: refused ? "warning" : "error", title: "Model not installed", lists: [{ items: [failure] }] });
 
 			// reset
 			for(let k in target_items) {
@@ -542,7 +530,7 @@ export class ModelManager {
 		}
 
 		// model_result is a dict (model hash -> outcome). A queue that ends
-		// without one, such as a node pack install, is not this install's
+		// without one, such as a nodepack install, is not this install's
 		// while tasks are left. With none left, this install is over without
 		// a result, as after a refused request or a queue that was reset.
 		const ended_without_result = !result || Object.keys(result).length === 0;
@@ -565,13 +553,19 @@ export class ModelManager {
 		btn.classList.remove("cmm-btn-loading");
 
 		let errorMsg = "";
+		const failures = [];
 
 		for(let hash in result){
 			let v = result[hash];
 
-			// Escape raw task errors for both HTML message destinations.
-			if(v != 'success')
+			if(v != 'success') {
 				errorMsg += sanitizeHTML(String(v)) + '\n';
+				const item = self.install_context.targets.find((target) => target.hash == hash);
+				failures.push({ name: item ? textOfHTML(item.name) : hash, reason: String(v) });
+				if(item) {
+					item.refresh = false;
+				}
+			}
 		}
 
 		for(let k in self.install_context.targets) {
@@ -584,15 +578,24 @@ export class ModelManager {
 			return;
 		}
 
+		const total = Object.keys(result).length;
 		if (errorMsg) {
 			self.showError(errorMsg);
-			show_message("Installation Error:\n"+errorMsg);
+			const installed = total - failures.length;
+			show_message({
+				kind: outcomeKind(failures.length, total),
+				title: failures.length > 1 ? "Models not installed" : "Model not installed",
+				text: installed > 0 ? `${installed} of ${total} models were installed. The terminal log has the reason for the others.` : "The terminal log has the reason.",
+				lists: [{ items: failures }]
+			});
 		} else {
 			self.showStatus(`Install ${Object.keys(result).length} models successfully`);
 		}
 
-		self.showRefresh();
-		self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red")
+		if(failures.length < total) {
+			self.showRefresh();
+			self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red")
+		}
 
 		infoToast('Tasks done', `[ComfyUI-Manager] All model downloading tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		self.install_context = undefined;

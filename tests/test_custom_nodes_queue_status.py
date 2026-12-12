@@ -13,7 +13,7 @@ INSTALL = "/manager/queue/install"
 START = "/manager/queue/start"
 TITLES = ["ZZ Alpha", "ZZ Beta", "ZZ Gamma"]
 FAILED = "Install(git-clone) error[2]: https://github.com/zz-example/zz-alpha / the clone failed"
-RESTART = "To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser."
+RESTART = "To apply the installed/updated/disabled/enabled nodepack, please restart ComfyUI. And refresh browser."
 
 SCRIPTS = {
     "api.js": """
@@ -45,7 +45,7 @@ SCRIPTS = {
             const {parent, style, ...rest} = props ?? {};
             Object.assign(element.style, style);
             Object.assign(element, rest);
-            element.append(...(children ?? []));
+            element.append(...[children ?? []].flat());
             parent?.append(element);
             return element;
         }
@@ -99,7 +99,7 @@ def page(browser):  # noqa: F811
         CustomNodesManager.instance = new CustomNodesManager(app, null);
         CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
     }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in TITLES]})
-    page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '3 custom nodes'")
+    page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '3 nodepacks'")
     yield page
     page.close()
 
@@ -154,7 +154,7 @@ def show_the_list_again(page, titles=TITLES):
         const {CustomNodesManager} = await import(module);
         CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
     }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in titles]})
-    page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '%d custom nodes'" % len(titles))
+    page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '%d nodepacks'" % len(titles))
 
 
 @pytest.mark.parametrize("result, row, restart", [("success", "Restart Required", True), ("skip", "Install", False),

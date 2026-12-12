@@ -1,14 +1,13 @@
 import { api } from "../../scripts/api.js";
-import { app } from "../../scripts/app.js";
-import { sleep, customConfirm, customAlert, handle403Response, show_message, sanitizeHTML, md5 } from "./common.js";
+import { sleep, customConfirm, customAlert, handle403Response, show_message, md5, failureReason } from "./common.js";
 
-// Enable a disabled node pack as the Enable button of the Custom Nodes Manager does: find the pack
+// Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
 // in the node list, put it in the queue, and wait until the queue has finished it.
 // Returns undefined when the pack was enabled, or the reason when it was not.
 async function enableNodePack(target) {
 	const list = await api.fetchApi(`/customnode/getlist?mode=cache&skip_update=true`);
 	if(list.status != 200) {
-		return `Failed to get the custom node list (${list.status}).`;
+		return `The nodepack list could not be read: ${await failureReason(list)}`;
 	}
 
 	const { channel, node_packs } = await list.json();
@@ -17,14 +16,14 @@ async function enableNodePack(target) {
 		return pack.state == 'disabled' && pack.files?.some((url) => target.files.includes(url));
 	});
 	if(key == undefined) {
-		return 'It is not in the custom node list as a disabled node pack. Please enable it in the Custom Nodes Manager.';
+		return 'No disabled nodepack with this address was found. Check it in the Custom Nodes Manager.';
 	}
 
 	const ui_id = md5(key);  // the id of this pack's row in the Custom Nodes Manager
 
 	const status = await api.fetchApi('/manager/queue/status');
 	if((await status.json()).is_processing) {
-		return 'There are already tasks in progress. Please try again after it is completed.';
+		return 'Other tasks are running. Try again when they are done.';
 	}
 
 	// Once the queue is started its next report ends the wait; it is without the pack when
@@ -40,12 +39,12 @@ async function enableNodePack(target) {
 				resolve(event.detail.nodepack_result[ui_id]);
 			}
 			else if(started) {
-				resolve('The queue finished without this node pack. Please try again.');
+				resolve('The queue finished without this nodepack. Try again.');
 			}
 		};
 	});
 
-	// A node pack from the registry is enabled while the install request is handled, and reported then.
+	// A nodepack from the registry is enabled while the install request is handled, and reported then.
 	api.addEventListener("cm-queue-status", listener);
 	try {
 		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
@@ -62,11 +61,8 @@ async function enableNodePack(target) {
 									})
 								});
 
-		if(response.status == 403) {
-			return 'This action is not allowed with this security level configuration.';
-		}
 		if(response.status != 200) {
-			return `The request was refused (${response.status}). Please check the terminal log.`;
+			return await failureReason(response);
 		}
 
 		started = true;
@@ -75,7 +71,7 @@ async function enableNodePack(target) {
 		// A report that does not reach the page would leave the listener in place, and a later report
 		// for the same row, such as its Disable, would then restart ComfyUI unasked.
 		const message = await Promise.race([result, sleep(60000).then(() =>
-			'The queue did not report the result. Please check the node pack in the Custom Nodes Manager.')]);
+			'The queue did not report the result. Check the nodepack in the Custom Nodes Manager.')]);
 		if(message != 'success') {
 			return String(message);
 		}
@@ -100,7 +96,7 @@ async function tryInstallCustomNode(event) {
 
 	msg += `\n\nRequest message:\n${event.detail.msg}`;
 
-	// The server sends this request only for a node pack that is installed: it is disabled, or it failed to load.
+	// The server sends this request only for a nodepack that is installed: it is disabled, or it failed to load.
 	if(target.installed != 'Disabled') {
 		customAlert(msg);
 		return;
@@ -108,14 +104,14 @@ async function tryInstallCustomNode(event) {
 
 	const res = await customConfirm(msg);
 	if(res) {
-		const title = sanitizeHTML(String(target.title));
+		const title = String(target.title);
 
 		await sleep(300);
-		app.ui.dialog.show(`Enabling... '${title}'`);
+		show_message({ kind: "progress", title: "Enabling nodepack", text: `Enabling '${title}'. ComfyUI restarts when it is done.` });
 
 		const failure = await enableNodePack(target).catch((exception) => String(exception));
 		if(failure != undefined) {
-			show_message(`Failed to enable '${title}'.<BR><BR>${sanitizeHTML(failure)}`);
+			show_message({ kind: "error", title: "Nodepack not enabled", lists: [{ items: [{ name: title, reason: failure }] }] });
 			return false;
 		}
 
@@ -134,7 +130,7 @@ async function tryInstallCustomNode(event) {
 
 		await sleep(300);
 
-		app.ui.dialog.show(`Rebooting...`);
+		show_message({ kind: "progress", title: "Restarting ComfyUI", text: "This page reconnects when ComfyUI is back." });
 	}
 }
 

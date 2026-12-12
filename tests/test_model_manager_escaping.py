@@ -4,7 +4,7 @@ import os
 import unittest
 from pathlib import Path
 
-from js_lift import NODE, JsSource, parse as _parse, run_node as _run_node, slice_braced
+from js_lift import NODE, TEXT_OF_HTML, JsSource, parse as _parse, run_node as _run_node, slice_braced
 from manager_test_utils import load_manager_util, load_markdown_functions
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -351,9 +351,6 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
 
     # --- showError: HTML BY CONTRACT, escaped by its callers ---------------
     def test_show_error_forwards_to_the_non_escaping_show_message(self):
-        # showError is HTML by contract: its errorMsg is built escaped because
-        # the SAME string also goes to ComfyUI-core show_message(). Forwarding
-        # to a NON-escaping showMessage keeps that at exactly one escape.
         body = slice_braced(MODEL_MANAGER_SRC, "\tshowError(err)")
         self.assertIn("this.showMessage(err, \"red\")", body)
 
@@ -364,9 +361,9 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
     def test_the_install_error_message_escapes_only_the_raw_response(self):
         # The name is already escaped by the server; the error response is raw.
         self.assertIn(
-            "errorMsg = `'${item.name}': `", MODEL_MANAGER_SRC
+            "errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}", MODEL_MANAGER_SRC
         )
-        self.assertIn("errorMsg += sanitizeHTML(await res.text())", MODEL_MANAGER_SRC)
+        self.assertIn("reason: await failureReason(res)", MODEL_MANAGER_SRC)
 
     def test_install_failure_preserves_server_escaped_names_in_both_sinks(self):
         populate = load_markdown_functions(MANAGER_UTIL)["populate_markdown"]
@@ -385,8 +382,11 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
                         const elements = {};
                         const api = {fetchApi: async (url) => url.endsWith('/status')
                             ? {json: async () => ({is_processing: false})}
-                            : {status: %d, json: async () => ({}), text: async () => %s}};
+                            : {status: %d, statusText: '', headers: new Headers({'Content-Type': 'text/plain'}),
+                               json: async () => ({}), text: async () => %s}};
                         const show_message = (message) => messages.dialog = message;
+                        %s
+                        %s
                         const ctx = {
                             %s,
                             element: {querySelector: (selector) => elements[selector] ||= {innerHTML: ''}},
@@ -396,13 +396,16 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
                         await ctx.installModels([%s], {classList: {add() {}}});
                         messages.panel = elements['.cmm-manager-message'].innerHTML;
                         console.log(JSON.stringify(messages));
-                    """ % (self.sanitize, status, json.dumps(response_text), methods, json.dumps(item)))
+                    """ % (self.sanitize, status, json.dumps(response_text), TEXT_OF_HTML,
+                           JS.lift_declaration("common.js", "export async function failureReason(res)"), methods, json.dumps(item)))
                     self.assertEqual(set(rendered), {"panel", "dialog"})
-                    for message in rendered.values():
-                        self.assertIn("'%s': " % name, html.unescape(message))
-                        self.assertNotIn("img", _parse(message).tags)
-                        if status == 500:
-                            self.assertIn(response_text, html.unescape(message))
+                    self.assertIn("'%s': " % name, html.unescape(rendered["panel"]))
+                    self.assertNotIn("img", _parse(rendered["panel"]).tags)
+                    [failure] = rendered["dialog"]["lists"][0]["items"]
+                    self.assertEqual(failure["name"], name)
+                    if status == 500:
+                        self.assertIn(response_text, html.unescape(rendered["panel"]))
+                        self.assertEqual(failure["reason"], response_text)
 
     def test_the_queue_result_error_text_is_escaped_by_the_caller(self):
         self.assertIn("errorMsg += sanitizeHTML(String(v))", MODEL_MANAGER_SRC)

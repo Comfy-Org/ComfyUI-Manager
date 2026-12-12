@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
+from test_update_all_result import STAND_INS
 
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js"))
 EXTENSION = "http://manager.test/extensions/comfyui-manager/"
@@ -78,19 +79,13 @@ SCRIPTS = {
                 if(route == '/manager/queue/start' && !window.answers['/manager/queue/install'].silent) {
                     setTimeout(this.reportWhenStarted ?? nothing, 50);
                 }
-                return {status: answer.status ?? 200, json: async () => answer.json, text: async () => ''};
+                return {status: answer.status ?? 200, statusText: '', headers: new Headers(), json: async () => answer.json, text: async () => ''};
             }
         }
         export const api = new Api();
     """,
-    # `show_message` in common.js and the handler show their text in this dialog.
-    "app.js": """
-        const element = document.createElement('div');
-        element.id = 'comfy-dialog';
-        document.body.append(element);
-        export const app = {ui: {dialog: {element, show(html) { element.innerHTML = html; }}}};
-    """,
-    "ui.js": "export const $el = () => null; export class ComfyDialog {}",
+    "app.js": "export const app = {};",
+    "ui.js": STAND_INS["scripts/ui.js"],
 }
 
 
@@ -150,7 +145,7 @@ def confirm(page):
 
 
 def shown(page, text):
-    page.locator("#comfy-dialog").get_by_text(text).wait_for(timeout=5000)
+    page.locator("#cm-message-dialog").get_by_text(text).wait_for(timeout=5000)
 
 
 def requested(page):
@@ -161,7 +156,7 @@ def test_the_pack_is_enabled_through_the_queue_and_then_comfyui_restarts(page):
     ask(page, answers())
     confirm(page)
 
-    shown(page, "Rebooting...")
+    shown(page, "Restarting ComfyUI")
     assert requested(page) == ENABLE + [("POST", REBOOT)]
     assert page.evaluate("window.requested[0].path") == GETLIST + "?mode=cache&skip_update=true"
     # what the Enable button of the Custom Nodes Manager sends for this row
@@ -174,7 +169,7 @@ def test_a_report_that_arrives_while_the_install_request_is_handled_is_not_misse
     ask(page, answers(install={"result": "success", "during": True}))
     confirm(page)
 
-    shown(page, "Rebooting...")
+    shown(page, "Restarting ComfyUI")
     assert requested(page) == ENABLE + [("POST", REBOOT)]
 
 
@@ -182,7 +177,7 @@ def test_the_restart_is_announced_when_the_server_restarts_without_answering(pag
     ask(page, answers(reboot={"fails": True}))
     confirm(page)
 
-    shown(page, "Rebooting...")
+    shown(page, "Restarting ComfyUI")
     assert page.errors == []
 
 
@@ -190,23 +185,23 @@ def test_a_refused_restart_is_reported(page):
     ask(page, answers(reboot={"status": 403}))
     confirm(page)
 
-    shown(page, "This action is not allowed with this security level configuration.")
+    shown(page, "The security level of the Manager does not allow this action.")
     assert requested(page)[-1] == ("POST", REBOOT)
     assert page.errors == []
 
 
 @pytest.mark.parametrize("install, reason, requests", [
-    ({"status": 403}, "This action is not allowed with this security level configuration.", ENABLE[:4]),
-    ({"status": 404}, "The request was refused (404). Please check the terminal log.", ENABLE[:4]),
+    ({"status": 403}, "Not allowed at the current security level.", ENABLE[:4]),
+    ({"status": 404}, "HTTP 404", ENABLE[:4]),
     ({"result": "Cannot resolve install target: 'other-pack@None'"},
      "Cannot resolve install target: 'other-pack@None'", ENABLE),
-    ({}, "The queue finished without this node pack. Please try again.", ENABLE),
+    ({}, "The queue finished without this nodepack. Try again.", ENABLE),
 ], ids=["not allowed at this security level", "refused", "failed in the queue", "gone from the queue"])
 def test_comfyui_does_not_restart_when_the_pack_was_not_enabled(page, install, reason, requests):
     ask(page, answers(install=install))
     confirm(page)
 
-    shown(page, "Failed to enable 'Other Pack'.")
+    shown(page, "Nodepack not enabled")
     shown(page, reason)
     page.wait_for_timeout(300)
     assert requested(page) == requests
@@ -217,12 +212,12 @@ def test_the_wait_ends_when_no_report_reaches_the_page(page):
     page.clock.install()
     ask(page, answers(install={"silent": True}))
     confirm(page)
-    shown(page, "Enabling... 'Other Pack'")
+    shown(page, "Enabling 'Other Pack'.")
 
     page.clock.fast_forward(59000)
-    assert "Failed to enable" not in page.locator("#comfy-dialog").inner_text()
+    assert "Nodepack not enabled" not in page.locator("#cm-message-dialog").inner_text()
     page.clock.fast_forward(2000)
-    shown(page, "Failed to enable 'Other Pack'.")
+    shown(page, "Nodepack not enabled")
     shown(page, "The queue did not report the result.")
 
     # a later report for the same row, as its Disable in the Custom Nodes Manager sends
@@ -239,8 +234,8 @@ def test_a_queue_that_is_running_is_left_alone(page):
     ask(page, answers(status={"json": {"is_processing": True}}))
     confirm(page)
 
-    shown(page, "Failed to enable 'Other Pack'.")
-    shown(page, "There are already tasks in progress.")
+    shown(page, "Nodepack not enabled")
+    shown(page, "Other tasks are running.")
     page.wait_for_timeout(300)
     assert requested(page) == ENABLE[:2]
     assert page.errors == []
@@ -254,8 +249,8 @@ def test_a_pack_that_the_node_list_does_not_have_as_disabled_is_not_queued(page,
     ask(page, answers(packs=packs))
     confirm(page)
 
-    shown(page, "Failed to enable 'Other Pack'.")
-    shown(page, "Please enable it in the Custom Nodes Manager.")
+    shown(page, "Nodepack not enabled")
+    shown(page, "No disabled nodepack with this address was found. Check it in the Custom Nodes Manager.")
     page.wait_for_timeout(300)
     assert requested(page) == ENABLE[:1]
     assert page.errors == []
@@ -265,7 +260,7 @@ def test_a_node_list_that_cannot_be_read_is_reported(page):
     ask(page, answers(getlist={"status": 500}))
     confirm(page)
 
-    shown(page, "Failed to get the custom node list (500).")
+    shown(page, "The nodepack list could not be read: HTTP 500")
     page.wait_for_timeout(300)
     assert requested(page) == ENABLE[:1]
 
@@ -278,7 +273,7 @@ def test_a_request_that_gets_no_answer_is_reported(page, failing, requests):
     ask(page, answers(**failing))
     confirm(page)
 
-    shown(page, "Failed to enable 'Other Pack'.")
+    shown(page, "Nodepack not enabled")
     shown(page, "Failed to fetch")
     page.wait_for_timeout(300)
     assert requested(page) == requests
@@ -293,8 +288,8 @@ def test_text_from_the_node_list_and_the_queue_is_shown_as_text(page):
     page.get_by_role("button", name="Confirm").click()
 
     shown(page, "failed " + markup)
-    assert "Failed to enable 'Other " + markup + "'." in page.locator("#comfy-dialog").inner_text()
-    assert page.locator("#comfy-dialog img").count() == 0
+    assert "Other " + markup in page.locator("#cm-message-dialog .cm-message-list li").inner_text()
+    assert page.locator("#cm-message-dialog img").count() == 0
     assert page.evaluate("window.__probe === undefined")
 
 
@@ -305,7 +300,7 @@ def test_nothing_is_requested_when_the_user_declines(page):
 
     page.wait_for_timeout(500)
     assert requested(page) == []
-    assert page.locator("#comfy-dialog").inner_text() == ""
+    assert page.locator("#cm-message-dialog").count() == 0
 
 
 def test_a_pack_that_is_installed_but_did_not_load_is_only_reported(page):

@@ -5,7 +5,7 @@ import {
 	fetchData, md5, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, uninstallNodes,
 	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager,
-	sanitizeHTML, safeHref, getDialogTheme
+	sanitizeHTML, safeHref, getDialogTheme, failureReason, outcomeKind
 } from "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -339,6 +339,8 @@ export class NodeUsageAnalyzer {
 
 		let needRefresh = false;
 		let errorMsg = "";
+		let failure;
+		let refused = false;
 
 		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
@@ -362,15 +364,9 @@ export class NodeUsageAnalyzer {
 			});
 
 			if (res.status != 200) {
-				// Escape raw task errors for both HTML message destinations.
-				errorMsg = `'${sanitizeHTML(String(item.name))}': `;
-
-				if (res.status == 403) {
-					errorMsg += `This action is not allowed with this security level configuration.\n`;
-				} else {
-					errorMsg += sanitizeHTML(await res.text()) + '\n';
-				}
-
+				failure = { name: String(item.name), reason: await failureReason(res) };
+				refused = res.status == 403;
+				errorMsg = `'${sanitizeHTML(String(item.name))}': ${sanitizeHTML(failure.reason)}\n`;
 				break;
 			}
 		}
@@ -379,7 +375,7 @@ export class NodeUsageAnalyzer {
 
 		if (errorMsg) {
 			this.ui.showError(errorMsg);
-			show_message("[Installation Errors]\n" + errorMsg);
+			show_message({ kind: refused ? "warning" : "error", title: "Model not installed", lists: [{ items: [failure] }] });
 
 			// reset
 			for (let k in target_items) {
@@ -399,7 +395,7 @@ export class NodeUsageAnalyzer {
 		this.ui.showError("");
 
 		const result = await uninstallNodes(list, {
-			title: list.length === 1 ? list[0].title || list[0].name : `${list.length} custom nodes`,
+			title: list.length === 1 ? list[0].title || list[0].name : `${list.length} nodepacks`,
 			channel: 'default',
 			mode: 'default',
 			onProgress: (msg) => {
@@ -409,8 +405,8 @@ export class NodeUsageAnalyzer {
 				this.showError(errorMsg);
 			},
 			onSuccess: (targets) => {
-				this.showStatus(`Uninstalled ${targets.length} custom node(s) successfully`);
-				this.showMessage(`To apply the uninstalled custom nodes, please restart ComfyUI and refresh browser.`, "red");
+				this.showStatus(`Uninstalled ${targets.length} nodepack(s) successfully`);
+				this.showMessage(`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");
 				// Update the grid to reflect changes
 				for (let item of targets) {
 					if (item.originalData) {
@@ -468,13 +464,16 @@ export class NodeUsageAnalyzer {
 		btn.classList.remove("nu-btn-loading");
 
 		let errorMsg = "";
+		const failures = [];
 
 		for (let hash in result) {
 			let v = result[hash];
 
-			// Escape raw task errors for both HTML message destinations.
-			if (v != 'success' && v != 'skip')
+			if (v != 'success' && v != 'skip') {
 				errorMsg += sanitizeHTML(String(v)) + '\n';
+				const item = self.install_context.targets.find((target) => target.hash == hash);
+				failures.push({ name: item ? String(item.name) : hash, reason: String(v) });
+			}
 		}
 
 		for (let k in self.install_context.targets) {
@@ -492,15 +491,20 @@ export class NodeUsageAnalyzer {
 
 		if (errorMsg) {
 			self.showError(errorMsg);
-			show_message("Operation Error:\n" + errorMsg);
+			const noun = info.model_result ? "Model" : "Nodepack";
+			show_message({
+				kind: outcomeKind(failures.length, Object.keys(result).length),
+				title: `${noun}${failures.length > 1 ? "s" : ""} not ${info.model_result ? "installed" : "uninstalled"}`,
+				lists: [{ items: failures }]
+			});
 		} else {
 			if (info.model_result) {
 				self.showStatus(`Install ${Object.keys(result).length} models successfully`);
 				self.showRefresh();
 				self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red");
 			} else if (info.nodepack_result) {
-				self.showStatus(`Uninstall ${Object.keys(result).length} custom node(s) successfully`);
-				self.showMessage(`To apply the uninstalled custom nodes, please restart ComfyUI and refresh browser.`, "red");
+				self.showStatus(`Uninstall ${Object.keys(result).length} nodepack(s) successfully`);
+				self.showMessage(`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");
 			}
 		}
 
@@ -582,7 +586,7 @@ export class NodeUsageAnalyzer {
 
 		const nodeListRes = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (nodeListRes.error) {
-			this.showError("Failed to get custom node list.");
+			this.showError("Failed to get nodepack list.");
 			this.hideLoading();
 			return;
 		}

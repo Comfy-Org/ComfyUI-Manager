@@ -49,6 +49,7 @@ from pathlib import Path
 
 from js_lift import (
     NODE,
+    TEXT_OF_HTML,
     JsSource,
     event_handlers,
     line_containing,
@@ -346,9 +347,12 @@ class PackOperationErrorTest(_InertAssertions):
                             const item = %s;
                             const elements = {};
                             const messages = {};
-                            const api = {fetchApi: async () => ({status: %d,
+                            const api = {fetchApi: async () => ({status: %d, statusText: '',
+                                headers: new Headers({'Content-Type': 'text/plain'}),
                                 json: async () => ({is_processing: false}), text: async () => %s})};
                             const show_message = message => messages.dialog = message;
+                            %s
+                            %s
                             const customConfirm = async () => true;
                             const ctx = {
                                 %s,
@@ -360,13 +364,30 @@ class PackOperationErrorTest(_InertAssertions):
                                 label: 'Operation', mode: %s}, '', null);
                             messages.panel = elements['.cn-manager-message'].innerHTML;
                             console.log(JSON.stringify(messages));
-                        """ % (_preamble(), json.dumps(item), status, json.dumps(TEXT_PAYLOAD), methods, json.dumps(mode)))
-                        for message in out.values():
-                            self.assert_inert(message, allowed_tags={"font"})
-                            self.assertIn(f"'{title}': ", html.unescape(message))
-                            if status == 500:
-                                self.assertIn(": " + TEXT_PAYLOAD, html.unescape(message))
+                        """ % (_preamble(), json.dumps(item), status, json.dumps(TEXT_PAYLOAD), TEXT_OF_HTML,
+                               JS.lift_declaration("common.js", "export async function failureReason(res)")
+                               + JS.lift_span(MANAGER, "const ACTION_DONE =", "not ${ACTION_DONE[mode]}`;\n}"), methods,
+                               json.dumps(mode)))
+                        self.assert_inert(out["panel"], allowed_tags={"font"})
+                        self.assertIn(f"'{title}': ", html.unescape(out["panel"]))
+                        [failure] = out["dialog"]["lists"][0]["items"]
+                        self.assertEqual(failure["name"], title)
+                        if status == 500:
+                            self.assertIn(": " + TEXT_PAYLOAD, html.unescape(out["panel"]))
+                            self.assertEqual(failure["reason"], TEXT_PAYLOAD)
 
+
+
+@unittest.skipIf(NODE is None, "node is required to execute the lifted production JS")
+class FailedActionTitleTest(unittest.TestCase):
+    def test_the_title_of_a_failed_action_names_what_it_did_not_change(self):
+        titles = run_node("""
+            %s
+            console.log(JSON.stringify([['install', 1], ['install', 2], ['uninstall', 1], ['switch', 1], ['switch', 2]]
+                .map(([mode, count]) => notDoneTitle(mode, count))));
+        """ % JS.lift_span(MANAGER, "const ACTION_DONE =", "not ${ACTION_DONE[mode]}`;\n}"))
+        self.assertEqual(titles, ["Nodepack not installed", "Nodepacks not installed", "Nodepack not uninstalled",
+                                  "Version not switched", "Versions not switched"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ MANAGER_MIGRATION_PATH = REPO_ROOT / "glob" / "manager_migration.py"
 CM_CLI_PATH = REPO_ROOT / "cm-cli.py"
 JS_COMMON_PATH = REPO_ROOT / "js" / "common.js"
 
-GENERIC_403_COPY = "This action is not allowed with this security level configuration."
+GENERIC_403_COPY = "The security level of the Manager does not allow this action."
 FLAG_TOKENS = ("allow_git_url_install", "allow_pip_install")
 
 
@@ -57,7 +57,10 @@ class JsCopyStructuralTest(unittest.TestCase):
         cls.common_src = JS_COMMON_PATH.read_text(encoding="utf-8")
 
     def test_surface_messages_name_their_flag(self):
-        """Both install 403 branches pass a flag-naming defaultMessage."""
+        start = self.common_src.find("function flagRefusal(")
+        refusal = self.common_src[start:self.common_src.find("export ", start)]
+        self.assertIn("config.ini", refusal)
+        self.assertIn("[default]", refusal)
         for func, flag in (
             ("install_via_git_url", "allow_git_url_install"),
             ("install_pip", "allow_pip_install"),
@@ -67,21 +70,14 @@ class JsCopyStructuralTest(unittest.TestCase):
                 two_arg_calls = [a for a in _handle403_call_args(block) if "," in a]
                 self.assertTrue(
                     two_arg_calls,
-                    "%s must call handle403Response with a defaultMessage" % func,
+                    "%s must call handle403Response with a refusal of its own" % func,
                 )
-                self.assertIn(flag, block)
-                self.assertIn("config.ini", block)
+                self.assertIn('flagRefusal("', two_arg_calls[0])
+                self.assertIn('"%s"' % flag, two_arg_calls[0])
 
     def test_generic_fallback_and_frozen_callers_unchanged(self):
-        """The generic fallback copy stays (exactly its two occurrences in
-        handle403Response), and no other handle403Response caller across
-        js/ gains a defaultMessage."""
-        # Count inside handle403Response rather than file-wide. The same
-        # sentence is legitimately reused elsewhere in common.js to build a
-        # batch-uninstall error message, which is not a caller of
-        # handle403Response and so is outside this guard's contract.
         handle_block = _js_function_block(self.common_src, "handle403Response")
-        self.assertEqual(handle_block.count(GENERIC_403_COPY), 2)
+        self.assertEqual(handle_block.count(GENERIC_403_COPY), 1)
         surface_blocks = "".join(
             _js_function_block(self.common_src, name)
             for name in ("install_pip", "install_via_git_url")
