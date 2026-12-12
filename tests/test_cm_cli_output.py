@@ -382,3 +382,10 @@ def test_a_list_of_a_refused_channel_says_why_and_fails(cm_cli, manager, core, m
         cm_cli('show_list')['show_list']('all')
 
     assert (cm_cli.said(), stop.value.exit_code) == (['ERROR: the reason [of it]'], 1)
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+def test_update_of_comfyui_that_fails_says_why(cm_cli, core, tmp_path):  # noqa: F811
+    cm_cli('update_comfyui', git=core.git, comfy_path=str(tmp_path))['update_comfyui']()
+
+    assert cm_cli.said() == ['Updating ComfyUI has failed: Not a git repository']

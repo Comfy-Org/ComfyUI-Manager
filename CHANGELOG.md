@@ -51,6 +51,34 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   for what is distributed and installed as one, and custom node for a node in
   it; on Comfy Desktop **Update All Custom Nodes** is **Update All Nodepacks**.
 
+- A failure in the legacy UI says why. When the queue refused a nodepack or a
+  model, the dialog said only "The queue refused it. The terminal log has the
+  reason.", in the color of an error even when the security level refused
+  it. Each row now has the reason of the server: "Not allowed at the current
+  security level." is a warning, and the message is an error only when the
+  queue took none of the rows and refused one for another reason. A request
+  the queue did not take shows the plain-text answer of the server or its
+  HTTP status, not `Error: Internal Server Error`.
+
+  An install by Git URL that failed, a model download that failed and an
+  update of ComfyUI that failed showed no reason: the dialog had the HTTP
+  status of the answer and pointed to the terminal log, or listed ComfyUI
+  with no reason. They now show why in the row of what failed: the message of
+  git, without the user and the password of an address, such as
+  `fatal: repository '…' not found`; the error of the download or of its
+  unpacking, such as `Permission denied` for a model folder ComfyUI cannot
+  write or `File is not a zip file`; and why ComfyUI was not updated, such as
+  `No version tag of ComfyUI was found`, which the result of the queue for
+  ComfyUI now holds where it held `fail`. `cm-cli update comfyui` prints the
+  same reason. An error that says nothing has the reason
+  `The terminal log has the reason.`, and the dialogs no longer add that
+  sentence themselves. A failed install by Git URL also has the hint
+  `If git asks for a login, check the address: the repository does not exist or is private.`
+
+  Install via Git URL of a nodepack that is already installed said it was
+  installed and asked for a restart. It now says it is already installed and
+  nothing was changed.
+
 ### Fixed
 
 - The Restart button of the Manager menu of the legacy UI restarts also when

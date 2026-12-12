@@ -4,7 +4,7 @@ import {
 	manager_instance, rebootAPI, 
 	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, generateUUID,
-	sanitizeHTML, sanitizeUrl, getDialogTheme, textOfHTML, outcomeKind
+	sanitizeHTML, sanitizeUrl, getDialogTheme, textOfHTML, outcomeKind, refusedMessage
 } from  "./common.js";
 
 // Model names and descriptions are server-escaped; other fields are raw.
@@ -477,7 +477,7 @@ export class ModelManager {
 		batch['batch_id'] = batch_id;
 		this.install_contexts.set(batch_id, {btn: btn, targets: target_items, queued: false});
 
-		let failed;
+		let failed, reasons;
 		try {
 			const { data, error } = await fetchData(`/v2/manager/queue/batch`, {
 				method: 'POST',
@@ -486,11 +486,11 @@ export class ModelManager {
 			});
 			if (error) throw error;
 			if (!Array.isArray(data?.failed)) throw new Error('Invalid batch response.');
-			failed = data.failed;
+			({ failed, reasons } = data);
 		} catch (error) {
 			errorMsg = `Failed to submit installation request: ${sanitizeHTML(String(error))}`;
 			this.showError(errorMsg);
-			show_message({ kind: "error", title: target_items.length > 1 ? "Models not installed" : "Model not installed", text: "The queue did not take the request, so nothing was installed.", detail: String(error) });
+			show_message({ kind: "error", title: target_items.length > 1 ? "Models not installed" : "Model not installed", text: "The queue did not take the request, so nothing was installed.", detail: error.message });
 			this.endInstall(batch_id);
 			return;
 		}
@@ -498,11 +498,11 @@ export class ModelManager {
 		for (const id of failed) {
 			const item = target_items.find(item => item.originalData.id === id);
 			errorMsg += `[FAIL] ${item?.name ?? sanitizeHTML(String(id))}\n`;
-			refused.push(item ? textOfHTML(item.name) : id);
+			refused.push({ name: item ? textOfHTML(item.name) : id, refusal: reasons[id] });
 		}
 		if (errorMsg) {
 			this.showError(errorMsg);
-			show_message({ kind: outcomeKind(refused.length, target_items.length), title: refused.length > 1 ? "Models not installed" : "Model not installed", text: `The queue refused ${refused.length > 1 ? "them" : "it"}. The terminal log has the reason.`, lists: [{ items: refused }] });
+			show_message(refusedMessage(refused.length > 1 ? "Models not installed" : "Model not installed", refused, target_items.length));
 		}
 
 		showTerminal();
@@ -648,7 +648,7 @@ export class ModelManager {
 			show_message({
 				kind: outcomeKind(failures.length, total),
 				title: failures.length > 1 ? "Models not installed" : "Model not installed",
-				text: installed > 0 ? `${installed} of ${total} models were installed. The terminal log has the reason for the others.` : "The terminal log has the reason.",
+				text: installed > 0 ? `${installed} of ${total} models were installed.` : undefined,
 				lists: [{ items: failures }]
 			});
 		} else {

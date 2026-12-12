@@ -18,7 +18,7 @@ from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
-NAMES = {"is_allowed_security_level", "TaskBatch", "finalize_temp_queue_batch", "queue_batch", "_queue_start",
+NAMES = {"is_allowed_security_level", "Refusal", "TaskBatch", "finalize_temp_queue_batch", "queue_batch", "_queue_start",
          "_fix_custom_node", "task_worker"}
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (PACKAGE / "js"))
 EXTENSION = "http://manager.test/extensions/comfyui-manager/"
@@ -85,7 +85,7 @@ def test_try_fix_runs_at_a_level_that_allows_it(tmp_path, security_level, listen
 
     answer, sent = send({"batch_id": "the batch", "fix": [dict(PACK, ui_id="the row")]})
 
-    assert answer == {"failed": []}
+    assert answer == {"failed": [], "reasons": {}}
     assert fixed == ["comfyui-ollama"]
     assert [event["nodepack_result"] for event in sent if event["status"] == "batch-done"] == [{"the row": "success"}]
 
@@ -96,7 +96,7 @@ def test_try_fix_at_a_level_that_does_not_allow_it_is_refused_and_not_queued(tmp
 
     answer, sent = send({"batch_id": "the batch", "fix": [dict(PACK, ui_id="the row")]})
 
-    assert answer == {"failed": ["comfyui-ollama"]}
+    assert answer == {"failed": ["comfyui-ollama"], "reasons": {"comfyui-ollama": {"reason": "security_level"}}}
     assert fixed == []
     assert [event["status"] for event in sent] == ["all-done"]
     assert caplog.messages == [MESSAGES["SECURITY_MESSAGE_HIGH_P"]]
@@ -204,6 +204,7 @@ def try_fix(page, send):
     page.wait_for_function("window.reported && manager.install_context === undefined")
     return page.evaluate("""() => ({
         box: [...document.querySelectorAll('#cm-message-dialog h2, #cm-message-dialog .cm-message-body')].map((part) => part.innerText).join(' ').split(/\\s+/).filter(Boolean).join(' '),
+        kind: [...document.querySelector('#cm-message-dialog')?.classList ?? []].find((name) => /^cm-message-(error|warning)$/.test(name)),
         action: [...document.querySelectorAll('.cn-manager-grid .tg-body button, .cn-manager-grid .tg-body font')]
             .map((element) => element.textContent),
         restart: document.querySelector('.cn-manager-restart').checkVisibility(),
@@ -215,8 +216,8 @@ def test_try_fix_at_the_default_level_is_refused_without_asking_for_a_restart(pa
 
     shown = try_fix(page, send)
 
-    assert shown == {"box": "Nodepack not fixed The queue refused it. The terminal log has the reason. comfyui-ollama",
-                     "action": ["IMPORT FAILED ↗", "Try fix", "Switch Ver", "Disable", "Uninstall"], "restart": False}
+    assert shown == {"box": "Nodepack not fixed The queue refused it. comfyui-ollama Not allowed at the current security level.",
+                     "kind": "cm-message-warning", "action": ["IMPORT FAILED ↗", "Try fix", "Switch Ver", "Disable", "Uninstall"], "restart": False}
     assert fixed == []
     assert page.errors == []
 
@@ -226,6 +227,6 @@ def test_try_fix_at_a_level_that_allows_it_runs_and_asks_for_a_restart(page, tmp
 
     shown = try_fix(page, send)
 
-    assert shown == {"box": "", "action": ["IMPORT FAILED ↗", "Restart Required"], "restart": True}
+    assert shown == {"box": "", "kind": None, "action": ["IMPORT FAILED ↗", "Restart Required"], "restart": True}
     assert fixed == ["comfyui-ollama"]
     assert page.errors == []

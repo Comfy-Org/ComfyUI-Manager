@@ -183,14 +183,31 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 }
 
 export const NOT_ALLOWED = { kind: "warning", title: "Not allowed", text: "The security level of the Manager does not allow this action.", hint: "security_level in config.ini of the Manager decides what is allowed." };
+const NOT_ALLOWED_REASON = "Not allowed at the current security level.";
 
 export async function failureReason(res) {
 	const text = (res.headers.get('Content-Type') || '').startsWith('text/plain') ? await res.text() : '';
-	return text || (res.status == 403 ? "Not allowed at the current security level." : `HTTP ${res.status} ${res.statusText}`.trim());
+	return text || (res.status == 403 ? NOT_ALLOWED_REASON : `HTTP ${res.status} ${res.statusText}`.trim());
 }
 
 export function outcomeKind(failed, total) {
 	return failed == 0 ? "done" : failed < total ? "warning" : "error";
+}
+
+const REFUSED_BY = { security_level: NOT_ALLOWED_REASON, allow_git_url_install: "Install via Git URL is turned off." };
+
+export function refusalReason(refusal) {
+	return Object.hasOwn(REFUSED_BY, refusal.reason) ? REFUSED_BY[refusal.reason] : refusal.text;
+}
+
+export function refusedMessage(title, refused, total) {
+	const failed = refused.filter(({ refusal }) => !Object.hasOwn(REFUSED_BY, refusal.reason));
+	return {
+		kind: refused.length == total && failed.length > 0 ? "error" : "warning",
+		title,
+		text: `The queue refused ${refused.length > 1 ? "them" : "it"}.`,
+		lists: [{ items: refused.map(({ name, refusal }) => ({ name, reason: refusalReason(refusal) })) }]
+	};
 }
 
 const FLAG_FEATURES = { allow_git_url_install: "Install via Git URL", allow_pip_install: "Install PIP packages" };
@@ -367,10 +384,16 @@ export async function install_via_git_url(url) {
 	}
 
 	if(res.status == 200) {
-		show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+		if((await res.json().catch(() => null))?.changed === false) {
+			show_message({ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so nothing was changed.", detail: url });
+		}
+		else {
+			show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+		}
 	}
 	else {
-		show_message({ kind: "error", title: "Nodepack not installed", text: "The terminal log has the reason.", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }] });
+		show_message({ kind: "error", title: "Nodepack not installed", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }],
+			hint: "If git asks for a login, check the address: the repository does not exist or is private." });
 	}
 }
 
@@ -506,23 +529,17 @@ export async function fetchData(route, options) {
 	if (!res) {
 		return {
 			status: 400,
-			error: new Error("Unknown Error")
-		}
-	}
-
-	const { status, statusText } = res;
-	if (err) {
-		return {
-			status,
 			error: err
 		}
 	}
 
+	const { status } = res;
 	if (status !== 200) {
+		const reason = await failureReason(res);
 		return {
 			status,
-			error: new Error(statusText || "Unknown Error"),
-			detail: await res.text().catch(() => "")
+			error: new Error(reason),
+			detail: reason
 		}
 	}
 

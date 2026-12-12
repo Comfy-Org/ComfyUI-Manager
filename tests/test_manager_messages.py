@@ -168,6 +168,68 @@ def test_a_refusal_of_an_install_names_the_setting_the_server_names_or_its_own(p
     assert flag in [name for name, *_ in items_of(box)]
 
 
+NOT_ALLOWED_HERE = "Not allowed at the current security level."
+BY_LEVEL = {"reason": "security_level"}
+IN_USE = {"text": "the folder is in use"}
+TWO_PACKS = {"comfyui-broken": PACKS["comfyui-broken"],
+             "comfyui-other": {**PACKS["comfyui-broken"], "id": "comfyui-other", "title": "Other Pack"}}
+
+
+@pytest.mark.parametrize("reasons, kind, says, items", [
+    ({"comfyui-broken": BY_LEVEL, "comfyui-other": BY_LEVEL}, "warning", "The queue refused them.",
+     [["Broken Pack", NOT_ALLOWED_HERE], ["Other Pack", NOT_ALLOWED_HERE]]),
+    ({"comfyui-broken": BY_LEVEL, "comfyui-other": IN_USE}, "error", "The queue refused them.",
+     [["Broken Pack", NOT_ALLOWED_HERE], ["Other Pack", "the folder is in use"]]),
+    ({"comfyui-broken": IN_USE}, "warning", "The queue refused it.", [["Broken Pack", "the folder is in use"]]),
+    ({"comfyui-broken": {"reason": "allow_git_url_install"}}, "warning", "The queue refused it.",
+     [["Broken Pack", "Install via Git URL is turned off."]]),
+], ids=["all-by-the-level", "by-the-level-and-failed", "failed-one-of-two", "by-the-git-url-setting"])
+def test_the_rows_the_queue_refused_show_the_reason_the_server_gives(page, reasons, kind, says, items):
+    open_menu(page)
+    failed = list(reasons)
+    answer(page, BATCH, {"failed": failed, "reasons": reasons})
+    open_custom_nodes_manager(page, TWO_PACKS)
+    page.locator(".cn-manager-grid .tg-select-icon-all").click()
+    page.locator(".cn-manager-selection button[mode='disable']").click()
+
+    box = message(page, "Nodepacks not disabled" if len(failed) > 1 else "Nodepack not disabled")
+    assert kind_of(box) == kind
+    assert box.locator(".cm-message-body > p").inner_text() == says
+    assert items_of(box) == items
+
+
+def test_a_batch_the_server_does_not_take_shows_the_reason_it_gives(page):
+    open_menu(page)
+    answer(page, BATCH, "the queue is <b>locked</b>", 500, "text/plain")
+    open_custom_nodes_manager(page)
+    page.locator(".cn-manager-grid button[mode='disable']").first.click()
+
+    box = message(page, "Nodepack not disabled")
+    assert kind_of(box) == "error"
+    assert box.locator(".cm-message-detail pre").text_content() == "the queue is <b>locked</b>"
+
+
+def test_a_failed_install_by_git_url_shows_the_status_of_an_answer_without_a_reason_and_nothing_else(page):
+    open_menu(page)
+    answer(page, GIT_URL, "<html>Bad Gateway</html>", 502, "text/html")
+    install_by_git_url(page, URL)
+
+    box = message(page, "Nodepack not installed")
+    assert box.locator(".cm-message-body > p:not(.cm-message-hint)").all_inner_texts() == []
+    assert items_of(box) == [[URL, "HTTP 502"]]
+    assert box.locator(".cm-message-hint").inner_text() == CHECK_THE_ADDRESS
+
+
+@pytest.mark.parametrize("result", ["HTTP Error 404: Not Found", "The terminal log has the reason."], ids=["its-error", "an-error-that-says-nothing"])
+def test_a_failed_download_shows_the_result_of_the_server_as_its_reason_and_nothing_else(page, result):
+    open_menu(page)
+    install_model_and_report(result)(page)
+
+    box = message(page, "Model not installed")
+    assert box.locator(".cm-message-body > p").all_inner_texts() == []
+    assert items_of(box) == [["Model X", result]]
+
+
 def test_a_title_and_a_traceback_with_markup_show_as_text(page):
     title, traceback = '<b>Pack</b> & "q"', 'Traceback (most recent call last):\nImportError: <b>x</b> & "q"'
     open_menu(page)
@@ -264,6 +326,7 @@ class Message:
     kind: str
     title: str
     says: tuple = ()
+    unsaid: tuple = ()
     restart: bool = False
     answers: dict = field(default_factory=dict)
 
@@ -275,7 +338,10 @@ OFF_PACK = {"comfyui-off": {"title": "Off Pack", "state": "disabled", "files": [
 MODEL = {"id": "model-x", "name": "Model X", "type": "checkpoint", "base": "SD1.5", "save_path": "default",
          "description": "", "reference": "https://example.test/model-x", "filename": "model-x.safetensors",
          "url": "https://example.test/model-x.safetensors", "size": "1MB", "installed": "False"}
-FAILED = {"json": {"failed": ["comfyui-broken"]}}
+FAILED = {"json": {"failed": ["comfyui-broken"], "reasons": {"comfyui-broken": BY_LEVEL}}}
+CLONE_FAILED = "fatal: could not read Username for 'https://example.test': No such device or address"
+CHECK_THE_ADDRESS = "If git asks for a login, check the address: the repository does not exist or is private."
+DOWNLOAD_FAILED = "HTTP Error 404: Not Found"
 
 
 def report_queue(page, detail):
@@ -413,8 +479,11 @@ MESSAGES = [
     Message("git-url-installed", ("common.js", '{ kind: "done", title: "Nodepack installed"'), "Install via Git URL, installed",
             lambda page: install_by_git_url(page, URL), "done", "Nodepack installed", ("The nodepack was installed from its Git URL.", URL), restart=True),
     Message("git-url-failed", ("common.js", '{ kind: "error", title: "Nodepack not installed"'), "Install via Git URL, failed",
-            lambda page: install_by_git_url(page, URL), "error", "Nodepack not installed", ("The terminal log has the reason.", URL, "HTTP 400"),
-            answers={GIT_URL: {"status": 400}}),
+            lambda page: install_by_git_url(page, URL), "error", "Nodepack not installed", (URL, CLONE_FAILED, CHECK_THE_ADDRESS),
+            unsaid=("terminal log", "Install(git-clone)"), answers={GIT_URL: {"status": 400, "json": CLONE_FAILED, **PLAIN_TEXT}}),
+    Message("git-url-already", ("common.js", '{ kind: "info", title: "Nodepack already installed"'), "Install via Git URL of a nodepack that is installed",
+            lambda page: install_by_git_url(page, URL), "info", "Nodepack already installed",
+            ("The nodepack is already installed, so nothing was changed.", URL), unsaid=("Restart",), answers={GIT_URL: {"json": {"changed": False}}}),
     Message("import-fail-unrecorded", ("custom-nodes-manager.js", "{ kind: \"error\", title: \"Import failed\", text: `'${name}' failed to load when ComfyUI started. No"),
             "IMPORT FAILED of a row, for a nodepack the server recorded no error of", click_in_custom_nodes_manager(".cn-btn-import-failed"),
             "error", "Import failed", ("'Broken Pack' failed to load when ComfyUI started. No error message was recorded.",),
@@ -436,23 +505,24 @@ MESSAGES = [
             "selection act only on rows that are listed, and a new filter clears the selection", None, "error", "Nodepack not installed"),
     Message("submit-failed", ("custom-nodes-manager.js", "{ kind: \"error\", title: notDoneTitle(mode, target_items.length)"),
             "an action on rows; the batch cannot be sent", disable_broken_pack, "error", "Nodepack not disabled",
-            ("The queue did not take the request, so nothing was done.", "Error:"), answers={BATCH: {"status": 500}}),
-    Message("refused-rows", ("custom-nodes-manager.js", "{ kind: outcomeKind(refused.length"), "an action on rows; the queue refuses rows",
-            disable_broken_pack, "error", "Nodepack not disabled", ("The queue refused it. The terminal log has the reason.", "Broken Pack"),
-            answers={BATCH: FAILED}),
+            ("The queue did not take the request, so nothing was done.", "HTTP 500"), answers={BATCH: {"status": 500}}),
+    Message("refused-rows", ("custom-nodes-manager.js", "refusedMessage("), "an action on rows; the queue refuses rows",
+            disable_broken_pack, "warning", "Nodepack not disabled", ("The queue refused it.", "Broken Pack", NOT_ALLOWED_HERE),
+            unsaid=("terminal log",), answers={BATCH: FAILED}),
     Message("task-failed", ("custom-nodes-manager.js", "{ kind: outcomeKind(failures.length"), "an action on rows; a task of the queue fails",
             disable_broken_pack_and_report("the folder is in use"), "error", "Nodepack not disabled", ("Broken Pack", "the folder is in use")),
     Message("missing-ids", ("custom-nodes-manager.js", '{ kind: "warning", title: "Nodepacks not found"'), "Install Missing Custom Nodes, ids the registry does not have",
             install_missing, "warning", "Nodepacks not found",
             ("The workflow uses nodepacks that ComfyRegistry does not list.", "pack-one", "The cache may be outdated")),
     Message("model-submit-failed", ("model-manager.js", '{ kind: "error", title: target_items.length'), "Install of a model; the batch cannot be sent",
-            install_model, "error", "Model not installed", ("The queue did not take the request, so nothing was installed.", "Error:"),
+            install_model, "error", "Model not installed", ("The queue did not take the request, so nothing was installed.", "HTTP 500"),
             answers={BATCH: {"status": 500}}),
-    Message("model-refused", ("model-manager.js", "{ kind: outcomeKind(refused.length"), "Install of a model; the queue refuses it",
-            install_model, "error", "Model not installed", ("The queue refused it. The terminal log has the reason.", "Model X"),
-            answers={BATCH: {"json": {"failed": ["model-x"]}}}),
+    Message("model-refused", ("model-manager.js", "refusedMessage("), "Install of a model; the queue refuses it",
+            install_model, "error", "Model not installed", ("The queue refused it.", "Model X", "Invalid model install request is detected"), unsaid=("terminal log",),
+            answers={BATCH: {"json": {"failed": ["model-x"], "reasons": {"model-x": {"text": "Invalid model install request is detected"}}}}}),
     Message("model-task-failed", ("model-manager.js", "{ kind: outcomeKind(failures.length"), "Install of a model; its task fails",
-            install_model_and_report("the download failed"), "error", "Model not installed", ("The terminal log has the reason.", "Model X", "the download failed")),
+            install_model_and_report(DOWNLOAD_FAILED), "error", "Model not installed", ("Model X", DOWNLOAD_FAILED),
+            unsaid=("terminal log", "Model installation error")),
     Message("restore-refused", ("snapshot.js", "NOT_ALLOWED"), "Restore of a snapshot, refused by the security level",
             in_snapshot_manager("Restore"), "warning", "Not allowed", NOT_ALLOWED, answers={"/v2/snapshot/restore": {"status": 403}}),
     Message("restore-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: await'),
@@ -557,6 +627,7 @@ def test_each_message_says_what_happened_to_what_and_why(page, row):
     seen = [seen for seen in shown if seen["title"] == row.title][-1]
     assert seen["kind"] == row.kind, seen
     assert [piece for piece in row.says if piece not in seen["body"]] == [], seen
+    assert [piece for piece in row.unsaid if piece in seen["body"]] == [], seen
     buttons = dict(seen["buttons"])
     assert ("Restart" in buttons) == row.restart, buttons
     assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else ["Restart" if row.restart else "Close"]), buttons

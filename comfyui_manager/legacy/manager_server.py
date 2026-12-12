@@ -556,11 +556,8 @@ async def task_worker():
                 res, latest_tag = core.update_to_stable_comfyui(repo_path)
             else:
                 res = core.update_path(repo_path)
-                
-            if res == "fail":
-                logging.error("ComfyUI update failed")
-                return "fail"
-            elif res == "updated":
+
+            if res == "updated":
                 core.install_manager_requirements(repo_path)
 
                 if is_stable:
@@ -573,10 +570,9 @@ async def task_worker():
                 logging.info("ComfyUI is up-to-date.")
                 return "skip"
 
-        except Exception:
+        except Exception as e:
             traceback.print_exc()
-
-        return "An error occurred while updating 'comfyui'."
+            return core.failure_reason(e)
 
     async def do_fix(item) -> str:
         # Align check level with SECURITY_MESSAGE_HIGH_P (which names "high+"),
@@ -639,8 +635,6 @@ async def task_worker():
         model_path = get_model_path(json_data)
         model_url = json_data['url']
 
-        res = False
-
         try:
             if model_path is not None:
                 logging.info(f"Install model '{json_data['name']}' from '{model_url}' into '{model_path}'")
@@ -659,27 +653,21 @@ async def task_worker():
                         model_url.startswith('https://github.com') or model_url.startswith('https://huggingface.co') or model_url.startswith('https://heibox.uni-heidelberg.de')):
                     model_dir = get_model_dir(json_data, True)
                     download_url(model_url, model_dir, filename=json_data['filename'])
-                    if model_path.endswith('.zip'):
-                        res = core.unzip(model_path)
-                    else:
-                        res = True
-
-                    if res:
-                        return 'success'
                 else:
-                    res = download_url_with_agent(model_url, model_path)
-                    if res and model_path.endswith('.zip'):
-                        res = core.unzip(model_path)
+                    download_url_with_agent(model_url, model_path)
+
+                if model_path.endswith('.zip'):
+                    core.unzip(model_path)
+
+                return 'success'
             else:
                 logging.error(f"[ComfyUI-Manager] Model installation error: invalid model type - {json_data['type']}")
-
-            if res:
-                return 'success'
+                return f"Invalid model type: {json_data['type']}"
 
         except Exception as e:
-            logging.error(f"[ComfyUI-Manager] ERROR: {e}")
-
-        return f"Model installation error: {model_url}"
+            traceback.print_exc()
+            logging.error(f"[ComfyUI-Manager] Model installation error: {model_url}")
+            return core.failure_reason(e)
 
     def installed_folders():
         try:
@@ -793,6 +781,12 @@ async def task_worker():
                                          'done_count': cur_batch.done_count()})
 
 
+class Refusal(web.Response):
+    def __init__(self, setting, status=403):
+        super().__init__(status=status, text="A security error has occurred. Please check the terminal logs")
+        self.setting = setting
+
+
 @routes.post("/v2/manager/queue/batch")
 async def queue_batch(request):
     rejection = manager_security.reject_non_json_post(request)
@@ -802,6 +796,11 @@ async def queue_batch(request):
     json_data = await request.json()
 
     failed = set()
+    reasons = {}
+
+    def refuse(x, res):
+        failed.add(x['id'])
+        reasons[x['id']] = {'reason': res.setting} if isinstance(res, Refusal) else {'text': res.text}
 
     for k, v in json_data.items():
         if k == 'update_all':
@@ -811,19 +810,19 @@ async def queue_batch(request):
             for x in v:
                 res = await _queue_node_install(x, k)
                 if res.status != 200:
-                    failed.add(x['id'])
+                    refuse(x, res)
 
         elif k == 'uninstall':
             for x in v:
                 res = await _uninstall_custom_node(x)
                 if res.status != 200:
-                    failed.add(x['id'])
+                    refuse(x, res)
 
         elif k == 'update':
             for x in v:
                 res = await _update_custom_node(x)
                 if res.status != 200:
-                    failed.add(x['id'])
+                    refuse(x, res)
 
         elif k == 'update_comfyui':
             if v:
@@ -837,19 +836,19 @@ async def queue_batch(request):
             for x in v:
                 res = await _install_model(x)
                 if res.status != 200:
-                    failed.add(x['id'])
+                    refuse(x, res)
 
         elif k == 'fix':
             for x in v:
                 res = await _fix_custom_node(x)
                 if res.status != 200:
-                    failed.add(x['id'])
+                    refuse(x, res)
 
     with task_worker_lock:
         finalize_temp_queue_batch(json_data, failed)
         _queue_start()
 
-    return web.json_response({"failed": list(failed)}, content_type='application/json')
+    return web.json_response({"failed": list(failed), "reasons": reasons}, content_type='application/json')
 
 
 @routes.get("/v2/manager/queue/history_list")
@@ -1540,7 +1539,7 @@ async def queue_count(request):
 async def _queue_node_install(json_data, operation):
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level')
 
     # CNR versions are checked for flagged status by the install worker.
     risky_level = None
@@ -1592,17 +1591,17 @@ async def _queue_node_install(json_data, operation):
 
     if risky_level != 'low' and not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level')
 
     # Unknown Git installs also require the dedicated flag; preserve the 404 response.
     if risky_level == 'high+':
         if not _dedicated_install_allowed('allow_git_url_install'):
             logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(
                 listen=args.listen, network_mode=core.get_config()['network_mode']))
-            return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+            return Refusal('allow_git_url_install', 404)
     elif not is_allowed_security_level(risky_level):
         logging.error(SECURITY_MESSAGE_GENERAL)
-        return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level', 404)
 
     install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
     temp_queue_batch.append((operation, install_item))
@@ -1636,7 +1635,7 @@ def _queue_start():
 async def _fix_custom_node(json_data):
     if not is_allowed_security_level('high+'):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level')
 
     node_id = json_data.get('id')
     node_ver = json_data['version']
@@ -1676,13 +1675,13 @@ async def install_custom_node_git_url(request):
 
     if res.action == 'skip':
         logging.info(f"\nAlready installed: '{res.target}'")
-        return web.Response(status=200)
+        return web.json_response({'changed': False})
     elif res.result:
         logging.info("\nAfter restarting ComfyUI, please refresh the browser.")
         return web.Response(status=200)
 
     logging.error(res.msg)
-    return web.Response(status=400)
+    return web.Response(status=400, text=res.reason)
 
 
 @routes.post("/v2/customnode/install/pip")
@@ -1713,7 +1712,7 @@ async def install_custom_node_pip(request):
 async def _uninstall_custom_node(json_data):
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level')
 
     node_id = json_data.get('id')
     if json_data['version'] != 'unknown':
@@ -1733,7 +1732,7 @@ async def _uninstall_custom_node(json_data):
 async def _update_custom_node(json_data):
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level')
 
     node_id = json_data.get('id')
     if json_data['version'] != 'unknown':
@@ -1840,7 +1839,7 @@ async def install_model(request):
 async def _install_model(json_data):
     if not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return Refusal('security_level')
 
     # validate request
     if not await check_whitelist_for_model(json_data):
@@ -1858,7 +1857,7 @@ async def _install_model(json_data):
 
         if not is_belongs_to_whitelist:
             logging.error(SECURITY_MESSAGE_NORMAL_MINUS_MODEL)
-            return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+            return Refusal('security_level')
 
     install_item = json_data.get('ui_id'), json_data
     temp_queue_batch.append(("install-model", install_item))
