@@ -469,9 +469,9 @@ MESSAGES = [
     Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String'),
             "Remove of a snapshot, no answer", in_snapshot_manager("Remove"), "error", "Snapshot not removed",
             (SNAPSHOT, "TypeError: Failed to fetch"), answers={"/v2/snapshot/remove": {"fails": True}}),
-    Message("backup-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, no answer",
-            in_snapshot_manager("Save snapshot"), "error", "Snapshot not saved", ("TypeError: Failed to fetch",),
-            answers={"/v2/snapshot/save": {"fails": True}}),
+    Message("backup-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and the server cannot write it",
+            in_snapshot_manager("Save snapshot"), "error", "Snapshot not saved", ("Permission denied",),
+            answers={"/v2/snapshot/save": {"status": 400, "json": "Permission denied", **PLAIN_TEXT}}),
     Message("snapshot-list-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot list not loaded"'), "none: show() of the Snapshot Manager "
             "does not wait for invalidateControl(), so nothing in its try throws", None, "error", "Snapshot list not loaded"),
 ]
