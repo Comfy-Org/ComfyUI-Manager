@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A snapshot that cannot be restored, removed or saved says why
+
+When **Restore** or **Remove** of a snapshot failed, the message gave
+`HTTP 400 Bad Request` as the reason. **Save** that failed showed no message
+and said `Current snapshot saved.` at the foot of the Snapshot Manager. The
+message now gives the reason, such as `Permission denied` for a snapshot file
+that cannot be read or a snapshot folder that cannot be written, or
+`Snapshot file not found` for a snapshot that is gone. A save that fails shows
+**Snapshot not saved** with its reason, and the Snapshot Manager says the
+snapshot is saved only when it is. The terminal log has the full error.
+
 ### Every message of the Manager shows in that dialog
 
 The other messages of the Manager were still written into the error box of
