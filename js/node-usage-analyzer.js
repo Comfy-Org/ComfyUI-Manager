@@ -2,10 +2,10 @@ import { app } from "../../scripts/app.js";
 import { $el } from "../../scripts/ui.js";
 import {
 	manager_instance,
-	fetchData, md5, show_message, customAlert, infoToast, showTerminal,
+	fetchData, md5, show_message, infoToast,
 	storeColumnWidth, restoreColumnWidth, loadCss, uninstallNodes,
 	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager,
-	sanitizeHTML, safeHref, getDialogTheme, failureReason, outcomeKind
+	sanitizeHTML, textOfHTML, safeHref, getDialogTheme, outcomeKind, reservationKey, reservedLabel, getReserved, announceReserved, cancelReservation, RESERVED_MESSAGE
 } from "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -25,6 +25,7 @@ const pageHtml = `
 <div class="nu-manager-grid"></div>
 <div class="nu-manager-selection"></div>
 <div class="nu-manager-message"></div>
+<div class="nu-manager-reserved"></div>
 <div class="nu-manager-footer">
 	<button class="nu-manager-back">
 		<svg class="arrow-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -85,9 +86,7 @@ export class NodeUsageAnalyzer {
 				click: (e) => {
 					const target = e.target;
 					const mode = target.getAttribute("mode");
-					if (mode === "install") {
-						this.installModels(this.selectedModels, target);
-					} else if (mode === "uninstall") {
+					if (mode === "uninstall") {
 						this.uninstallModels(this.selectedModels, target);
 					}
 				}
@@ -153,13 +152,13 @@ export class NodeUsageAnalyzer {
 			const target = d.e.target;
 			const mode = target.getAttribute("mode");
 
-			if (mode === "install") {
-				this.installModels([rowItem], target);
+			if (mode === "uninstall") {
+				this.uninstallModels([rowItem], target);
 				return;
 			}
 
-			if (mode === "uninstall") {
-				this.uninstallModels([rowItem], target);
+			if (mode === "cancel") {
+				cancelReservation(reservationKey(rowItem.originalData), textOfHTML(rowItem.title)).then(() => this.loadReserved());
 				return;
 			}
 
@@ -188,10 +187,7 @@ export class NodeUsageAnalyzer {
 			bindWindowResize: true,
 			bindContainerResize: true,
 
-			cellResizeObserver: (rowItem, columnItem) => {
-				const autoHeightColumns = ['name', 'description'];
-				return autoHeightColumns.includes(columnItem.id)
-			}
+			cellResizeObserver: (rowItem, columnItem) => columnItem.id === 'action'
 		});
 
 	}
@@ -244,6 +240,9 @@ export class NodeUsageAnalyzer {
 			sortable: false,
 			align: 'center',
 			formatter: function (action, rowItem, columnItem) {
+				if (rowItem.originalData?.reserved) {
+					return `<div class="cn-install-buttons"><font color="red">${reservedLabel(rowItem.originalData.reserved, rowItem.originalData)}</font><button class="nu-btn-cancel" mode="cancel">Cancel</button></div>`;
+				}
 				// Only show uninstall button for installed packages
 				if (rowItem.originalData && rowItem.originalData.state && rowItem.originalData.state !== "not-installed") {
 					return `<div class="cn-install-buttons"><button class="nu-btn-uninstall" mode="uninstall">Uninstall</button></div>`;
@@ -305,7 +304,7 @@ export class NodeUsageAnalyzer {
 		}
 
 		const installedSelected = selectedList.filter(item =>
-			item.originalData && item.originalData.state && item.originalData.state !== "not-installed"
+			item.originalData && item.originalData.state && item.originalData.state !== "not-installed" && !item.originalData.reserved
 		);
 
 		if (installedSelected.length === 0) {
@@ -325,75 +324,11 @@ export class NodeUsageAnalyzer {
 
 	// ===========================================================================================
 
-	async installModels(list, btn) {
-		let stats = await api.fetchApi('/manager/queue/status');
-
-		stats = await stats.json();
-		if (stats.is_processing) {
-			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
-			return;
-		}
-
-		btn.classList.add("nu-btn-loading");
-		this.ui.showError("");
-
-		let needRefresh = false;
-		let errorMsg = "";
-		let failure;
-		let refused = false;
-
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-
-		let target_items = [];
-
-		for (const item of list) {
-			this.grid.scrollRowIntoView(item);
-			target_items.push(item);
-
-
-			// Here item.name is a raw pack key, not a server-escaped title.
-			this.ui.showStatus(`Install ${sanitizeHTML(String(item.name))} ...`);
-
-			const data = item.originalData;
-			data.ui_id = item.hash;
-
-			const res = await api.fetchApi(`/manager/queue/install_model`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(data)
-			});
-
-			if (res.status != 200) {
-				failure = { name: String(item.name), reason: await failureReason(res) };
-				refused = res.status == 403;
-				errorMsg = `'${sanitizeHTML(String(item.name))}': ${sanitizeHTML(failure.reason)}\n`;
-				break;
-			}
-		}
-
-		this.install_context = { btn: btn, targets: target_items };
-
-		if (errorMsg) {
-			this.ui.showError(errorMsg);
-			show_message({ kind: refused ? "warning" : "error", title: "Model not installed", lists: [{ items: [failure] }] });
-
-			// reset
-			for (let k in target_items) {
-				const item = target_items[k];
-				this.grid.updateCell(item, "installed");
-			}
-		}
-		else {
-			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-			this.ui.showStop();
-			showTerminal();
-		}
-	}
-
 	async uninstallModels(list, btn) {
 		btn.classList.add("nu-btn-loading");
 		this.ui.showError("");
 
+		this.uninstall_queued = true;
 		const result = await uninstallNodes(list, {
 			title: list.length === 1 ? list[0].title || list[0].name : `${list.length} nodepacks`,
 			channel: 'default',
@@ -405,20 +340,15 @@ export class NodeUsageAnalyzer {
 				this.showError(errorMsg);
 			},
 			onSuccess: (targets) => {
-				this.showStatus(`Uninstalled ${targets.length} nodepack(s) successfully`);
-				this.showMessage(`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");
-				// Update the grid to reflect changes
-				for (let item of targets) {
-					if (item.originalData) {
-						item.originalData.state = "not-installed";
-					}
-					this.grid.updateRow(item);
-				}
+				this.showStatus(targets.length == 1 ? "Uninstall of 1 nodepack is queued" : `Uninstall of ${targets.length} nodepacks is queued`);
 			}
 		});
 
 		if (result.success) {
 			this.showStop();
+		}
+		else {
+			this.uninstall_queued = false;
 		}
 
 		btn.classList.remove("nu-btn-loading");
@@ -442,26 +372,39 @@ export class NodeUsageAnalyzer {
 		else if (event.detail.status == 'done') {
 			self.hideStop();
 			self.onQueueCompleted(event.detail);
+			self.loadReserved();
 		}
 	}
 
-	async onQueueCompleted(info) {
-		let result = info.model_result || info.nodepack_result;
+	async loadReserved() {
+		const data = await getReserved();
+		announceReserved(data);
+		if (!data) {
+			return;
+		}
 
-		if (!result || result.length == 0) {
+		for (const item of this.modelList || []) {
+			item.originalData.reserved = data.reserved[reservationKey(item.originalData)];
+			this.grid.updateRow(item);
+		}
+		this.element.querySelector(".nu-manager-reserved").textContent = Object.keys(data.reserved).length > 0 ? RESERVED_MESSAGE : "";
+		this.renderSelected();
+	}
+
+	async onQueueCompleted(info) {
+		let result = info.nodepack_result;
+
+		if (!result || Object.keys(result).length === 0) {
 			return;
 		}
 
 		let self = NodeUsageAnalyzer.instance;
 
-		if (!self.install_context) {
+		if (!self.uninstall_queued) {
 			return;
 		}
 
-		let btn = self.install_context.btn;
-
 		self.hideLoading();
-		btn.classList.remove("nu-btn-loading");
 
 		let errorMsg = "";
 		const failures = [];
@@ -471,45 +414,25 @@ export class NodeUsageAnalyzer {
 
 			if (v != 'success' && v != 'skip') {
 				errorMsg += sanitizeHTML(String(v)) + '\n';
-				const item = self.install_context.targets.find((target) => target.hash == hash);
+				const item = self.grid.getRowItemBy("hash", hash);
 				failures.push({ name: item ? String(item.name) : hash, reason: String(v) });
-			}
-		}
-
-		for (let k in self.install_context.targets) {
-			let item = self.install_context.targets[k];
-			if (info.model_result) {
-				self.grid.updateCell(item, "installed");
-			} else if (info.nodepack_result) {
-				// Handle uninstall completion
-				if (item.originalData) {
-					item.originalData.state = "not-installed";
-				}
-				self.grid.updateRow(item);
 			}
 		}
 
 		if (errorMsg) {
 			self.showError(errorMsg);
-			const noun = info.model_result ? "Model" : "Nodepack";
 			show_message({
 				kind: outcomeKind(failures.length, Object.keys(result).length),
-				title: `${noun}${failures.length > 1 ? "s" : ""} not ${info.model_result ? "installed" : "uninstalled"}`,
+				title: failures.length > 1 ? "Nodepacks not uninstalled" : "Nodepack not uninstalled",
 				lists: [{ items: failures }]
 			});
 		} else {
-			if (info.model_result) {
-				self.showStatus(`Install ${Object.keys(result).length} models successfully`);
-				self.showRefresh();
-				self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red");
-			} else if (info.nodepack_result) {
-				self.showStatus(`Uninstall ${Object.keys(result).length} nodepack(s) successfully`);
-				self.showMessage(`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");
-			}
+			const scheduled = Object.values(result).filter((v) => v == 'success');
+			self.showStatus(scheduled.length == 1 ? "1 action scheduled" : `${scheduled.length} actions scheduled`);
 		}
 
 		infoToast('Tasks done', `[ComfyUI-Manager] All tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
-		self.install_context = undefined;
+		self.uninstall_queued = false;
 	}
 
 	getModelList(models) {
@@ -655,6 +578,7 @@ export class NodeUsageAnalyzer {
 
 		this.hideLoading();
 
+		await this.loadReserved();
 	}
 
 	// ===========================================================================================
@@ -730,10 +654,6 @@ export class NodeUsageAnalyzer {
 			$elem.classList.remove("nu-btn-loading");
 		});
 
-	}
-
-	showRefresh() {
-		this.element.querySelector(".nu-manager-refresh").style.display = "block";
 	}
 
 	showStop() {

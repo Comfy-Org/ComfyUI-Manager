@@ -12,7 +12,8 @@ import {
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, customAlert, customPrompt,
-	infoToast, showTerminal, setNeedRestart, handle403Response, outcomeKind
+	infoToast, showTerminal, setNeedRestart, handle403Response, outcomeKind, getReserved, announceReserved,
+	cancelReservation, COMFYUI_KEY
 } from "./common.js";
 import { ComponentBuilderDialog, getPureName, load_components, set_component_policy } from "./components-manager.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
@@ -226,6 +227,8 @@ var restart_stop_button = null;
 var inprogress_mode = false;
 var update_policy_combo = null;
 var update_policy_chosen = false;
+var comfyui_reserved = null;
+var comfyui_update_left_out = false;
 
 let share_option = 'all';
 const share_options = [
@@ -470,8 +473,7 @@ async function reset_action_buttons() {
 		update_all_button.innerText = "Update All";
 	}
 
-	update_comfyui_button.innerText = "Update ComfyUI";
-	switch_comfyui_button.innerText = "Switch ComfyUI";
+	label_comfyui_buttons();
 	restart_stop_button.innerText = 'Restart';
 	inprogress_mode = false;
 
@@ -482,6 +484,32 @@ async function reset_action_buttons() {
 	update_comfyui_button.style.backgroundColor = "";
 	update_all_button.style.backgroundColor = "";
 	switch_comfyui_button.style.backgroundColor = "";
+}
+
+function label_comfyui_buttons() {
+	update_comfyui_button.innerText = comfyui_reserved?.kind == 'update-comfyui' ? "Cancel ComfyUI update" : "Update ComfyUI";
+	switch_comfyui_button.innerText = comfyui_reserved?.kind == 'switch-comfyui' ? `Cancel switch to ${comfyui_reserved.version}` : "Switch ComfyUI";
+}
+
+async function load_comfyui_reservation() {
+	const data = await getReserved();
+	if(!data) {
+		return false;
+	}
+
+	comfyui_reserved = data.reserved[COMFYUI_KEY] ?? null;
+	if(Object.keys(data.reserved).length > 0) {
+		setNeedRestart(true);
+	}
+	if(update_comfyui_button != null && !update_comfyui_button.disabled) {
+		label_comfyui_buttons();
+	}
+	return true;
+}
+
+async function cancelComfyUIReservation() {
+	await cancelReservation(COMFYUI_KEY, "ComfyUI");
+	await load_comfyui_reservation();
 }
 
 async function updateComfyUI() {
@@ -645,12 +673,15 @@ async function switchComfyUI() {
 		showVersionSelectorDialog(versions, obj.current, async (selected_version) => {
 			let response = await api.fetchApi('/comfyui_manager/comfyui_switch_version', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ver: selected_version }), cache: "no-store" });
 			if (response.status == 200) {
-				const update_policy = selected_version == 'nightly' ? 'nightly-comfyui' : 'stable-comfyui';
-				update_policy_chosen = true;
-				update_policy_combo.value = update_policy;
-				api.fetchApi('/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: update_policy }) });
-
-				infoToast(`ComfyUI version is switched to ${selected_version}`);
+				if(!await load_comfyui_reservation()) {
+					infoToast(`The switch of ComfyUI to ${selected_version} was asked, but the scheduled actions could not be read.`);
+				}
+				else if(comfyui_reserved?.kind == 'switch-comfyui') {
+					infoToast(`The switch of ComfyUI to ${selected_version} is scheduled. Restart ComfyUI to carry it out.`);
+				}
+				else {
+					infoToast(`ComfyUI is already at ${selected_version}`);
+				}
 			}
 			else if (response.status == 403) {
 				await handle403Response(response);
@@ -679,6 +710,7 @@ async function onQueueStatus(event) {
 	}
 	else if(event.detail.status == 'done') {
 		reset_action_buttons();
+		load_comfyui_reservation();
 
 		if(!is_updating)  {
 			return;
@@ -713,33 +745,27 @@ async function onQueueStatus(event) {
 		};
 
 		let summary = null;
-		let comfyui_updated = false;
 		const failed = failed_list.map(pack);
-		if(comfyui_state == 'success-nightly') {
-			summary = "ComfyUI was updated to the latest nightly version.";
-			comfyui_updated = true;
-			infoToast("ComfyUI has been updated to the latest nightly version.");
+		if(comfyui_state == 'success' || comfyui_state == null && comfyui_reserved?.kind == 'update-comfyui') {
+			summary = "The update of ComfyUI is scheduled.";
 		}
-		else if(comfyui_state?.startsWith('success-stable')) {
-			const ver = comfyui_state.split("-").pop();
-			summary = `ComfyUI was updated to ${ver}.`;
-			comfyui_updated = true;
-			infoToast(`ComfyUI has been updated to ${ver}`);
-		}
-		else if(comfyui_state == 'skip') {
-			summary = "ComfyUI is already up to date.";
+		else if(comfyui_state == null && comfyui_reserved?.kind == 'switch-comfyui') {
+			summary = `The switch of ComfyUI to ${comfyui_reserved.version} is scheduled.`;
 		}
 		else if(comfyui_state != null) {
 			failed.unshift({ name: "ComfyUI", reason: comfyui_state });
 		}
+		else if(comfyui_update_left_out) {
+			failed.unshift({ name: "ComfyUI", reason: "The scheduled actions could not be read, so ComfyUI was left out." });
+		}
 
 		const updated = success_list.map(pack);
-		const done = updated.length + (comfyui_updated ? 1 : 0);
-		const need_restart = done > 0;
+		const done = updated.length + (comfyui_state == 'success' ? 1 : 0);
+		const need_restart = done > 0 || event.detail.restart_required;
 		if(need_restart) {
 			setNeedRestart(true);
 		}
-		else if(failed.length == 0) {
+		if(summary == null && done + failed.length == 0) {
 			summary = "You are already up to date.";
 		}
 
@@ -753,9 +779,9 @@ function showUpdateResult({ kind, summary, updated, failed, need_restart }) {
 		lists.push({ heading: "Not updated", kind: "error", items: failed });
 	}
 	if(updated.length > 0) {
-		lists.push({ heading: "Updated", kind: "done", items: updated });
+		lists.push({ heading: "Update scheduled", kind: "done", items: updated });
 	}
-	show_message({ kind, title: "Update All", text: summary, lists, restart: need_restart && "Restart ComfyUI to apply the updates." });
+	show_message({ kind, title: "Update All", text: summary, lists, restart: need_restart && "Restart ComfyUI to carry out the scheduled actions." });
 }
 
 api.addEventListener("cm-queue-status", onQueueStatus);
@@ -770,7 +796,8 @@ async function updateAll(update_comfyui) {
 
 	showTerminal();
 
-	if(update_comfyui) {
+	comfyui_update_left_out = update_comfyui && !await load_comfyui_reservation();
+	if(update_comfyui && !comfyui_update_left_out && comfyui_reserved == null) {
 		update_all_button.innerText = "Updating ComfyUI...";
 		await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 	}
@@ -835,7 +862,7 @@ class ManagerMenuDialog extends ComfyDialog {
 					display: isElectron ? 'none' : 'block'
 				},
 				onclick:
-					() => updateComfyUI()
+					() => comfyui_reserved?.kind == 'update-comfyui' ? cancelComfyUIReservation() : updateComfyUI()
 			});
 
 		switch_comfyui_button =
@@ -846,7 +873,7 @@ class ManagerMenuDialog extends ComfyDialog {
 					display: isElectron ? 'none' : 'block'
 				},
 				onclick:
-					() => switchComfyUI()
+					() => comfyui_reserved?.kind == 'switch-comfyui' ? cancelComfyUIReservation() : switchComfyUI()
 			});
 
 		restart_stop_button =
@@ -1369,6 +1396,7 @@ class ManagerMenuDialog extends ComfyDialog {
 
 	show() {
 		this.element.style.display = "flex";
+		load_comfyui_reservation();
 	}
 
 	toggleVisibility() {
@@ -1530,6 +1558,8 @@ app.registerExtension({
 			waitForToast();
 		};
 		showStartupAlerts();
+
+		getReserved().then(announceReserved);
 
 		const menu = document.querySelector(".comfy-menu");
 		const separator = document.createElement("hr");

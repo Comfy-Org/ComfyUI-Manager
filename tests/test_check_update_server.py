@@ -1,6 +1,3 @@
-import os
-import sys
-
 import pytest
 
 from test_invalid_installation import PRELUDE
@@ -107,9 +104,8 @@ DISABLE = ('disable', ('a-row', 'ComfyUI-Foo', False))
 def run_the_queue(*tasks):
     order = []
     config['model_download_by_agent'] = True
-    core.update_path = lambda path: order.append('ComfyUI is updated') or 'skipped'
-    manager.unified_disable = lambda node_name, is_unknown: order.append('the task') or core.ManagedResult('disable')
-    manager.unified_update = lambda node_name, node_ver: order.append('the task') or SimpleNamespace(ver='unknown', result=True, action='skip')
+    core.check_update_comfyui = lambda stable: core.Plan('update-comfyui', {'stable': stable})
+    core.request_reserved_action = lambda key, outcome: order.append('the task') or ({'scheduled': outcome.kind} if isinstance(outcome, core.Plan) else {})
     task_queue = queue.Queue()
     for task in tasks:
         task_queue.put(task)
@@ -128,10 +124,9 @@ def run_the_queue(*tasks):
 def run_the_queue_during_a_check(*tasks):
     update_check_done.clear()
     order, queue_run = run_the_queue(*tasks)
-    update_check_done.queue_waits.wait(5)
+    queue_run.join(5)
     order.append('the check ends')
     update_check_done.set()
-    queue_run.join()
     return order
 '''
 
@@ -328,19 +323,15 @@ emit({'failed': failed, 'checks started': checks_started, 'next': [event for nam
                     'order': ['the task']}
 
 
-@pytest.mark.parametrize('task', [('disable', ('a-row', 'ComfyUI-Foo', False)), ('update-main', ('ComfyUI-Foo', 'ComfyUI-Foo', 'unknown'))],
-                         ids=['disable', 'Update-All'])
-def test_a_task_of_the_queue_waits_for_the_check_that_runs(task):
-    assert run(f'emit(run_the_queue_during_a_check({task!r}))') == ['the check ends', 'the task']
-
-
 @pytest.mark.parametrize('task, work', [
+    (('disable', ('a-row', 'ComfyUI-Foo', False)), ['the task']),
+    (('update-main', ('ComfyUI-Bar', 'ComfyUI-Bar', 'unknown')), ['the task']),
     (('install-model', ('a-model', {'name': 'a', 'url': 'https://example.invalid/a.safetensors', 'filename': 'a.safetensors'})),
-     'the model is downloaded'),
-    (('update-comfyui', ('comfyui', False)), 'ComfyUI is updated'),
-], ids=['a-model-download', 'an-update-of-ComfyUI'])
-def test_a_model_download_and_an_update_of_ComfyUI_do_not_wait_for_the_check(task, work):
-    assert run(f'emit(run_the_queue_during_a_check({task!r}, DISABLE))') == [work, 'the check ends', 'the task']
+     ['the model is downloaded']),
+    (('update-comfyui', ('comfyui', False)), ['the task']),
+], ids=['disable', 'Update-All', 'a-model-download', 'an-update-of-ComfyUI'])
+def test_no_task_of_the_queue_waits_for_the_check_that_runs(task, work):
+    assert run(f'pack("ComfyUI-Bar", git_url=BAR_URL)\nreload()\nemit(run_the_queue_during_a_check({task!r}, DISABLE))') == work + ['the task', 'the check ends']
 
 
 def test_the_request_that_fetched_inside_itself_is_gone():
@@ -382,7 +373,6 @@ def install(row, name):
 def reports(*tasks):
     events = []
     config['model_download_by_agent'] = True
-    core.update_path = lambda path: 'skipped'
     task_queue = queue.Queue()
     for task in tasks:
         task_queue.put(task)
@@ -399,7 +389,7 @@ def reports(*tasks):
 def ended(*tasks):
     events = reports(*tasks)
     done = events[-1]
-    return {event['target']: [{**done['nodepack_result'], **done['model_result']}.get(event['target']), event['restart_required']]
+    return {event['target']: {**done['nodepack_result'], **done['model_result']}.get(event['target'])
             for event in events if event['status'] == 'in_progress'}
 
 def on_disk():
@@ -412,111 +402,62 @@ def under(name):
 MODEL = ('install-model', ('a-model', {'name': 'a', 'url': 'https://example.invalid/a.safetensors', 'filename': 'a.safetensors'}))
 
 
-def test_an_ended_task_asks_for_a_restart_when_it_succeeded_or_changed_what_is_installed():
+def reserved_file():
+    return '(lambda path: json.loads(path.read_text()) if path.exists() else None)(pathlib.Path(core.manager_startup_script_path) / core.RESERVED_ACTIONS_FILE)'
+
+
+def test_the_queue_reports_the_result_of_each_task():
     data = run(ON_DISK + '''
 origin('zz-ok')
-listed('zz-gone')
-emit({'ended': ended(install('ok', 'zz-ok'), install('gone', 'zz-gone'), MODEL, ('update-comfyui', ('comfyui', False))),
-      'on disk': on_disk()})
+core.comfy_path = str(nodes.parent)
+emit({'ended': ended(install('ok', 'zz-ok'), install('nowhere', 'zz-nowhere'), MODEL, ('update-comfyui', ('comfyui', False))),
+      'on disk': on_disk(), 'comfyui': core.comfy_path})
 '''.replace('MODEL', repr(MODEL)))
-    assert data == {'ended': {'ok': ['success', True],
-                              'gone': [data['ended']['gone'][0], False],
-                              'a-model': ['[Errno 111] Connection refused', False],
-                              'comfyui': ['skip', False]},
-                    'on disk': ['zz-ok']}
-    assert data['ended']['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
+    assert data == {'ended': {'ok': 'success',
+                              'nowhere': "Node 'zz-nowhere@unknown' not found in [default, cache]",
+                              'a-model': '[Errno 111] Connection refused',
+                              'comfyui': f"ComfyUI is not a git repository: {data['comfyui']}"},
+                    'on disk': [], 'comfyui': data['comfyui']}
 
 
-@pytest.mark.parametrize('tasks, restart', [("install('ok', 'zz-ok'), install('gone', 'zz-gone')", True),
-                                            ("install('gone', 'zz-gone'), MODEL", False)],
+@pytest.mark.parametrize('tasks, restart', [("install('ok', 'zz-ok'), install('nowhere', 'zz-nowhere')", True),
+                                            ("install('nowhere', 'zz-nowhere'), MODEL", False)],
                          ids=['one-task-asks', 'no-task-asks'])
 def test_the_end_of_the_queue_asks_for_a_restart_when_one_of_its_tasks_does(tasks, restart):
     data = run(ON_DISK + f'''
 origin('zz-ok')
-listed('zz-gone')
 emit(reports({tasks})[-1])
 '''.replace('MODEL', repr(MODEL)))
     assert (data['status'], data['restart_required']) == ('done', restart)
 
 
-@pytest.mark.parametrize('readable', [0, 1], ids=['before-the-task', 'after-the-task'])
-def test_a_failed_install_asks_for_a_restart_when_the_installed_nodepacks_cannot_be_read(readable):
-    data = run(ON_DISK + f'''
-listed('zz-gone')
-core.installed_pack_entries = Mock(side_effect=[list(core.installed_pack_entries())] * {readable} + [PermissionError(13, 'Permission denied')] * 2)
-emit(ended(install('gone', 'zz-gone'), MODEL))
-'''.replace('MODEL', repr(MODEL)))
-    assert data == {'gone': [data['gone'][0], True],
-                    'a-model': ['[Errno 111] Connection refused', False]}
-    assert data['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
-
-
-def test_a_failed_install_that_left_its_clone_asks_for_a_restart():
+def test_the_end_of_the_queue_asks_for_a_restart_for_what_an_earlier_queue_reserved():
     data = run(ON_DISK + '''
-origin('zz-deps')
-manager.execute_install_script = Mock(return_value=False)
-emit({'ended': ended(install('deps', 'zz-deps')), 'on disk': on_disk()})
-''')
-    assert data == {'ended': {'deps': ['Failed to execute install script: https://github.com/example/zz-deps', True]},
-                    'on disk': ['zz-deps']}
+origin('zz-ok')
+ended(install('ok', 'zz-ok'))
+emit(reports(MODEL)[-1])
+'''.replace('MODEL', repr(MODEL)))
+    assert (data['status'], data['restart_required']) == ('done', True)
 
 
-@pytest.mark.parametrize('scripts, result', [(True, 'success'), (False, 'Failed to execute install script: https://github.com/example/zz-upd')],
-                         ids=['it-succeeded', 'its-install-script-failed-after-the-pull'])
-def test_an_update_that_moved_the_commit_asks_for_a_restart(scripts, result):
+def test_an_update_of_a_git_nodepack_is_reserved_without_fetching_it():
     data = run(ON_DISK + f'''
 a_clone_one_commit_behind('zz-upd')
-reload()
-manager.execute_install_script = Mock(return_value={scripts!r})
-before = core.git_utils.get_commit_hash(str(nodes / 'zz-upd'))
-emit({{'ended': ended(('update', ('upd', 'zz-upd', 'unknown'))), 'moved': core.git_utils.get_commit_hash(str(nodes / 'zz-upd')) != before}})
-''')
-    assert data == {'ended': {'upd': [result, True]}, 'moved': True}
-
-
-def test_an_update_with_nothing_to_do_asks_for_a_restart():
-    data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-tip'), str(nodes / 'zz-tip')], check=True)
 reload()
-emit(ended(('update', ('tip', 'zz-tip', 'unknown'))))
+before = [core.git_utils.get_commit_hash(str(nodes / name)) for name in ('zz-upd', 'zz-tip')]
+emit({{'ended': ended(('update', ('upd', 'zz-upd', 'unknown')), ('update', ('tip', 'zz-tip', 'unknown'))),
+       'moved': [core.git_utils.get_commit_hash(str(nodes / name)) for name in ('zz-upd', 'zz-tip')] != before,
+       'reserved': {reserved_file()}}})
 ''')
-    assert data == {'tip': ['skip', True]}
+    assert data['ended'] == {'upd': 'success', 'tip': 'success'}
+    assert data['moved'] is False
+    assert data['reserved']['actions'] == [
+        {'key': 'zz-upd', 'kind': 'update', 'params': {'id': 'zz-upd', 'version': 'unknown'}},
+        {'key': 'zz-tip', 'kind': 'update', 'params': {'id': 'zz-tip', 'version': 'unknown'}}]
 
 
-def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart():
-    data = run(ON_DISK + '''
-subprocess.run(['git', 'clone', '-q', origin('zz-snap', commits=2), str(nodes / 'zz-snap')], check=True)
-subprocess.run(['git', 'checkout', '-q', '--detach', 'HEAD~1'], cwd=nodes / 'zz-snap', check=True)
-reload()
-before = (nodes / 'zz-snap/__init__.py').read_text()
-emit({'ended': ended(('update', ('snap', 'zz-snap', 'unknown'))), 'files': [before, (nodes / 'zz-snap/__init__.py').read_text()]})
-''')
-    assert data == {'ended': {'snap': ['skip', True]}, 'files': ['VERSION = 1\n', 'VERSION = 2\n']}
-
-
-def test_a_failed_install_that_left_a_folder_without_git_or_tracking_asks_for_a_restart():
-    data = run(ON_DISK + '''
-registry_api()
-reload()
-
-def fails_midway(archive, to):
-    pathlib.Path(to, 'half_written.py').write_text('')
-    raise OSError(28, 'No space left on device')
-
-core.manager_util.extract_package_as_zip = fails_midway
-scheduled = cannot_delete(lambda path: path == str(nodes / 'comfyui-foo'))
-emit({'ended': ended(('install', ('row', 'comfyui-foo@1.0.1', 'default', 'cache', False, None))), 'scheduled': scheduled,
-      'left': sorted(path.name for path in (nodes / 'comfyui-foo').iterdir()),
-      'listed': core.get_installed_node_packs().get('comfyui-foo')})
-''')
-    assert data['ended']['row'][0].startswith('Failed to extract archive: comfyui-foo@1.0.1: [Errno 28] No space left on device')
-    assert data['ended']['row'][1] is True
-    assert data['scheduled'] == [['#LAZY-DELETE-NODEPACK', data['scheduled'][0][1]]]
-    assert data['left'] == ['half_written.py']
-    assert data['listed'] == {'ver': 'unknown', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True, 'invalid_installation': True}
-
-
-def test_the_enable_that_the_install_request_does_at_once_asks_for_a_restart():
+def test_the_enable_that_the_install_request_does_is_reserved_and_asks_for_a_restart():
     data = run('''
 pack('.disabled/comfyui-foo@1_0_1', 'comfyui-foo', tracking=True)
 reload()
@@ -530,134 +471,51 @@ async def row():
     return {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': '1.0.1', 'skip_post_install': True, 'ui_id': 'the row'}
 
 emit({'status': asyncio.run(enable(SimpleNamespace(json=row), 'install')), 'events': [[event['status'], event.get('restart_required')] for event in events],
-      'enabled': (nodes / 'comfyui-foo').is_dir()})
+      'enabled': (nodes / 'comfyui-foo').is_dir(), 'reserved': core.reserved_actions_view()})
 ''')
-    assert data == {'status': 200, 'events': [['in_progress', True], ['done', True]], 'enabled': True}
+    assert data == {'status': 200, 'events': [['in_progress', None], ['done', True]], 'enabled': False,
+                    'reserved': {'comfyui-foo': {'kind': 'enable', 'version': '1.0.1'}}}
 
 
-def test_a_fix_that_succeeded_asks_for_a_restart_though_the_folders_did_not_change():
-    data = run(ON_DISK + '''
-subprocess.run(['git', 'clone', '-q', origin('zz-fix'), str(nodes / 'zz-fix')], check=True)
-reload()
-emit(ended(('fix', ('fix', 'zz-fix', 'unknown'))))
-''')
-    assert data == {'fix': ['success', True]}
-
-
-@pytest.mark.parametrize('kind', ['disable', 'enable', 'uninstall'])
-def test_a_disable_enable_or_uninstall_that_succeeded_asks_for_a_restart(kind):
+@pytest.mark.parametrize('kind', ['disable', 'enable', 'uninstall', 'fix'])
+def test_a_disable_enable_uninstall_or_fix_is_reserved(kind):
     data = run(ON_DISK + f'''
 url = origin('zz-pack')
 subprocess.run(['git', 'clone', '-q', url, str(nodes / ('.disabled/zz-pack' if {kind!r} == 'enable' else 'zz-pack'))], check=True)
 reload()
 task = {{'disable': ('disable', ('row', 'zz-pack', True)), 'uninstall': ('uninstall', ('row', 'zz-pack', True)),
-         'enable': install('row', 'zz-pack')}}[{kind!r}]
-emit({{'ended': ended(task), 'on disk': under('zz-pack')}})
+         'enable': install('row', 'zz-pack'), 'fix': ('fix', ('row', 'zz-pack', 'unknown'))}}[{kind!r}]
+emit({{'ended': ended(task), 'on disk': under('zz-pack'), 'reserved': core.reserved_actions_view()}})
 ''')
-    assert data == {'ended': {'row': ['success', True]},
-                    'on disk': {'disable': ['.disabled/zz-pack'], 'enable': ['zz-pack'], 'uninstall': []}[kind]}
+    assert data == {'ended': {'row': 'success'},
+                    'on disk': ['.disabled/zz-pack'] if kind == 'enable' else ['zz-pack'],
+                    'reserved': {'zz-pack': {'kind': kind, 'version': 'unknown' if kind == 'enable' else None}}}
 
 
-def test_a_failed_disable_that_moved_nothing_asks_for_no_restart():
+def test_a_disable_whose_place_is_taken_is_refused():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(nodes / 'zz-pack')], check=True)
 (nodes / '.disabled/zz-pack').mkdir(parents=True)
 reload()
 emit({'ended': ended(('disable', ('row', 'zz-pack', True))), 'on disk': under('zz-pack')})
 ''')
-    assert data == {'ended': {'row': ["Failed to disable: 'zz-pack'", False]}, 'on disk': ['.disabled/zz-pack', 'zz-pack']}
+    assert data == {'ended': {'row': "Failed to disable: 'zz-pack'"}, 'on disk': ['.disabled/zz-pack', 'zz-pack']}
 
 
-half_done_move = pytest.mark.skipif(os.name == 'nt' or sys.platform == 'darwin' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
-                                    reason='needs a folder that a move copies and then cannot delete')
-
-
-@half_done_move
-def test_a_failed_enable_that_moved_a_folder_asks_for_a_restart():
+def test_a_fix_of_a_nodepack_that_is_not_installed_fails_and_reserves_nothing():
     data = run(ON_DISK + '''
-pack('comfyui-foo', 'comfyui-foo', version='1.0.1', tracking=True)
-nightly = pack('.disabled/comfyui-foo@nightly', git_url=FOO_URL)
-reload()
-nightly.chmod(0o555)  # its move out of .disabled is refused, and so is the deletion of its files after the copy
-# the child's tmp folder is not removed after the run: a folder left read-only would keep `rm -rf` of TMPDIR from emptying it
-try:
-    result = ended(('install', ('row', 'comfyui-foo@nightly', 'default', 'cache', False, FOO_URL)))
-finally:
-    for path in nodes.rglob('*'):
-        if path.is_dir():
-            path.chmod(0o755)
-emit({'ended': result, 'on disk': under('comfyui-foo')})
+emit({'ended': ended(('fix', ('fix', 'zz-fix', 'unknown'))), 'reserved': core.reserved_actions_view()})
 ''')
-    assert data['ended']['row'][1] is True
-    assert data['ended']['row'][0] != 'success'
-    assert data['on disk'] == ['.disabled/comfyui-foo@1_0_1', '.disabled/comfyui-foo@nightly', 'comfyui-foo']
+    assert data == {'ended': {'fix': "An error occurred while fixing 'zz-fix@unknown'."}, 'reserved': {}}
 
 
-@half_done_move
-def test_a_failed_enable_that_left_the_folder_in_both_places_asks_for_a_restart():
-    data = run(ON_DISK + '''
-disabled = nodes / '.disabled/zz-pack'
-subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(disabled)], check=True)
-reload()
-for folder in [disabled, *disabled.rglob('*')]:
-    if folder.is_dir():
-        folder.chmod(0o555)  # its move out of .disabled is refused, and after the copy none of its files can be deleted
-# the copy has the modes of its source: both are put back, for the reason above
-try:
-    result = ended(install('row', 'zz-pack'))
-finally:
-    for path in nodes.rglob('*'):
-        if path.is_dir():
-            path.chmod(0o755)
-emit({'ended': result, 'on disk': under('zz-pack')})
-''')
-    assert data['ended']['row'][1] is True
-    assert data['ended']['row'][0] != 'success'
-    assert data['on disk'] == ['.disabled/zz-pack', 'zz-pack']
-
-
-def test_a_failed_fix_asks_for_a_restart():
-    data = run(ON_DISK + '''
-subprocess.run(['git', 'clone', '-q', origin('zz-fix'), str(nodes / 'zz-fix')], check=True)
-reload()
-manager.execute_install_script = Mock(return_value=False)
-emit(ended(('fix', ('fix', 'zz-fix', 'unknown'))))
-''')
-    assert data == {'fix': ["An error occurred while fixing 'zz-fix@unknown'.", True]}
-
-
-def test_a_failed_uninstall_that_deleted_nothing_asks_for_a_restart():
+def test_an_install_of_a_nodepack_that_is_already_installed_reserves_nothing():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(nodes / 'zz-pack')], check=True)
 reload()
-
-def locked(path):
-    raise PermissionError(13, 'Permission denied', path)
-
-core.rmtree = locked
-emit({'ended': ended(('uninstall', ('row', 'zz-pack', True))), 'there': (nodes / 'zz-pack/__init__.py').exists()})
+emit({'ended': ended(install('row', 'zz-pack')), 'reserved': core.reserved_actions_view()})
 ''')
-    assert data == {'ended': {'row': ["An error occurred while uninstalling 'zz-pack'.", True]}, 'there': True}
-
-
-def test_a_failed_update_that_changed_nothing_asks_for_a_restart():
-    data = run(ON_DISK + '''
-subprocess.run(['git', 'clone', '-q', origin('zz-local'), str(nodes / 'zz-local')], check=True)
-subprocess.run(['git', 'checkout', '-q', '-b', 'zz-local-work'], cwd=nodes / 'zz-local', check=True)
-reload()
-before = core.git_utils.get_commit_hash(str(nodes / 'zz-local'))
-emit({'ended': ended(('update', ('row', 'zz-local', 'unknown'))), 'same': core.git_utils.get_commit_hash(str(nodes / 'zz-local')) == before})
-''')
-    assert data == {'ended': {'row': ['Not updatable branch: zz-local-work', True]}, 'same': True}
-
-
-def test_an_install_of_a_nodepack_that_is_already_installed_asks_for_a_restart_as_before():
-    data = run(ON_DISK + '''
-subprocess.run(['git', 'clone', '-q', origin('zz-pack'), str(nodes / 'zz-pack')], check=True)
-reload()
-emit(ended(install('row', 'zz-pack')))
-''')
-    assert data == {'row': ['success', True]}
+    assert data == {'ended': {'row': 'skip'}, 'reserved': {}}
 
 
 FAILURES = '''
@@ -700,23 +558,9 @@ emit(results(('install-model', ('a-model', {{'name': 'a', 'type': 'TAESD', 'url'
     assert data == {'a-model': reason}
 
 
-@pytest.mark.parametrize('stable, repository, reason', [
-    (True, True, 'No version tag of ComfyUI was found'),
-    (False, False, 'Not a git repository'),
-], ids=['stable-without-a-tag', 'nightly-not-a-clone'])
-def test_an_update_of_comfyui_that_fails_has_the_reason_as_its_result(stable, repository, reason):
-    data = run(ON_DISK + FAILURES + f'''
-if {repository}:
-    subprocess.run(['git', 'init', '-q', '-b', 'master'], cwd=comfyui, check=True)
-    subprocess.run(['git', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'], cwd=comfyui, check=True)
-emit(results(('update-comfyui', ('comfyui', {stable}))))
-''')
-    assert data == {'comfyui': reason}
-
-
-def test_an_update_of_comfyui_that_fails_without_a_word_points_to_the_terminal_log():
+def test_an_update_of_comfyui_whose_check_fails_without_a_word_points_to_the_terminal_log():
     data = run(ON_DISK + FAILURES + '''
-core.update_path = Mock(side_effect=TimeoutError())
+core.check_update_comfyui = Mock(side_effect=TimeoutError())
 emit(results(('update-comfyui', ('comfyui', False))))
 ''')
     assert data == {'comfyui': 'The terminal log has the reason.'}

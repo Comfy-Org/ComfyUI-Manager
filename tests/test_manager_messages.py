@@ -59,7 +59,7 @@ def restart_and_confirm(page, box):
 
 
 @pytest.mark.parametrize("install, title, body", [
-    (lambda page: install_by_git_url(page, URL), "Nodepack installed", (GIT_URL, {"url": URL})),
+    (lambda page: install_by_git_url(page, URL), "Install scheduled", (GIT_URL, {"url": URL})),
     (lambda page: install_pip(page, "verify-package"), "Pip packages scheduled", (PIP, {"packages": "verify-package"})),
 ], ids=["git-url", "pip"])
 def test_an_install_that_needs_a_restart_asks_for_it_beside_its_buttons(page, install, title, body):
@@ -85,7 +85,7 @@ def test_an_install_that_needs_a_restart_asks_for_it_beside_its_buttons(page, in
 
 
 @pytest.mark.parametrize("install, typed, title", [
-    (install_by_git_url, "https://example.test/someone/<b>pack</b>\"'", "Nodepack installed"),
+    (install_by_git_url, "https://example.test/someone/<b>pack</b>\"'", "Install scheduled"),
     (install_pip, "<b>pack</b> & \"x\" 'y'", "Invalid package list"),
 ], ids=["git-url", "pip"])
 def test_what_was_typed_shows_apart_as_typed(page, install, typed, title):
@@ -270,9 +270,14 @@ USAGE = MANAGER_MENU + """
     const { NodeUsageAnalyzer } = await mod('node-usage-analyzer.js');
     const analyzer = NodeUsageAnalyzer.instance = new NodeUsageAnalyzer(app, null);
     analyzer.show();
-    await until(() => analyzer.modelList?.length);
-    await analyzer.installModels([analyzer.modelList[0]], document.createElement('button'));
+    await until(() => document.querySelector('.nu-manager-grid button[mode="uninstall"]'));
+    document.querySelector('.nu-manager-grid button[mode="uninstall"]').click();
 """
+RESERVED_ROW = NODE_LIST % "NORMAL" + """
+    await until(() => document.querySelector('.cn-manager-grid button[mode="cancel"]'));
+    document.querySelector('.cn-manager-grid button[mode="cancel"]').click();
+"""
+RESERVED = {"kind": "uninstall", "version": None}
 SNAPSHOTS = """
     const { SnapshotManager } = await mod('snapshot.js');
     SnapshotManager.instance = new SnapshotManager(app, null);
@@ -290,22 +295,23 @@ SAVE = SNAPSHOTS % (".snapshot-footer button", ".snapshot-footer button")
 REFUSED = {"status": 400, "text": "Invalid target", "contentType": "text/plain"}
 CLONE_FAILED = "fatal: could not read Username for 'https://example.test': No such device or address"
 CHECK_THE_ADDRESS = "If git asks for a login, check the address: the repository does not exist or is private."
+ALREADY_THERE = "Already exists: '/custom_nodes/pack'"
 DOWNLOAD_FAILED = "[Errno 13] Permission denied: '/models/vae_approx/a.pth'"
 
 
 MESSAGES = [
     Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), "an extension asks for a disabled nodepack; the user agrees to enable it",
-            TRY_INSTALL, "progress", "Enabling nodepack", ("Enabling 'Other Pack'. ComfyUI restarts when it is done.",),
+            TRY_INSTALL, "progress", "Enabling nodepack", ("Scheduling the enable of 'Other Pack'. ComfyUI restarts to carry it out.",),
             answers={"/customnode/getlist": {"status": 500}}),
     Message("enable-failed", ("cm-api.js", '{ kind: "error", title: "Nodepack not enabled"'), "the same, and the node list cannot be read",
             TRY_INSTALL, "error", "Nodepack not enabled", ("Other Pack", "The nodepack list could not be read: HTTP 500"),
             answers={"/customnode/getlist": {"status": 500}}),
-    Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), "the same, and the queue enables the nodepack",
+    Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), "the same, and the queue reserves its enable",
             QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL,
-            "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
+            "progress", "Restarting ComfyUI", ("ComfyUI enables 'Other Pack' as it starts. This page reconnects when ComfyUI is back.",),
             answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
     Message("update-all", ("comfyui-manager.js", '{ kind, title: "Update All"'), "Update All of the menu ends",
-            UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
+            UPDATE_ALL, "done", "Update All", ("Update scheduled", "ComfyUI-TechsToolz"), restart=True,
             answers={route: {"json": answer} for route, answer in ANSWERS.items()}),
     Message("outdated", ("common.js", '{ kind: "error", title: "ComfyUI is outdated"'), "Install PIP packages on a ComfyUI too old for the Manager",
             "const { install_pip } = await mod('common.js'); await install_pip('verify-package');",
@@ -328,17 +334,22 @@ MESSAGES = [
     Message("git-url-invalid", ("common.js", '{ kind: "error", title: "Invalid Git URL"'), "Install via Git URL with an address that is not one",
             "const { install_via_git_url } = await mod('common.js'); await install_via_git_url('not an address');",
             "error", "Invalid Git URL", ("Enter the address of a Git repository", "not an address")),
-    Message("git-url-wait", ("common.js", '{ kind: "progress", title: "Installing nodepack"'), "Install via Git URL, while the server installs",
+    Message("git-url-wait", ("common.js", '{ kind: "progress", title: "Scheduling install"'), "Install via Git URL, while the server checks it",
             f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
-            "progress", "Installing nodepack", ("Cloning the repository.", URL)),
-    Message("git-url-installed", ("common.js", '{ kind: "done", title: "Nodepack installed"'), "Install via Git URL",
+            "progress", "Scheduling install", ("Checking the address before the install is scheduled.", URL)),
+    Message("git-url-scheduled", ("common.js", '{ kind: "done", title: "Install scheduled"'), "Install via Git URL",
             f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
-            "done", "Nodepack installed", ("The nodepack was installed from its Git URL.", URL), restart=True),
+            "done", "Install scheduled", ("The nodepack is installed from its Git URL when ComfyUI starts again.", URL), restart=True),
     Message("git-url-failed", ("common.js", '{ kind: "error", title: "Nodepack not installed"'), "Install via Git URL, and the server fails",
             f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
-            "error", "Nodepack not installed", (URL, CLONE_FAILED, CHECK_THE_ADDRESS),
-            answers={GIT_URL: {"status": 400, "text": CLONE_FAILED, **PLAIN_TEXT}}),
-    Message("git-url-already", ("common.js", '{ kind: "info", title: "Nodepack already installed"'), "Install via Git URL of a nodepack that is installed",
+            "error", "Nodepack not installed", (URL, ALREADY_THERE),
+            answers={GIT_URL: {"status": 400, "text": ALREADY_THERE, **PLAIN_TEXT}}),
+    Message("git-url-canceled", ("common.js", '{ kind: "info", title: "Nodepack already installed", text: `The nodepack is already installed. Its'),
+            "Install via Git URL of a nodepack that is installed and whose uninstall is scheduled",
+            f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
+            "info", "Nodepack already installed", ("The nodepack is already installed. Its scheduled uninstall was canceled.", URL),
+            answers={GIT_URL: {"json": {"changed": True, "canceled": "uninstall"}}}),
+    Message("git-url-already", ("common.js", '{ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so'), "Install via Git URL of a nodepack that is installed",
             f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
             "info", "Nodepack already installed", ("The nodepack is already installed, so nothing was changed.", URL),
             answers={GIT_URL: {"json": {"changed": False}}}),
@@ -399,16 +410,21 @@ MESSAGES = [
             "'/manager/queue/install_model').body.ui_id]: %r}}})), 50);" % DOWNLOAD_FAILED + MODEL_LIST,
             "error", "Model not installed", ("Model A", DOWNLOAD_FAILED),
             answers={"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE}),
-    Message("usage-refused", ("node-usage-analyzer.js", '{ kind: refused ? "warning" : "error", title: "Model not installed"'),
-            "Install of the Node Usage Analyzer (no element calls it), and the server refuses the task",
-            USAGE, "error", "Model not installed", ("the clone failed",),
-            answers={**usage_list(), "/manager/queue/install_model": {"status": 400, "text": "the clone failed", **PLAIN_TEXT}}),
     Message("usage-failed", ("node-usage-analyzer.js", "{ kind: outcomeKind(failures.length, Object.keys(result).length)"),
-            "Install of the Node Usage Analyzer (no element calls it), and the task fails",
-            "window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() => api.dispatchEvent(new CustomEvent("
-            "'cm-queue-status', {detail: {status: 'done', model_result: {[requested.find((r) => r.path == "
-            "'/manager/queue/install_model').body.ui_id]: 'the download failed'}}})), 50);" + USAGE,
-            "error", "Model not installed", ("the download failed",), answers=usage_list()),
+            "Uninstall in the Node Usage Analyzer, and the task fails",
+            QUEUE_ENDS % "model_result: {}, nodepack_result: {[requested.find((r) => r.path == '/manager/queue/uninstall').body.ui_id]: 'the folder is in use'}"
+            + USAGE, "error", "Nodepack not uninstalled", ("pack-x", "the folder is in use"), answers=usage_list()),
+    Message("cancel-failed", ("common.js", '{ kind: "error", title: "Scheduled action not canceled"'), "Cancel of a reserved row, and the server fails",
+            RESERVED_ROW, "error", "Scheduled action not canceled", ("Pack X", "the file is in use"),
+            answers={**node_list(row_pack(state="enabled", version="1.0.0", cnr_latest="1.0.0", reserved=RESERVED)), "/manager/reserved": {"json": {"reserved": {"pack-x": RESERVED}, "last_result": {}, "last_applied_at": None}},
+                     "/manager/reserved/cancel": {"status": 500, "text": "the file is in use", **PLAIN_TEXT}}),
+    Message("reserved-failed", ("common.js", "{ kind: outcomeKind(failed.length, Object.keys(last_result).length)"), "the first page after a start whose reserved action failed",
+            "const { getReserved, announceReserved } = await mod('common.js'); announceReserved(await getReserved());",
+            "warning", "Scheduled action failed", ("These failed when ComfyUI last started.", "Pack X", "The scheduled install failed: " + CLONE_FAILED, CHECK_THE_ADDRESS),
+            answers={**node_list(row_pack(version="1.0.0")),
+                     "/manager/reserved": {"json": {"reserved": {}, "last_applied_at": "2026-12-11T00:00:00+00:00",
+                                                    "last_result": {"pack-x": {"kind": "install", "status": "error", "msg": CLONE_FAILED, "git_url": True},
+                                                                    "/comfyui": {"kind": "update-comfyui", "status": "success", "msg": ""}}}}}),
     Message("restore-refused", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: await'),
             "Restore of a snapshot, and the server refuses it", RESTORE, "error", "Snapshot not restored", (SNAPSHOT, "Invalid target"),
             answers={**SNAPSHOT_LIST, "/snapshot/restore": REFUSED}),

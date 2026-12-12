@@ -109,7 +109,7 @@ print(json.dumps({{'ok': result.result, 'queries': get.call_count,
     assert data == {'ok': False, 'queries': 1, 'downloads': 0}
 
 
-@pytest.mark.parametrize('operation', ['install', 'lazy', 'instant'])
+@pytest.mark.parametrize('operation', ['install', 'switch'])
 @pytest.mark.parametrize('return_postinstall', [False, True])
 def test_direct_cnr_execution_and_postinstall(operation, return_postinstall):
     data = run(f'''
@@ -122,35 +122,27 @@ if operation != 'install':
     (installed / '__init__.py').write_text('original')
     (installed / '.tracking').write_text('__init__.py')
     manager.active_nodes['fixture'] = ('1.0.0', str(installed))
-manager.reserve_cnr_switch = Mock(return_value=True)
 if operation == 'install':
-    result = manager.cnr_install('fixture', instant_execution=True,
-                                 no_deps=True, return_postinstall=return_postinstall)
+    result = manager.cnr_install('fixture', no_deps=True, return_postinstall=return_postinstall)
 else:
-    result = manager.cnr_switch_version('fixture', instant_execution=operation == 'instant',
-                                        no_deps=True, return_postinstall=return_postinstall)
+    result = manager.cnr_switch_version('fixture', no_deps=True, return_postinstall=return_postinstall)
 assert result.result, result.msg
-assert result.target == ('2.0.0' if operation == 'instant' else None)
-effect = manager.reserve_cnr_switch if operation == 'lazy' else manager.execute_install_script
+assert result.target == ('2.0.0' if operation == 'switch' else None)
+effect = manager.execute_install_script
 before = effect.call_count
 if return_postinstall:
     assert result.postinstall()
-if operation == 'lazy':
-    assert effect.call_args.args[1] == 'https://example.invalid/fixture.zip'
-    assert effect.call_args.args[-2:] == (True, 'NodeVersionStatusActive')
-else:
-    assert effect.call_args.kwargs == {{'instant_execution': True, 'no_deps': True}}
+assert effect.call_args.kwargs == {{'no_deps': True}}
 print(json.dumps({{'queries': get.call_count,
     'downloads': core.manager_downloader.download_url.call_count,
     'before': before, 'after': effect.call_count,
     'content': (installed / '__init__.py').read_text()}}))
 ''')
-    assert data == {'queries': 1, 'downloads': int(operation != 'lazy'),
-                    'before': int(not return_postinstall), 'after': 1,
-                    'content': 'original' if operation == 'lazy' else 'VERSION = "2.0.0"'}
+    assert data == {'queries': 1, 'downloads': 1,
+                    'before': int(not return_postinstall), 'after': 1, 'content': 'VERSION = "2.0.0"'}
 
 
-@pytest.mark.parametrize('operation', ['install', 'reinstall', 'lazy', 'instant', 'snapshot'])
+@pytest.mark.parametrize('operation', ['install', 'reinstall', 'switch', 'snapshot'])
 def test_denial_preserves_installed_version(operation):
     data = run(f'''
 installed = nodes / 'fixture'
@@ -158,7 +150,6 @@ installed.mkdir()
 (installed / '__init__.py').write_text('VERSION = "1.0.0"')
 (installed / '.tracking').write_text('__init__.py')
 manager.active_nodes['fixture'] = ('1.0.0', str(installed))
-manager.reserve_cnr_switch = Mock(return_value=True)
 operation = {operation!r}
 if operation == 'snapshot':
     manager.reload = AsyncMock()
@@ -168,8 +159,8 @@ if operation == 'snapshot':
     snapshot.write_text(json.dumps({{'cnr_custom_nodes': {{'fixture': '2.0.0'}},
         'git_custom_nodes': {{}}, 'file_custom_nodes': []}}))
     asyncio.run(core.restore_snapshot(str(snapshot)))
-elif operation in ('lazy', 'instant'):
-    result = manager.cnr_switch_version('fixture', '2.0.0', instant_execution=operation == 'instant')
+elif operation == 'switch':
+    result = manager.cnr_switch_version('fixture', '2.0.0')
     assert not result.result, result.msg
 elif operation == 'reinstall':
     result = asyncio.run(manager.reinstall_by_id('fixture', '2.0.0'))
@@ -178,10 +169,9 @@ else:
     result = asyncio.run(manager.install_by_id('fixture', '2.0.0'))
     assert not result.result, result.msg
 print(json.dumps({{'files': (installed / '__init__.py').read_text(),
-    'queries': get.call_count, 'downloads': core.manager_downloader.download_url.call_count,
-    'reservations': manager.reserve_cnr_switch.call_count}}))
+    'queries': get.call_count, 'downloads': core.manager_downloader.download_url.call_count}}))
 ''')
-    assert data == {'files': 'VERSION = "1.0.0"', 'queries': 1, 'downloads': 0, 'reservations': 0}
+    assert data == {'files': 'VERSION = "1.0.0"', 'queries': 1, 'downloads': 0}
 
 
 @pytest.mark.parametrize('listen,allowed', [
@@ -283,7 +273,7 @@ installed.mkdir(parents=True)
 (installed / '.tracking').write_text('__init__.py')
 manager.cnr_map['fixture'] = {{'id': 'fixture', 'latest_version': {{'version': '2.0.0'}}}}
 manager.cnr_inactive_nodes['fixture'] = {{{key!r}: str(installed)}}
-result = asyncio.run(manager.install_by_id('fixture', instant_execution=True))
+result = asyncio.run(manager.install_by_id('fixture'))
 f = nodes / 'fixture/__init__.py'
 print(json.dumps({{'ok': result.result, 'action': result.action, 'content': f.read_text() if f.exists() else None,
     'downloads': core.manager_downloader.download_url.call_count, 'queries': get.call_count}}))
@@ -297,7 +287,7 @@ import ast
 from aiohttp import web
 source = pathlib.Path(core.__file__).with_name('manager_server.py').read_text(encoding='utf-8')
 handler = [node for node in ast.parse(source).body
-           if isinstance(node, ast.AsyncFunctionDef) and node.name == '_queue_node_install']
+           if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in ('_queue_node_install', 'reservation_key', 'send_queue_status_of_one_task')]
 events = []
 namespace = {'core': core, 'web': web, 'logging': logging, 'os': os,
     '_reject_non_json_content_type': lambda request: None, 'is_allowed_security_level': lambda level: True,

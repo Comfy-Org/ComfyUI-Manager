@@ -13,7 +13,8 @@ INSTALL = "/manager/queue/install"
 START = "/manager/queue/start"
 TITLES = ["ZZ Alpha", "ZZ Beta", "ZZ Gamma"]
 FAILED = "Install(git-clone) error[2]: https://github.com/zz-example/zz-alpha / the clone failed"
-RESTART = "To apply the installed/updated/disabled/enabled nodepack, please restart ComfyUI. And refresh browser."
+RESTART = "The actions are scheduled. Restart ComfyUI to carry them out, then refresh the browser."
+RESERVED = "Install scheduled\nCancel"
 
 SCRIPTS = {
     "api.js": """
@@ -91,6 +92,7 @@ def page(browser):  # noqa: F811
             '/manager/queue/reset': '',
             '/manager/queue/install': '',
             '/manager/queue/start': '',
+            '/manager/reserved': {reserved: {}, last_result: {}, last_applied_at: null},
         };
         const {app} = await import('/scripts/app.js');
         const {setManagerInstance} = await import(new URL('common.js', module).href);
@@ -124,12 +126,22 @@ def end(page, results, restart_required):
                   "total_count": len(results), "done_count": len(results)})
 
 
-def finish(page, results, changed=()):
-    asks = {target: result == "success" or target in changed for target, result in results.items()}
+def finish(page, results, reserved=()):
+    page.evaluate("keys => server['/manager/reserved'].reserved = Object.fromEntries(keys.map(key => [key, {kind: 'install', version: '1.0.0'}]))",
+                  list(reserved))
     for done, target in enumerate(results):
         report(page, {"status": "in_progress", "target": target, "ui_target": "nodepack_manager",
-                      "restart_required": asks[target], "total_count": len(results), "done_count": done})
-    end(page, results, any(asks.values()))
+                      "restart_required": bool(reserved), "total_count": len(results), "done_count": done})
+    end(page, results, bool(reserved))
+    settle(page)
+
+
+def settle(page):
+    page.evaluate("async () => { for(let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve)); }")
+
+
+def key(title):
+    return title.lower().replace(" ", "-")
 
 
 def shown(page):
@@ -144,28 +156,31 @@ def shown(page):
             stop: document.querySelector('.cn-manager-stop').checkVisibility(),
             restart: document.querySelector('.cn-manager-restart').checkVisibility(),
             message: document.querySelector('.cn-manager-message').textContent,
+            reserved: document.querySelector('.cn-manager-reserved').textContent,
         };
     }""")
 
 
 def show_the_list_again(page, titles=TITLES):
     page.evaluate("""async ({module, packs}) => {
-        server['/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, pack]));
+        const reserved = server['/manager/reserved'].reserved;
+        server['/customnode/getlist'].node_packs = Object.fromEntries(packs.map(pack => [pack.id, reserved[pack.id] ? {...pack, reserved: reserved[pack.id]} : pack]));
         const {CustomNodesManager} = await import(module);
         CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
     }""", {"module": EXTENSION + "custom-nodes-manager.js", "packs": [pack(title) for title in titles]})
     page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '%d nodepacks'" % len(titles))
+    settle(page)
 
 
-@pytest.mark.parametrize("result, row, restart", [("success", "Restart Required", True), ("skip", "Install", False),
+@pytest.mark.parametrize("result, row, restart", [("success", RESERVED, True), ("skip", "Install", False),
                                                   (FAILED, "Install", False)], ids=["success", "skip", "failed"])
-def test_a_row_asks_for_a_restart_only_when_its_task_succeeded(page, result, row, restart):
+def test_a_row_shows_its_reservation_only_when_its_task_reserved_one(page, result, row, restart):
     targets = install_all(page)
 
-    finish(page, dict.fromkeys(targets, result))
+    finish(page, dict.fromkeys(targets, result), reserved=[key(title) for title in TITLES] if result == "success" else ())
 
     data = shown(page)
-    assert {key: data[key] for key in ("rows", "stop", "restart")} == {
+    assert {name: data[name] for name in ("rows", "stop", "restart")} == {
         "rows": [[title, row, False] for title in TITLES], "stop": False, "restart": restart}
     assert page.errors == []
 
@@ -177,78 +192,91 @@ def test_a_batch_whose_every_task_failed_shows_the_errors_and_asks_for_no_restar
 
     assert shown(page)["message"] == (FAILED + "\n") * len(TITLES)
     assert shown(page)["restart"] is False
+    assert shown(page)["reserved"] == ""
     assert page.errors == []
 
 
-def test_a_batch_with_one_success_asks_for_a_restart_for_that_row_only(page):
+def test_a_batch_with_one_success_shows_the_reservation_of_that_row_only(page):
     targets = install_all(page)
 
-    finish(page, {targets[0]: FAILED, targets[1]: "success", targets[2]: FAILED})
+    finish(page, {targets[0]: FAILED, targets[1]: "success", targets[2]: FAILED}, reserved=[key(TITLES[1])])
 
-    assert shown(page) == {"rows": [[TITLES[0], "Install", False], [TITLES[1], "Restart Required", False],
-                                    [TITLES[2], "Install", False]], "stop": False, "restart": True, "message": RESTART}
+    assert shown(page) == {"rows": [[TITLES[0], "Install", False], [TITLES[1], RESERVED, False],
+                                    [TITLES[2], "Install", False]], "stop": False, "restart": True,
+                           "message": (FAILED + "\n") * 2, "reserved": RESTART}
     assert page.errors == []
 
 
-def test_the_rows_of_the_tasks_that_succeeded_keep_their_mark_when_the_list_is_shown_again(page):
+def test_the_reservations_are_shown_again_when_the_list_is_shown_again(page):
     targets = install_all(page)
-    finish(page, {targets[0]: FAILED, targets[1]: "success", targets[2]: "skip"})
+    finish(page, {targets[0]: FAILED, targets[1]: "success", targets[2]: "skip"}, reserved=[key(TITLES[1])])
 
     show_the_list_again(page)
 
-    assert shown(page)["rows"] == [[TITLES[0], "Install", False], [TITLES[1], "Restart Required", False],
+    assert shown(page)["rows"] == [[TITLES[0], "Install", False], [TITLES[1], RESERVED, False],
                                    [TITLES[2], "Install", False]]
-    assert page.errors == []
+    assert shown(page)["restart"] is True
 
 
-def test_a_task_that_ended_while_its_row_was_not_listed_has_its_mark_when_the_row_is_listed_again(page):
+def test_a_task_that_ended_while_its_row_was_not_listed_shows_its_reservation_when_the_row_is_listed_again(page):
     targets = install_all(page)
     show_the_list_again(page, TITLES[1:])
-    finish(page, dict.fromkeys(targets, "success"))
+    finish(page, dict.fromkeys(targets, "success"), reserved=[key(title) for title in TITLES])
 
     show_the_list_again(page)
 
-    assert shown(page)["rows"] == [[title, "Restart Required", False] for title in TITLES]
+    assert shown(page)["rows"] == [[title, RESERVED, False] for title in TITLES]
     assert page.errors == []
 
 
-def test_a_failed_task_that_changed_its_nodepack_asks_for_a_restart(page):
+def test_the_end_of_the_queue_shows_the_reservations_when_the_reports_of_its_tasks_did_not_arrive(page):
     targets = install_all(page)
-
-    finish(page, {targets[0]: FAILED, targets[1]: FAILED, targets[2]: FAILED}, changed=targets[:1])
-
-    assert shown(page) == {"rows": [[TITLES[0], "Restart Required", False], [TITLES[1], "Install", False],
-                                    [TITLES[2], "Install", False]], "stop": False, "restart": True, "message": RESTART}
-    assert page.errors == []
-
-
-def test_the_end_of_the_queue_asks_for_a_restart_when_the_reports_of_its_tasks_did_not_arrive(page):
-    targets = install_all(page)
+    page.evaluate("keys => server['/manager/reserved'].reserved = Object.fromEntries(keys.map(key => [key, {kind: 'install', version: '1.0.0'}]))",
+                  [key(title) for title in TITLES])
 
     end(page, dict.fromkeys(targets, "success"), restart_required=True)
+    settle(page)
 
     data = shown(page)
-    assert (data["stop"], data["restart"], data["message"]) == (False, True, RESTART)
+    assert (data["rows"], data["stop"], data["restart"], data["message"], data["reserved"]) == (
+        [[title, RESERVED, False] for title in TITLES], False, True, "", RESTART)
     assert page.errors == []
 
 
-def test_the_end_of_the_queue_asks_for_a_restart_when_the_list_was_loaded_again_while_it_ran(page):
+def test_the_end_of_the_queue_shows_the_reservations_when_the_list_was_loaded_again_while_it_ran(page):
     targets = install_all(page)
     show_the_list_again(page)
 
-    finish(page, dict.fromkeys(targets, "success"))
+    finish(page, dict.fromkeys(targets, "success"), reserved=[key(title) for title in TITLES])
 
-    assert shown(page) == {"rows": [[title, "Restart Required", False] for title in TITLES], "stop": False, "restart": True,
-                           "message": RESTART}
+    assert shown(page) == {"rows": [[title, RESERVED, False] for title in TITLES], "stop": False, "restart": True,
+                           "message": "", "reserved": RESTART}
     assert page.errors == []
 
 
-def test_a_task_of_a_row_that_is_not_in_the_list_still_asks_for_a_restart_at_the_end(page):
+def test_a_reservation_of_a_nodepack_that_is_not_in_the_list_still_offers_the_restart(page):
     targets = install_all(page)
 
-    finish(page, {**dict.fromkeys(targets, FAILED), "a row that is not in the list": "success"})
+    finish(page, {**dict.fromkeys(targets, FAILED), "a row that is not in the list": "success"},
+           reserved=["a-nodepack-that-is-not-in-the-list"])
 
     data = shown(page)
     assert data["rows"] == [[title, "Install", False] for title in TITLES]
     assert data["restart"] is True
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("results, status", [(("success", "success", "success"), "3 actions scheduled"),
+                                             (("success", "skip", "skip"), "1 action scheduled")], ids=["three", "one"])
+def test_the_status_line_counts_the_actions_that_the_batch_scheduled(page, results, status):
+    targets = install_all(page)
+    page.evaluate("""() => {
+        const status = document.querySelector('.cn-manager-status');
+        window.statuses = [];
+        new MutationObserver((records) => statuses.push(...records.flatMap((record) => [...record.addedNodes].map((node) => node.textContent)))).observe(status, {childList: true});
+    }""")
+
+    finish(page, dict(zip(targets, results)), reserved=[key(title) for title, result in zip(TITLES, results) if result == "success"])
+
+    assert status in page.evaluate("statuses")
     assert page.errors == []

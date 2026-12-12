@@ -43,16 +43,18 @@ def load(security_level, loopback, described="v0.3.60"):
     core = {"re": re, "git": git, "comfy_path": "comfyui"}
     exec(functions("manager_core.py", CORE), core)
 
-    switched = []
+    reserved = []
     server = {
         "routes": web.RouteTableDef(), "web": web, "logging": logging, "sys": sys,
         "is_local_mode": loopback,
-        "core": SimpleNamespace(get_config=lambda: {"security_level": security_level},
-                                is_comfyui_downgrade=core["is_comfyui_downgrade"], switch_comfyui=switched.append),
+        "core": SimpleNamespace(get_config=lambda: {"security_level": security_level}, COMFYUI_KEY="/comfyui",
+                                is_comfyui_downgrade=core["is_comfyui_downgrade"],
+                                check_switch_comfyui=lambda version: SimpleNamespace(result=True, params={"version": version}),
+                                request_reserved_action=lambda key, outcome: reserved.append(outcome.params["version"])),
         "manager_migration": SimpleNamespace(has_system_user_api=lambda: True),
     }
     exec(functions("manager_server.py", SERVER), server)
-    return server["comfyui_switch_version"], switched
+    return server["comfyui_switch_version"], reserved
 
 
 def call(handler, body):
@@ -72,16 +74,16 @@ REFUSED = (403, {"error": "security_level"})
 @pytest.mark.parametrize("loopback", [True, False], ids=["loopback", "not loopback"])
 @pytest.mark.parametrize("security_level", LEVELS)
 def test_an_older_release_needs_normal_minus_on_loopback_and_weak_otherwise(security_level, loopback):
-    comfyui_switch_version, switched = load(security_level, loopback)
+    comfyui_switch_version, reserved = load(security_level, loopback)
 
     answer = call(comfyui_switch_version, {"ver": "v0.3.59"})
 
     if security_level == "weak" or loopback and security_level == "normal-":
         assert answer == (200, None)
-        assert switched == ["v0.3.59"]
+        assert reserved == ["v0.3.59"]
     else:
         assert answer == REFUSED
-        assert switched == []
+        assert reserved == []
 
 
 @pytest.mark.parametrize("loopback", [True, False], ids=["loopback", "not loopback"])
@@ -89,10 +91,10 @@ def test_an_older_release_needs_normal_minus_on_loopback_and_weak_otherwise(secu
 @pytest.mark.parametrize("version", ["nightly", "v0.3.60", "v0.3.61", "v0.4.0", "v1.0.0"],
                          ids=["nightly", "the same release", "a newer patch", "a newer minor", "a newer major"])
 def test_an_update_is_not_held_to_a_level(version, security_level, loopback):
-    comfyui_switch_version, switched = load(security_level, loopback)
+    comfyui_switch_version, reserved = load(security_level, loopback)
 
     assert call(comfyui_switch_version, {"ver": version}) == (200, None)
-    assert switched == [version]
+    assert reserved == [version]
 
 
 @pytest.mark.parametrize("described, version, older", [
@@ -106,11 +108,11 @@ def test_an_update_is_not_held_to_a_level(version, security_level, loopback):
         "a two-digit minor is newer", "a one-digit minor is older", "a higher patch of a lower minor",
         "a lower major", "leading zeros", "a higher patch of an older minor"])
 def test_releases_are_compared_by_their_numbers(described, version, older):
-    comfyui_switch_version, switched = load("strong", True, described)
+    comfyui_switch_version, reserved = load("strong", True, described)
 
     answer = call(comfyui_switch_version, {"ver": version})
 
-    assert (answer, switched) == ((REFUSED, []) if older else ((200, None), [version]))
+    assert (answer, reserved) == ((REFUSED, []) if older else ((200, None), [version]))
 
 
 @pytest.mark.parametrize("version", [
@@ -120,65 +122,65 @@ def test_releases_are_compared_by_their_numbers(described, version, older):
         "a leading space", "a trailing space", "a full ref", "another name", "nightly in another case", "a trailing newline",
         "two lines", "a leading newline", "empty"])
 def test_what_is_not_a_release_tag_is_held_like_an_older_release(version):
-    comfyui_switch_version, switched = load("normal", True)
+    comfyui_switch_version, reserved = load("normal", True)
     assert call(comfyui_switch_version, {"ver": version}) == REFUSED
-    assert switched == []
+    assert reserved == []
 
-    comfyui_switch_version, switched = load("normal-", True)
+    comfyui_switch_version, reserved = load("normal-", True)
     assert call(comfyui_switch_version, {"ver": version}) == (200, None)
-    assert switched == [version]
+    assert reserved == [version]
 
 
 @pytest.mark.parametrize("described", [None, "", "latest", "latest-3-gabc1234", "0.3.60", "v0.3"],
                          ids=["no tag", "nothing", "another tag", "commits after another tag", "no v", "two numbers"])
 @pytest.mark.parametrize("version", ["v0.3.61", "v9.9.9"])
 def test_without_a_release_to_compare_with_every_release_is_held(described, version):
-    comfyui_switch_version, switched = load("normal", True, described)
+    comfyui_switch_version, reserved = load("normal", True, described)
     assert call(comfyui_switch_version, {"ver": version}) == REFUSED
-    assert switched == []
+    assert reserved == []
 
-    comfyui_switch_version, switched = load("weak", False, described)
+    comfyui_switch_version, reserved = load("weak", False, described)
     assert call(comfyui_switch_version, {"ver": version}) == (200, None)
-    assert switched == [version]
+    assert reserved == [version]
 
 
 @pytest.mark.parametrize("described", [None, "latest"], ids=["no tag", "another tag"])
 @pytest.mark.parametrize("security_level", LEVELS)
 def test_nightly_needs_no_release_to_compare_with(security_level, described):
-    comfyui_switch_version, switched = load(security_level, False, described)
+    comfyui_switch_version, reserved = load(security_level, False, described)
 
     assert call(comfyui_switch_version, {"ver": "nightly"}) == (200, None)
-    assert switched == ["nightly"]
+    assert reserved == ["nightly"]
 
 
 @pytest.mark.parametrize("version", [None, 1, 0.3, ["v0.3.61"], {"v": "0.3.61"}, True],
                          ids=["null", "an integer", "a number", "a list", "an object", "a boolean"])
 @pytest.mark.parametrize("security_level", LEVELS)
 def test_a_version_that_is_not_text_switches_nothing(security_level, version):
-    comfyui_switch_version, switched = load(security_level, True)
+    comfyui_switch_version, reserved = load(security_level, True)
 
     status, _ = call(comfyui_switch_version, {"ver": version})
 
     assert status == 400
-    assert switched == []
+    assert reserved == []
 
 
 @pytest.mark.parametrize("body", [{}, {"version": "v0.3.59"}], ids=["no fields", "another field"])
 @pytest.mark.parametrize("security_level", LEVELS)
 def test_a_request_without_a_version_does_nothing(security_level, body):
-    comfyui_switch_version, switched = load(security_level, False)
+    comfyui_switch_version, reserved = load(security_level, False)
 
     assert call(comfyui_switch_version, body) == (200, None)
-    assert switched == []
+    assert reserved == []
 
 
 @pytest.mark.parametrize("security_level", ["", "STRONG", "middle", "high"])
 def test_a_security_level_that_is_not_one_of_the_four_allows_no_older_release(security_level):
-    comfyui_switch_version, switched = load(security_level, True)
+    comfyui_switch_version, reserved = load(security_level, True)
 
     assert call(comfyui_switch_version, {"ver": "v0.3.59"}) == REFUSED
     assert call(comfyui_switch_version, {"ver": "v0.3.61"}) == (200, None)
-    assert switched == ["v0.3.61"]
+    assert reserved == ["v0.3.61"]
 
 
 @pytest.fixture

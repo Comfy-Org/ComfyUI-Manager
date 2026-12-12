@@ -1,0 +1,577 @@
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+from test_check_update_server import ON_DISK, run
+from test_uninstall_deferred_deletion import LOCKED, PUT_OFF, locked_by_permissions, restart
+
+APPLY = '''
+import io, typer
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+def reserved_file(*actions):
+    path = pathlib.Path(core.manager_startup_script_path) / 'reserved-actions.json'
+    path.write_text(json.dumps({'version': 1, 'actions': [{'key': key, 'kind': kind, 'params': params} for key, kind, params in actions]}))
+    return path
+
+def cm_cli_command(name, **namespace):
+    out = io.StringIO()
+    tree = ast.parse((pathlib.Path(manager_core.__file__).parent.parent / 'cm-cli.py').read_text(encoding='utf-8'))
+    found = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name
+             or isinstance(node, ast.Assign) and any(getattr(x, 'id', None) == 'APPLIED_LABELS' for x in node.targets)]
+    for node in found:
+        node.decorator_list = []
+    scope = {'typer': typer, 'List': List, 'Optional': Optional, 'datetime': datetime, 'timezone': timezone, 'asyncio': asyncio, 'traceback': __import__('traceback'), 'os': os, 'json': json, 'git': __import__('git'),
+             'core': core, 'unified_manager': manager, 'comfy_path': tmp,
+             'manager_util': SimpleNamespace(PIPFixer=lambda *args: SimpleNamespace(fix_broken=lambda: None), get_installed_packages=lambda: {}),
+             'cmd_ctx': SimpleNamespace(no_deps=False, channel='default', mode='cache', set_user_directory=lambda directory: None,
+                                        update_custom_nodes_dirs=lambda directories: None, set_channel_mode=lambda channel, mode: reload()),
+             'print': lambda *objects, **kwargs: core.print(*objects, file=out, **kwargs), **namespace}
+    exec(compile(ast.Module(found, []), 'cm-cli.py', 'exec'), scope)
+    return scope[name], lambda: [' '.join(line.split()) for line in out.getvalue().splitlines() if line.strip()]
+
+def apply(*actions):
+    command, lines = cm_cli_command('apply_reserved')
+    try:
+        command(str(reserved_file(*actions)), None, None, False)
+        code = 0
+    except typer.Exit as exit:
+        code = exit.exit_code
+    results = pathlib.Path(core.manager_files_path) / 'reserved-actions-result.json'
+    if not results.exists():
+        return {'lines': lines(), 'code': code, 'results': None}
+    applied = json.loads(results.read_text())
+    assert datetime.fromisoformat(applied['applied_at']).utcoffset() == timedelta(0), applied['applied_at']
+    return {'lines': lines(), 'code': code, 'results': applied['results']}
+
+def install_of(name, version, repo_url=None):
+    return (name, 'install', {'id': name, 'version': version, 'channel': 'default', 'mode': 'cache', 'repo_url': repo_url, 'skip_post_install': False})
+
+def reserved_scripts():
+    path = pathlib.Path(core.manager_startup_script_path) / 'install-scripts.txt'
+    return [ast.literal_eval(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+def scripts_run_at_once():
+    import cm_global
+    cm_global.pip_blacklist, cm_global.pip_downgrade_blacklist, cm_global.pip_overrides = set(), [], {}
+    del manager.execute_install_script
+    core.manager_util.PIPFixer = lambda *args: SimpleNamespace(fix_broken=lambda: None)
+    core.manager_util.get_installed_packages = lambda renew=False: {}
+    ran = []
+    core.manager_funcs.run_script = lambda cmd, cwd='.', env=None: ran.append(cmd[-1]) or 0
+    return ran
+
+def head(path):
+    return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=path, check=True, capture_output=True, text=True).stdout.strip()
+'''
+
+
+def apply(body):
+    return run(ON_DISK + APPLY + body)
+
+
+def done(key, kind):
+    return {key: {'kind': kind, 'status': 'success', 'msg': ''}}
+
+
+def test_an_install_of_an_unknown_nodepack_clones_it():
+    data = apply('''
+url = origin('zz-ok')
+emit({**apply(install_of('zz-ok', 'unknown', url)), 'on disk': on_disk()})
+''')
+    assert data == {'lines': ['1/1 [ INSTALLED ] zz-ok'], 'code': 0, 'results': done('zz-ok', 'install'), 'on disk': ['zz-ok']}
+
+
+def test_an_install_of_the_nightly_clones_the_repository_that_was_checked():
+    data = apply('''
+origin('ComfyUI-Foo')
+reload()
+emit({**apply(install_of('comfyui-foo', 'nightly', FOO_URL)), 'git': (nodes / 'comfyui-foo' / '.git').is_dir()})
+''')
+    assert data == {'lines': ['1/1 [ INSTALLED ] comfyui-foo'], 'code': 0, 'results': done('comfyui-foo', 'install'), 'git': True}
+
+
+def test_an_install_of_a_registry_version_downloads_it():
+    data = apply('''
+reload()
+registry_api()
+emit({**apply(install_of('comfyui-foo', '1.0.1')), 'installed': the_new_installation(nodes / 'comfyui-foo')})
+''')
+    assert data == {'lines': ['1/1 [ INSTALLED ] comfyui-foo'], 'code': 0, 'results': done('comfyui-foo', 'install'), 'installed': True}
+
+
+def test_the_flagged_policy_is_checked_again_when_the_start_installs():
+    data = apply('''
+reload()
+registry_api(status='NodeVersionStatusFlagged')
+emit({**apply(install_of('comfyui-foo', '1.0.1')), 'downloaded': core.manager_downloader.download_url.called, 'on disk': on_disk()})
+''')
+    assert data['code'] == 1
+    assert data['results']['comfyui-foo']['status'] == 'error'
+    assert data['results']['comfyui-foo']['msg'] == data['lines'][-1]
+    assert data['lines'][0] == "ERROR: An error occurred while carrying out the reserved install of 'comfyui-foo'."
+    assert [data['downloaded'], data['on disk']] == [False, []]
+
+
+def test_a_reinstall_replaces_the_folder():
+    data = apply('''
+folder = a_users_folder('comfyui-foo')
+reload()
+registry_api()
+emit({**apply(('comfyui-foo', 'reinstall', {'id': 'comfyui-foo', 'version': '1.0.1', 'channel': 'default', 'mode': 'cache', 'repo_url': None})),
+      'installed': the_new_installation(folder), 'settings': (folder / 'my_settings.json').exists()})
+''')
+    assert data == {'lines': ['1/1 [REINSTALLED] comfyui-foo'], 'code': 0, 'results': done('comfyui-foo', 'reinstall'),
+                    'installed': True, 'settings': False}
+
+
+@pytest.mark.parametrize('kind, before, after', [
+    ('uninstall', "pack('comfyui-foo', 'comfyui-foo', tracking=True)", []),
+    ('disable', "pack('comfyui-foo', 'comfyui-foo', tracking=True)", ['.disabled']),
+    ('enable', "pack('.disabled/comfyui-foo@1_0_0', 'comfyui-foo', version='1.0.0', tracking=True)", ['.disabled', 'comfyui-foo']),
+])
+def test_the_folder_of_the_nodepack_is_moved_or_deleted(kind, before, after):
+    params = {'id': 'comfyui-foo', 'version': '1.0.0'} if kind == 'enable' else {'id': 'comfyui-foo', 'is_unknown': False}
+    data = apply(f'''
+{before}
+reload()
+emit({{**apply(('comfyui-foo', {kind!r}, {params!r})), 'on disk': on_disk()}})
+''')
+    label = {'uninstall': '[UNINSTALLED]', 'disable': '[ DISABLED ]', 'enable': '[ ENABLED ]'}[kind]
+    assert data == {'lines': [f'1/1 {label} comfyui-foo'], 'code': 0, 'results': done('comfyui-foo', kind), 'on disk': after}
+
+
+def test_an_update_of_a_git_nodepack_pulls_it():
+    data = apply('''
+a_clone_one_commit_behind('zz-up')
+reload()
+behind = head(nodes / 'zz-up')
+emit({**apply(('zz-up', 'update', {'id': 'zz-up', 'version': 'unknown'})),
+      'moved': head(nodes / 'zz-up') != behind, 'at the remote': head(nodes / 'zz-up') == head(origins / 'zz-up')})
+''')
+    assert data == {'lines': ['1/1 [ UPDATED ] zz-up'], 'code': 0, 'results': done('zz-up', 'update'), 'moved': True, 'at the remote': True}
+
+
+def test_an_update_of_a_git_nodepack_with_nothing_new_is_a_skip():
+    data = apply('''
+url = origin('zz-up')
+subprocess.run(['git', 'clone', '-q', url, str(nodes / 'zz-up')], check=True)
+reload()
+emit(apply(('zz-up', 'update', {'id': 'zz-up', 'version': 'unknown'})))
+''')
+    assert data == {'lines': ['1/1 [ SKIPPED ]: zz-up => Up to date'], 'code': 0,
+                    'results': {'zz-up': {'kind': 'update', 'status': 'skip', 'msg': 'Up to date'}}}
+
+
+def test_an_update_of_a_registry_version_switches_it_at_once():
+    data = apply('''
+folder = pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)
+reload()
+registry_api()
+core.manager_downloader.basic_download_url = core.manager_downloader.download_url
+emit({**apply(('comfyui-foo', 'update', {'id': 'comfyui-foo', 'version': '1.0.0'})),
+      'installed': the_new_installation(folder), 'reserved scripts': reserved_scripts()})
+''')
+    assert data == {'lines': ['1/1 [ UPDATED ] comfyui-foo'], 'code': 0, 'results': done('comfyui-foo', 'update'),
+                    'installed': True, 'reserved scripts': []}
+
+
+NIGHTLY_FOO = "pack('comfyui-foo', 'comfyui-foo', git_url=FOO_URL)"
+REGISTRY_FOO = "pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)"
+UNKNOWN_BAR = "pack('ComfyUI-Bar', git_url=BAR_URL)"
+
+
+@pytest.mark.parametrize('key, version, setup', [
+    ('comfyui-foo', 'nightly', ''), ('comfyui-foo', '1.0.0', ''),
+    ('comfyui-foo', '1.0.0', NIGHTLY_FOO), ('comfyui-foo', 'nightly', REGISTRY_FOO),
+    ('comfyui-foo', 'unknown', REGISTRY_FOO), ('comfyui-foo', 'unknown', NIGHTLY_FOO),
+    ('ComfyUI-Bar', '1.0.0', UNKNOWN_BAR), ('ComfyUI-Bar', 'nightly', UNKNOWN_BAR),
+], ids=['nightly-nothing-enabled', 'registry-nothing-enabled',
+        'registry-nightly-enabled', 'nightly-registry-enabled',
+        'unknown-registry-enabled', 'unknown-nightly-enabled', 'registry-unknown-enabled', 'nightly-unknown-enabled'])
+def test_an_update_of_a_nodepack_that_is_not_enabled_as_asked_is_refused(key, version, setup):
+    data = apply(f'''
+{setup}
+reload()
+registry_api()
+before = on_disk()
+emit({{'check': (lambda outcome: ['Plan', outcome.params] if isinstance(outcome, core.Plan) else [outcome.result, outcome.msg])(manager.check_update({key!r}, {version!r})),
+       **apply(({key!r}, 'update', {{'id': {key!r}, 'version': {version!r}}})), 'unchanged': on_disk() == before}})
+''')
+    refusal = f'Update not available: {key}@{version}'
+    assert [data['check'], data['results'], data['unchanged']] == [
+        [False, refusal], {key: {'kind': 'update', 'status': 'error', 'msg': refusal}}, True]
+
+
+
+@pytest.mark.parametrize('key, version, setup', [('comfyui-foo', '1.0.0', REGISTRY_FOO), ('comfyui-foo', 'nightly', NIGHTLY_FOO),
+                                                  ('ComfyUI-Bar', 'unknown', UNKNOWN_BAR)], ids=['registry', 'nightly', 'unknown'])
+def test_an_update_of_an_enabled_nodepack_whose_folder_is_gone_is_not_available(key, version, setup):
+    data = apply(f'''
+{setup}
+reload()
+registry_api()
+__import__('shutil').rmtree(nodes / {key!r})
+outcome = manager.check_update({key!r})
+result = manager.unified_update({key!r})
+emit({{'check': [isinstance(outcome, core.Plan), outcome.msg if not isinstance(outcome, core.Plan) else None],
+       'answer': [result.action, result.result, result.msg], 'downloaded': core.manager_downloader.download_url.called, 'on disk': on_disk()}})
+''')
+    refusal = f'Update not available: {key}@{version}'
+    assert data == {'check': [False, refusal], 'answer': ['update', False, refusal], 'downloaded': False, 'on disk': []}
+
+
+def test_a_version_switch_of_an_enabled_nodepack_whose_folder_is_gone_is_refused():
+    data = apply(f'''
+{REGISTRY_FOO}
+reload()
+registry_api()
+core.manager_downloader.basic_download_url = core.manager_downloader.download_url
+__import__('shutil').rmtree(nodes / 'comfyui-foo')
+outcome = asyncio.run(manager.check_install('comfyui-foo', '1.0.1'))
+result = asyncio.run(manager.install_by_id('comfyui-foo', '1.0.1'))
+emit({{'check': [isinstance(outcome, core.Plan), outcome.msg if not isinstance(outcome, core.Plan) else None],
+       'answer': [result.action, result.result, result.msg], 'downloaded': core.manager_downloader.download_url.called, 'on disk': on_disk()}})
+''')
+    refusal = 'Specified active node not exists: comfyui-foo'
+    assert data == {'check': [False, refusal], 'answer': ['install', False, refusal], 'downloaded': False, 'on disk': []}
+
+
+SECOND_FOLDER = {
+    'uninstall': ("pack('comfyui-foo', 'comfyui-foo', tracking=True); in_the_second_folder('comfyui-foo')",
+                  {'id': 'comfyui-foo', 'is_unknown': False}, '[UNINSTALLED]', []),
+    'disable': ("pack('comfyui-foo', 'comfyui-foo', tracking=True); in_the_second_folder('comfyui-foo')",
+                {'id': 'comfyui-foo', 'is_unknown': False}, '[ DISABLED ]', ['.disabled', '.disabled/comfyui-foo@1_0_1']),
+    'enable': ("pack('.disabled/comfyui-foo@1_0_0', 'comfyui-foo', version='1.0.0', tracking=True); in_the_second_folder('.disabled')",
+               {'id': 'comfyui-foo', 'version': '1.0.0'}, '[ ENABLED ]', ['.disabled', 'comfyui-foo']),
+    'update': ("a_clone_one_commit_behind('zz-up'); in_the_second_folder('zz-up')", {'id': 'zz-up', 'version': 'unknown'}, '[ UPDATED ]', ['zz-up']),
+    'fix': ("pack('comfyui-foo', 'comfyui-foo', tracking=True); (nodes / 'comfyui-foo' / 'requirements.txt').write_text('a-requirement'); "
+            "in_the_second_folder('comfyui-foo')", {'id': 'comfyui-foo', 'version': '1.0.1'}, '[ FIXED ]', ['comfyui-foo']),
+}
+
+
+@pytest.mark.parametrize('kind', SECOND_FOLDER)
+def test_the_start_carries_out_an_action_on_a_nodepack_of_another_custom_nodes_folder(kind):
+    setup, params, label, after = SECOND_FOLDER[kind]
+    key = params['id']
+    data = apply(f'''
+second = pathlib.Path(tmp) / 'more_custom_nodes'
+second.mkdir()
+folder_paths = sys.modules['folder_paths']
+folder_paths.folder_names_and_paths = {{'custom_nodes': ([str(nodes), str(second)], set())}}
+folder_paths.get_folder_paths = lambda name: folder_paths.folder_names_and_paths[name][0]
+
+def in_the_second_folder(name):
+    __import__('shutil').move(str(nodes / name), str(second / name))
+
+{setup}
+reload()
+ran = scripts_run_at_once() if {kind!r} == 'fix' else None
+the_folders_of_the_server = folder_paths.get_folder_paths('custom_nodes')
+folder_paths.folder_names_and_paths = {{'custom_nodes': ([str(nodes)], set())}}
+cm_cli = ast.parse((pathlib.Path(core.__file__).parent.parent / 'cm-cli.py').read_text(encoding='utf-8'))
+method = next(node for cls in cm_cli.body if isinstance(cls, ast.ClassDef) for node in cls.body
+              if isinstance(node, ast.FunctionDef) and node.name == 'update_custom_nodes_dirs')
+scope = {{'os': os}}
+exec(compile(ast.Module([method], []), 'cm-cli.py', 'exec'), scope)
+command, lines = cm_cli_command('apply_reserved', cmd_ctx=SimpleNamespace(
+    no_deps=False, channel='default', mode='cache', set_user_directory=lambda directory: None,
+    update_custom_nodes_dirs=lambda directories: scope['update_custom_nodes_dirs'](None, directories),
+    set_channel_mode=lambda channel, mode: reload()))
+try:
+    command(str(reserved_file(({key!r}, {kind!r}, {params!r}))), None, the_folders_of_the_server, False)
+except typer.Exit:
+    pass
+emit({{'lines': lines(), 'in the second folder': sorted(path.relative_to(second).as_posix() for path in second.rglob('*')
+                                                       if path.parent in (second, second / '.disabled')), 'ran': ran}})
+''')
+    assert data == {'lines': [f'1/1 {label} {key}'], 'in the second folder': after, 'ran': ['a-requirement'] if kind == 'fix' else None}
+
+
+def test_a_fix_runs_the_install_script_at_once():
+    data = apply('''
+folder = pack('comfyui-foo', 'comfyui-foo', tracking=True)
+(folder / 'requirements.txt').write_text('a-requirement\\n')
+reload()
+ran = scripts_run_at_once()
+emit({**apply(('comfyui-foo', 'fix', {'id': 'comfyui-foo', 'version': '1.0.1'})), 'ran': ran, 'reserved scripts': reserved_scripts()})
+''')
+    assert data == {'lines': ['1/1 [ FIXED ] comfyui-foo'], 'code': 0, 'results': done('comfyui-foo', 'fix'),
+                    'ran': ['a-requirement'], 'reserved scripts': []}
+
+
+def test_an_install_by_git_url_clones_with_the_url_of_the_request():
+    data = apply('''
+url = origin('zz-url')
+emit({**apply(('zz-url', 'install', {'id': 'zz-url', 'version': 'unknown', 'url': url})), 'on disk': on_disk()})
+''')
+    assert data == {'lines': ['1/1 [ INSTALLED ] zz-url'], 'code': 0, 'results': {'zz-url': {**done('zz-url', 'install')['zz-url'], 'git_url': True}},
+                    'on disk': ['zz-url']}
+
+
+
+def test_an_install_by_the_git_url_of_a_registry_nodepack_whose_nightly_is_disabled_enables_the_nightly():
+    data = apply('''
+pack('.disabled/comfyui-foo@nightly', git_url=FOO_URL)
+reload()
+result = asyncio.run(core.gitclone_install(FOO_URL))
+emit({'answer': [result.action, result.result, result.msg], 'listing': listing(), 'enabled': manager.active_nodes['comfyui-foo'][0]})
+''')
+    assert data == {'answer': ['enable', True, None], 'listing': ['comfyui-foo'], 'enabled': 'nightly'}
+
+
+def test_the_results_file_tells_what_was_carried_out_before_the_start_broke_off():
+    data = apply('''
+pack('comfyui-foo', 'comfyui-foo', tracking=True)
+reload()
+
+def broken():
+    raise RuntimeError('pip is broken')
+
+command, lines = cm_cli_command('apply_reserved', manager_util=SimpleNamespace(PIPFixer=lambda *args: SimpleNamespace(fix_broken=broken),
+                                                                              get_installed_packages=lambda: {}))
+try:
+    command(str(reserved_file(('comfyui-foo', 'disable', {'id': 'comfyui-foo', 'is_unknown': False}))), None, None, False)
+    raised = None
+except RuntimeError as exc:
+    raised = str(exc)
+results = pathlib.Path(core.manager_files_path) / 'reserved-actions-result.json'
+emit({'raised': raised, 'results': json.loads(results.read_text())['results'] if results.exists() else None})
+''')
+    assert data == {'raised': 'pip is broken', 'results': done('comfyui-foo', 'disable')}
+
+
+def test_a_failed_action_does_not_stop_the_actions_after_it():
+    data = apply('''
+url = origin('zz-ok')
+pack('comfyui-foo', 'comfyui-foo', tracking=True)
+reload()
+emit(json.loads(json.dumps({**apply(install_of('zz-ok', 'unknown', url), install_of('zz-gone', 'unknown', listed('zz-gone')),
+                                    ('comfyui-foo', 'disable', {'id': 'comfyui-foo', 'is_unknown': False})),
+                            'on disk': on_disk(), 'disabled': sorted(x.name for x in (nodes / '.disabled').iterdir())}).replace(tmp, '<tmp>')))
+''')
+    assert data['code'] == 1
+    assert list(data['results']) == ['zz-ok', 'zz-gone', 'comfyui-foo']
+    assert [x['status'] for x in data['results'].values()] == ['success', 'error', 'success']
+    assert data['results']['zz-gone']['msg'] == "fatal: '<tmp>/origins/zz-gone' does not appear to be a git repository"
+    assert data['lines'][0] == '1/3 [ INSTALLED ] zz-ok'
+    assert "ERROR: An error occurred while carrying out the reserved install of 'zz-gone'." in data['lines']
+    assert data['lines'][-1] == '3/3 [ DISABLED ] comfyui-foo'
+    assert [data['on disk'], data['disabled']] == [['.disabled', 'zz-ok'], ['comfyui-foo@1_0_1']]
+
+
+def test_an_install_by_git_url_that_fails_at_the_start_has_what_git_said_and_is_marked_as_one_by_git_url():
+    data = apply('''
+results = apply(('zz-gone', 'install', {'id': 'zz-gone', 'version': 'unknown', 'url': 'https://github.com/example/zz-gone'}),
+                install_of('zz-also-gone', 'unknown', listed('zz-also-gone')))['results']
+emit(json.loads(json.dumps(results).replace(tmp, '<tmp>')))
+''')
+    assert data == {'zz-gone': {'kind': 'install', 'status': 'error', 'git_url': True,
+                                'msg': "fatal: '<tmp>/origins/zz-gone' does not appear to be a git repository"},
+                    'zz-also-gone': {'kind': 'install', 'status': 'error',
+                                     'msg': "fatal: '<tmp>/origins/zz-also-gone' does not appear to be a git repository"}}
+
+
+def test_the_results_file_tells_the_time_of_the_start_in_seconds_and_every_message_as_text():
+    data = apply('''
+url = origin('zz-ok')
+subprocess.run(['git', 'clone', '-q', origin('zz-tip'), str(nodes / 'zz-tip')], check=True)
+reload()
+apply(install_of('zz-ok', 'unknown', url), ('zz-tip', 'update', {'id': 'zz-tip', 'version': 'unknown'}),
+      ('comfyui-bar', 'enable', {'id': 7, 'version': '1.0.0'}))
+emit(json.loads((pathlib.Path(core.manager_files_path) / 'reserved-actions-result.json').read_text()))
+''')
+    assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00', data['applied_at']), data['applied_at']
+    assert {key: [x['status'], type(x['msg']).__name__] for key, x in data['results'].items()} == {
+        'zz-ok': ['success', 'str'], 'zz-tip': ['skip', 'str'], 'comfyui-bar': ['error', 'str']}
+    assert data['results']['zz-ok']['msg'] == ''
+
+
+def test_an_action_that_raises_is_an_error_of_its_nodepack_only():
+    data = apply('''
+pack('comfyui-foo', 'comfyui-foo', tracking=True)
+reload()
+emit(apply(('comfyui-bar', 'enable', {'id': 7, 'version': '1.0.0'}), ('comfyui-foo', 'disable', {'id': 'comfyui-foo', 'is_unknown': False})))
+''')
+    assert data['code'] == 1
+    assert data['results']['comfyui-bar'] == {'kind': 'enable', 'status': 'error', 'msg': "'int' object has no attribute 'lower'"}
+    assert data['results']['comfyui-foo']['status'] == 'success'
+
+
+def test_a_file_that_cannot_be_read_fails_with_its_reason():
+    data = apply('''
+command, lines = cm_cli_command('apply_reserved')
+path = pathlib.Path(tmp) / 'reserved-actions.json'
+path.write_text(json.dumps({'version': 2, 'actions': []}))
+try:
+    command(str(path), None, None, False)
+    code = 0
+except typer.Exit as exit:
+    code = exit.exit_code
+emit({'lines': lines(), 'code': code, 'path': str(path)})
+''')
+    assert data['code'] == 1
+    assert data['lines'] == [f"ERROR: The reserved actions in '{data['path']}' could not be read: unknown version of '{data['path']}': 2"]
+
+
+@locked_by_permissions
+def test_an_uninstall_that_is_put_off_is_an_error_and_its_deletion_is_left_to_the_same_start():
+    data = apply(LOCKED + '''
+folder = pack('comfyui-foo', 'comfyui-foo', tracking=True)
+reload()
+locked(folder)
+applied = apply(('comfyui-foo', 'uninstall', {'id': 'comfyui-foo', 'is_unknown': False}))
+folder.chmod(0o755)
+emit({**applied, 'reserved scripts': reserved_scripts(), 'folder': str(folder)})
+''')
+    assert data['code'] == 1
+    assert data['results'] == {'comfyui-foo': {'kind': 'uninstall', 'status': 'error', 'msg': PUT_OFF + data['folder']}}
+    assert data['reserved scripts'] == [['comfyui-foo', '#LAZY-DELETE-NODEPACK', data['folder']]]
+
+
+CLI = '''
+def cm_cli(name):
+    return cm_cli_function(name, {'asyncio': asyncio, 'sys': sys, 'core': core, 'unified_manager': manager, 'git_utils': core.git_utils,
+                                  'cmd_ctx': SimpleNamespace(no_deps=False, channel='default', mode='cache'),
+                                  'print': lambda *objects, **kwargs: None})
+'''
+
+
+def test_cm_cli_update_switches_a_registry_version_at_once():
+    data = apply(CLI + '''
+folder = pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)
+reload()
+registry_api()
+core.manager_downloader.basic_download_url = core.manager_downloader.download_url
+result = cm_cli('update_node')('comfyui-foo')
+emit({'installed': the_new_installation(folder), 'reserved scripts': reserved_scripts(), 'post update': result.postinstall()})
+''')
+    assert data == {'installed': True, 'reserved scripts': [], 'post update': True}
+
+
+@pytest.mark.parametrize('command, target', [
+    ("cm_cli('fix_node')('comfyui-foo')", "pack('comfyui-foo', 'comfyui-foo', tracking=True)"),
+    ("cm_cli('install_node')(url)", "url = origin('zz-url')"),
+], ids=['fix', 'install by git url'])
+def test_cm_cli_runs_the_install_script_at_once_also_on_windows(command, target):
+    data = apply(CLI + f'''
+{target}
+folder = nodes / ('comfyui-foo' if 'fix' in {command!r} else 'zz-url')
+reload()
+for place in [folder] if folder.exists() else [origins / 'zz-url']:
+    (place / 'requirements.txt').write_text('a-requirement\\n')
+    (place / 'install.py').write_text('')
+if not folder.exists():
+    subprocess.run(['git', 'add', '.'], cwd=origins / 'zz-url', check=True)
+    subprocess.run(['git', 'commit', '-q', '-m', 'requirements and install script'], cwd=origins / 'zz-url', check=True)
+ran = scripts_run_at_once()
+core.platform.system = lambda: 'Windows'
+{command}
+emit({{'ran': ran, 'reserved scripts': reserved_scripts()}})
+''')
+    assert data == {'ran': ['a-requirement', 'install.py'], 'reserved scripts': []}
+
+
+def test_cm_cli_clear_removes_the_reserved_actions():
+    data = apply('''
+ctx = type('Ctx', (), {name: cm_cli_function(name, {'os': os, 'core': core}, class_name='Ctx')
+                       for name in ('get_startup_scripts_path', 'get_restore_snapshot_path', 'get_reserved_actions_path')})
+path = reserved_file(('zz-ok', 'uninstall', {'id': 'zz-ok', 'is_unknown': True}))
+cm_cli_function('cancel', {'os': os, 'cmd_ctx': ctx})()
+emit(path.exists())
+''')
+    assert data is False
+
+
+def test_the_start_clones_a_git_url_with_a_user_part_and_no_printed_line_or_result_shows_it():
+    data = apply('''
+import contextlib
+origin('zz-url')
+said = io.StringIO()
+with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+    applied = apply(('zz-url', 'install', {'id': 'zz-url', 'version': 'unknown', 'url': 'https://someone:a-token@github.com/example/zz-url'}),
+                    ('zz-gone', 'install', {'id': 'zz-gone', 'version': 'unknown', 'url': 'https://someone:a-token@github.com/example/zz-gone'}))
+emit({**applied, 'said': said.getvalue(), 'results file': (pathlib.Path(core.manager_files_path) / 'reserved-actions-result.json').read_text(),
+      'on disk': on_disk()})
+''')
+    assert [x['status'] for x in data['results'].values()] == ['success', 'error']
+    assert data['on disk'] == ['zz-url']
+    assert 'a-token' not in '\n'.join(data['lines']) + data['said'] + data['results file']
+
+
+@locked_by_permissions
+def test_an_install_that_the_start_carries_out_survives_a_deletion_that_cm_cli_put_off(monkeypatch):
+    data = apply(LOCKED + '''
+folder = pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)
+reload()
+locked(folder)
+cm_cli_function('uninstall_node', {'unified_manager': manager, 'print': lambda *objects, **kwargs: None})('comfyui-foo')
+put_off = reserved()
+folder.chmod(0o755)
+registry_api()
+core.manager_downloader.basic_download_url = core.manager_downloader.download_url
+emit({**apply(install_of('comfyui-foo', '1.0.1')), 'put off': put_off, 'folder': str(folder), **restart_data()})
+''')
+    assert data['put off'] == [['comfyui-foo', '#LAZY-DELETE-NODEPACK', data['folder']]]
+    assert data['results'] == done('comfyui-foo', 'install')
+
+    assert restart(monkeypatch, data) == []
+    assert '1.0.1' in Path(data['folder'], 'pyproject.toml').read_text()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason="POSIX file modes")
+def test_the_reservation_file_and_the_results_file_can_be_read_only_by_their_owner():
+    data = apply('''
+os.umask(0o022)
+pack('comfyui-foo', 'comfyui-foo', tracking=True)
+reload()
+core.request_reserved_action('comfyui-foo', manager.check_disable('comfyui-foo', False))
+reservations = pathlib.Path(core.manager_startup_script_path) / core.RESERVED_ACTIONS_FILE
+mode_of_reservations = oct(reservations.stat().st_mode & 0o777)
+apply(('comfyui-foo', 'disable', {'id': 'comfyui-foo', 'is_unknown': False}))
+results = pathlib.Path(core.manager_files_path) / core.RESERVED_ACTIONS_RESULT_FILE
+emit([mode_of_reservations, oct(results.stat().st_mode & 0o777)])
+''')
+    assert data == ['0o600', '0o600']
+
+
+def test_a_results_file_that_cannot_be_written_whole_leaves_the_one_before():
+    data = apply('''
+results = pathlib.Path(core.manager_files_path) / 'reserved-actions-result.json'
+results.write_text('{"applied_at": "2026-12-09T10:00:00+00:00", "results": {}}')
+before = results.read_bytes()
+pack('comfyui-foo', 'comfyui-foo', tracking=True)
+reload()
+dump = json.dump
+
+def disk_full(obj, file, **kwargs):
+    file.write('{"applied_at": ')
+    raise OSError(28, 'No space left on device')
+
+json.dump = disk_full
+try:
+    apply(('comfyui-foo', 'disable', {'id': 'comfyui-foo', 'is_unknown': False}))
+    raised = None
+except OSError as exc:
+    raised = exc.strerror
+json.dump = dump
+emit({'raised': raised, 'kept': results.read_bytes() == before})
+''')
+    assert data == {'raised': 'No space left on device', 'kept': True}
+
+
+@pytest.mark.parametrize('skip_post_install, ran', [(True, []), (False, ['a-requirement'])], ids=['enable mode', 'install'])
+def test_an_install_runs_the_install_script_unless_it_was_asked_without(skip_post_install, ran):
+    data = apply(f'''
+url = origin('zz-ok')
+(origins / 'zz-ok' / 'requirements.txt').write_text('a-requirement\\n')
+subprocess.run(['git', 'add', '.'], cwd=origins / 'zz-ok', check=True)
+subprocess.run(['git', 'commit', '-q', '-m', 'requirements'], cwd=origins / 'zz-ok', check=True)
+ran = scripts_run_at_once()
+applied = apply(('zz-ok', 'install', {{'id': 'zz-ok', 'version': 'unknown', 'channel': 'default', 'mode': 'cache', 'repo_url': url, 'skip_post_install': {skip_post_install}}}))
+emit({{'status': applied['results']['zz-ok']['status'], 'ran': ran, 'on disk': on_disk()}})
+''')
+    assert data == {'status': 'success', 'ran': ran, 'on disk': ['zz-ok']}
