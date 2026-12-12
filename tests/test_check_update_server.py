@@ -390,7 +390,7 @@ def reports(*tasks):
         'task_worker', core=core, logging=logging, traceback=traceback, queue=queue, task_queue=task_queue,
         update_check_done=update_check_done, nodepack_result={}, model_result={}, tasks_in_progress=set(),
         task_worker_lock=threading.Lock(), os=os, folder_paths=SimpleNamespace(__file__=str(nodes.parent / 'folder_paths.py')),
-        get_model_path=lambda data: str(nodes.parent / data['filename']), download_url_with_agent=lambda url, path: False,
+        get_model_path=lambda data: str(nodes.parent / data['filename']), download_url_with_agent=Mock(side_effect=ConnectionRefusedError(111, 'Connection refused')),
         manager_util=SimpleNamespace(clear_pip_cache=lambda: None),
         PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
     asyncio.run(worker())
@@ -421,7 +421,7 @@ emit({'ended': ended(install('ok', 'zz-ok'), install('gone', 'zz-gone'), MODEL, 
 '''.replace('MODEL', repr(MODEL)))
     assert data == {'ended': {'ok': ['success', True],
                               'gone': [data['ended']['gone'][0], False],
-                              'a-model': ['Model installation error: https://example.invalid/a.safetensors', False],
+                              'a-model': ['[Errno 111] Connection refused', False],
                               'comfyui': ['skip', False]},
                     'on disk': ['zz-ok']}
     assert data['ended']['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
@@ -447,7 +447,7 @@ core.installed_pack_entries = Mock(side_effect=[list(core.installed_pack_entries
 emit(ended(install('gone', 'zz-gone'), MODEL))
 '''.replace('MODEL', repr(MODEL)))
     assert data == {'gone': [data['gone'][0], True],
-                    'a-model': ['Model installation error: https://example.invalid/a.safetensors', False]}
+                    'a-model': ['[Errno 111] Connection refused', False]}
     assert data['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
 
 
@@ -658,3 +658,65 @@ reload()
 emit(ended(install('row', 'zz-pack')))
 ''')
     assert data == {'row': ['success', True]}
+
+
+FAILURES = '''
+import manager_downloader
+os.environ['LC_ALL'] = 'C'
+comfyui = pathlib.Path(tmp) / 'ComfyUI'
+comfyui.mkdir()
+models = pathlib.Path(tmp) / 'models'
+models.mkdir(mode=0o500)
+
+def results(*tasks):
+    events = []
+    task_queue = queue.Queue()
+    for task in tasks:
+        task_queue.put(task)
+    worker = server_function(
+        'task_worker', core=core, logging=logging, traceback=traceback, queue=queue, task_queue=task_queue,
+        update_check_done=update_check_done, nodepack_result={}, model_result={}, tasks_in_progress=set(),
+        task_worker_lock=threading.Lock(), os=os, folder_paths=SimpleNamespace(__file__=str(comfyui / 'folder_paths.py')),
+        get_model_path=lambda data: str(models / 'vae_approx' / data['filename']), get_model_dir=lambda data, show_log: str(models / 'vae_approx'),
+        download_url=manager_downloader.download_url, download_url_with_agent=manager_downloader.download_url_with_agent,
+        manager_util=SimpleNamespace(clear_pip_cache=lambda: None),
+        PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    asyncio.run(worker())
+    return {key: value.replace(tmp, '<tmp>') for key, value in {**events[-1]['nodepack_result'], **events[-1]['model_result']}.items()}
+'''
+
+
+@pytest.mark.parametrize('by_agent, url, filename, reason', [
+    (False, 'https://github.com/example/models/raw/main/a.pth', 'a.pth', "[Errno 13] Permission denied: '<tmp>/models/vae_approx'"),
+    (True, 'http://127.0.0.1:9/a.pth', 'a.pth', '<urlopen error [Errno 111] Connection refused>'),
+    (True, 'file://' + __file__, 'a.zip', 'File is not a zip file'),
+], ids=['folder-not-writable', 'by-agent-refused', 'not-a-zip'])
+def test_a_model_that_is_not_installed_has_the_reason_in_its_result(by_agent, url, filename, reason):
+    data = run(FAILURES + f'''
+models.chmod(0o700 if {filename!r}.endswith('.zip') else 0o500)
+config['model_download_by_agent'] = {by_agent}
+emit(results(('install-model', ('a-model', {{'name': 'a', 'type': 'TAESD', 'url': {url!r}, 'filename': {filename!r}}}))))
+''')
+    assert data == {'a-model': reason}
+
+
+@pytest.mark.parametrize('stable, repository, reason', [
+    (True, True, 'No version tag of ComfyUI was found'),
+    (False, False, 'Not a git repository'),
+], ids=['stable-without-a-tag', 'nightly-not-a-clone'])
+def test_an_update_of_comfyui_that_fails_has_the_reason_as_its_result(stable, repository, reason):
+    data = run(ON_DISK + FAILURES + f'''
+if {repository}:
+    subprocess.run(['git', 'init', '-q', '-b', 'master'], cwd=comfyui, check=True)
+    subprocess.run(['git', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'], cwd=comfyui, check=True)
+emit(results(('update-comfyui', ('comfyui', {stable}))))
+''')
+    assert data == {'comfyui': reason}
+
+
+def test_an_update_of_comfyui_that_fails_without_a_word_points_to_the_terminal_log():
+    data = run(ON_DISK + FAILURES + '''
+core.update_path = Mock(side_effect=TimeoutError())
+emit(results(('update-comfyui', ('comfyui', False))))
+''')
+    assert data == {'comfyui': 'The terminal log has the reason.'}

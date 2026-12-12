@@ -375,10 +375,16 @@ export async function install_via_git_url(url) {
 	}
 
 	if(res.status == 200) {
-		show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+		if((await res.json().catch(() => null))?.changed === false) {
+			show_message({ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so nothing was changed.", detail: url });
+		}
+		else {
+			show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+		}
 	}
 	else {
-		show_message({ kind: "error", title: "Nodepack not installed", text: "The terminal log has the reason.", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }] });
+		show_message({ kind: "error", title: "Nodepack not installed", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }],
+			hint: "If git asks for a login, check the address: the repository does not exist or is private." });
 	}
 }
 

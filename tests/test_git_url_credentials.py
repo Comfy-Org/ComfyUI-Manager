@@ -247,3 +247,11 @@ def test_settings_for_git_that_the_environment_has_are_kept(install_as_on, priva
     left = install_as_on(f'http://user:{SECRET}@{host}/zz-private.git', GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='clone.defaultRemoteName', GIT_CONFIG_VALUE_0='upstream')
 
     assert (left['installed'], left['remote']) == (True, ['upstream', f'http://{host}/zz-private.git'])
+
+
+def test_reason_of_a_git_error_is_the_line_where_git_says_why_without_the_credentials_of_an_address():
+    assert _run_child('''
+import git
+error = git.GitCommandError(['git', 'pull'], 1, stderr="From https://host.invalid/x\\nerror: cannot pull from 'https://user:t0ken@host.invalid/x.git/'\\nfatal: no more\\n")
+print(json.dumps(manager_core.failure_reason(error)))
+''') == "error: cannot pull from 'https://host.invalid/x.git/'"

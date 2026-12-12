@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Three failures say why
+
+An install by Git URL that failed, a model download that failed and an update
+of ComfyUI that failed showed no reason: the dialog had the HTTP status of the
+answer and pointed to the terminal log, or listed ComfyUI with no reason. They
+now show why in the row of what failed: the message of git, without the user
+and the password of an address, such as `fatal: repository '…' not found`;
+the error of the download or of its unpacking, such as `Permission denied` for
+a model folder ComfyUI cannot write or `File is not a zip file`; and why
+ComfyUI was not updated, such as `No version tag of ComfyUI was found`, which
+the result of the queue for ComfyUI now holds where it held `fail`.
+`cm-cli update comfyui` prints the same reason. An error that says nothing has
+the reason `The terminal log has the reason.`, and the dialogs no longer add
+that sentence themselves. A failed install by Git URL also has the hint
+`If git asks for a login, check the address: the repository does not exist or is private.`
+
+Install via Git URL of a nodepack that is already installed said it was
+installed and asked for a restart. It now says it is already installed and
+nothing was changed.
+
 ### Every message of the Manager shows in that dialog
 
 The other messages of the Manager were still written into the error box of

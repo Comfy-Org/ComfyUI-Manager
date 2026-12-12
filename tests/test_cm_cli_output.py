@@ -325,3 +325,10 @@ try:
 except typer.Exit as stop:
     scope['print'](f'exit {stop.exit_code}')
 ''') == ['ERROR: the reason [of it]', 'exit 1']
+
+
+def test_update_of_comfyui_that_fails_says_why():
+    assert said('''
+scope, lines = cm_cli('update_comfyui', git=core.git)
+scope['update_comfyui']()
+''') == ['Updating ComfyUI has failed: Not a git repository']

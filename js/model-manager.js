@@ -585,7 +585,7 @@ export class ModelManager {
 			show_message({
 				kind: outcomeKind(failures.length, total),
 				title: failures.length > 1 ? "Models not installed" : "Model not installed",
-				text: installed > 0 ? `${installed} of ${total} models were installed. The terminal log has the reason for the others.` : "The terminal log has the reason.",
+				text: installed > 0 ? `${installed} of ${total} models were installed.` : undefined,
 				lists: [{ items: failures }]
 			});
 		} else {

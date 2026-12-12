@@ -539,11 +539,8 @@ async def task_worker():
                 res, latest_tag = core.update_to_stable_comfyui(repo_path)
             else:
                 res = core.update_path(repo_path)
-                
-            if res == "fail":
-                logging.error("ComfyUI update failed")
-                return "fail"
-            elif res == "updated":
+
+            if res == "updated":
                 if is_stable:
                     logging.info("ComfyUI is updated to latest stable version.")
                     return "success-stable-"+latest_tag
@@ -554,10 +551,9 @@ async def task_worker():
                 logging.info("ComfyUI is up-to-date.")
                 return "skip"
 
-        except Exception:
+        except Exception as e:
             traceback.print_exc()
-
-        return "An error occurred while updating 'comfyui'."
+            return core.failure_reason(e)
 
     async def do_fix(item) -> str:
         ui_id, node_name, node_ver = item
@@ -612,8 +608,6 @@ async def task_worker():
         model_path = get_model_path(json_data)
         model_url = json_data['url']
 
-        res = False
-
         try:
             if model_path is not None:
                 logging.info(f"Install model '{json_data['name']}' from '{model_url}' into '{model_path}'")
@@ -632,27 +626,21 @@ async def task_worker():
                         model_url.startswith('https://github.com') or model_url.startswith('https://huggingface.co') or model_url.startswith('https://heibox.uni-heidelberg.de')):
                     model_dir = get_model_dir(json_data, True)
                     download_url(model_url, model_dir, filename=json_data['filename'])
-                    if model_path.endswith('.zip'):
-                        res = core.unzip(model_path)
-                    else:
-                        res = True
-
-                    if res:
-                        return 'success'
                 else:
-                    res = download_url_with_agent(model_url, model_path)
-                    if res and model_path.endswith('.zip'):
-                        res = core.unzip(model_path)
+                    download_url_with_agent(model_url, model_path)
+
+                if model_path.endswith('.zip'):
+                    core.unzip(model_path)
+
+                return 'success'
             else:
                 logging.error(f"[ComfyUI-Manager] Model installation error: invalid model type - {json_data['type']}")
-
-            if res:
-                return 'success'
+                return f"Invalid model type: {json_data['type']}"
 
         except Exception as e:
-            logging.error(f"[ComfyUI-Manager] ERROR: {e}")
-
-        return f"Model installation error: {model_url}"
+            traceback.print_exc()
+            logging.error(f"[ComfyUI-Manager] Model installation error: {model_url}")
+            return core.failure_reason(e)
 
     def installed_folders():
         try:
@@ -1709,13 +1697,13 @@ async def install_custom_node_git_url(request):
 
     if res.action == 'skip':
         logging.info(f"\nAlready installed: '{res.target}'")
-        return web.Response(status=200)
+        return web.json_response({'changed': False})
     elif res.result:
         logging.info("\nAfter restarting ComfyUI, please refresh the browser.")
         return web.Response(status=200)
 
     logging.error(res.msg)
-    return web.Response(status=400)
+    return web.Response(status=400, text=res.reason)
 
 
 @routes.post("/customnode/install/pip")
