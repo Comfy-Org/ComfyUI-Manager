@@ -133,8 +133,8 @@ def test_queue_with_the_model_results_ends_the_install():
 
 
 def test_failed_download_is_reported_as_text():
-    failure = "Model installation error: <b>https://example.invalid/a.safetensors</b>"
-    escaped = "Model installation error: &lt;b&gt;https://example.invalid/a.safetensors&lt;/b&gt;\n"
+    failure = "HTTP Error 404: <b>Not Found</b>"
+    escaped = "HTTP Error 404: &lt;b&gt;Not Found&lt;/b&gt;\n"
 
     (step,) = run([{"status": "done", "nodepack_result": {},
                     "model_result": {"model-a": failure, "model-b": "success"}}])
@@ -142,7 +142,7 @@ def test_failed_download_is_reported_as_text():
     assert step["pending"] is False
     assert "error: " + escaped in step["calls"]
     assert {"dialog": {"kind": "warning", "title": "Model not installed",
-                       "text": "1 of 2 models were installed. The terminal log has the reason for the others.",
+                       "text": "1 of 2 models were installed.",
                        "lists": [{"items": [{"name": "Model A", "reason": failure}]}]}} in step["calls"]
     assert "cell model-a" in step["calls"] and "cell model-b, refresh required" in step["calls"]
     assert "refresh shown" in step["calls"] and "message: " + REFRESH in step["calls"]
@@ -151,11 +151,11 @@ def test_failed_download_is_reported_as_text():
 
 def test_a_failed_download_asks_for_no_refresh():
     (step,) = run([{"status": "done", "nodepack_result": {},
-                    "model_result": {"model-a": "Model installation error: a", "model-b": "Model installation error: b"}}])
+                    "model_result": {"model-a": "HTTP Error 404: Not Found", "model-b": "File is not a zip file"}}])
 
-    assert {"dialog": {"kind": "error", "title": "Models not installed", "text": "The terminal log has the reason.",
-                       "lists": [{"items": [{"name": "Model A", "reason": "Model installation error: a"},
-                                            {"name": "Model B", "reason": "Model installation error: b"}]}]}} in step["calls"]
+    assert {"dialog": {"kind": "error", "title": "Models not installed",
+                       "lists": [{"items": [{"name": "Model A", "reason": "HTTP Error 404: Not Found"},
+                                            {"name": "Model B", "reason": "File is not a zip file"}]}]}} in step["calls"]
     assert "cell model-a" in step["calls"] and "cell model-b" in step["calls"]
     assert "refresh shown" not in step["calls"] and "message: " + REFRESH not in step["calls"]
 

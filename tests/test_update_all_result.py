@@ -115,6 +115,7 @@ STAND_INS = {
 
 UPDATED = {"msg": "success", "title": "ComfyUI-TechsToolz", "url": "https://verify.invalid/packs/ComfyUI-TechsToolz"}
 UP_TO_DATE = {"msg": "skip", "title": "ComfyUI-CyberUtils", "url": "https://verify.invalid/packs/ComfyUI-CyberUtils"}
+COMFYUI_FAILED = "No version tag of ComfyUI was found"
 FAILED = {"msg": "An error occurred while updating 'comfyui-glitchkit'.", "title": "ComfyUI-GlitchKit",
           "url": "https://verify.invalid/packs/ComfyUI-GlitchKit"}
 
@@ -276,7 +277,7 @@ def test_a_failed_update_of_comfyui_alone_asks_for_no_restart(page):
     page.get_by_role("button", name="Update All", exact=True).click()
     queue_requests(page)
 
-    finish(page, {"comfyui": "fail", "comfyui-cyberutils": UP_TO_DATE})
+    finish(page, {"comfyui": COMFYUI_FAILED, "comfyui-cyberutils": UP_TO_DATE})
     text, items = result(page)
     assert "You are already up to date." not in text
     assert "Restart ComfyUI to apply the updates." not in text
@@ -285,15 +286,15 @@ def test_a_failed_update_of_comfyui_alone_asks_for_no_restart(page):
     assert restart_buttons(page).count() == 0
 
 
-def test_a_failed_update_of_comfyui_says_why_when_the_server_says(page):
+def test_a_failed_update_of_comfyui_says_why(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
     queue_requests(page)
 
-    finish(page, {"comfyui": "An error occurred while updating 'comfyui'.", "comfyui-cyberutils": UP_TO_DATE})
+    finish(page, {"comfyui": COMFYUI_FAILED, "comfyui-cyberutils": UP_TO_DATE})
     result(page)
     assert page.locator(RESULT + " li").evaluate_all("items => items.map((item) => item.innerText.split('\\n'))") == [
-        ["ComfyUI", "An error occurred while updating 'comfyui'."]]
+        ["ComfyUI", COMFYUI_FAILED]]
 
 
 def test_what_failed_is_a_list_of_its_own_and_no_text_is_in_the_color_of_an_error(page):
@@ -301,7 +302,7 @@ def test_what_failed_is_a_list_of_its_own_and_no_text_is_in_the_color_of_an_erro
     page.get_by_role("button", name="Update All", exact=True).click()
     queue_requests(page)
 
-    finish(page, {"comfyui": "fail", "comfyui-techstoolz": UPDATED, "comfyui-glitchkit": FAILED})
+    finish(page, {"comfyui": COMFYUI_FAILED, "comfyui-techstoolz": UPDATED, "comfyui-glitchkit": FAILED})
     result(page)
     lists = page.locator(RESULT + " .cm-message-list").evaluate_all("""lists => lists.map((list) => [
         [...list.classList].find((name) => name != 'cm-message-list'), list.querySelector('h3 > span').innerText,
@@ -329,7 +330,7 @@ def test_an_update_of_comfyui_alone_asks_for_a_restart(page):
 
 @pytest.mark.parametrize("nodepack_result, asked", [
     ({"comfyui": "skip", "comfyui-techstoolz": UPDATED}, True),
-    ({"comfyui": "fail", "comfyui-glitchkit": FAILED}, False),
+    ({"comfyui": COMFYUI_FAILED, "comfyui-glitchkit": FAILED}, False),
 ], ids=["updated", "nothing-updated"])
 def test_the_page_asks_to_be_loaded_again_after_a_restart_only_when_something_was_updated(page, nodepack_result, asked):
     open_menu(page)

@@ -31,7 +31,8 @@ nodes = pathlib.Path(tmp) / 'custom_nodes'
 nodes.mkdir()
 sys.modules['folder_paths'].get_folder_paths = lambda name: [str(nodes)]
 manager_core.get_default_custom_nodes_path = lambda: str(nodes)
-manager_core.get_config = lambda: {'network_mode': 'public', 'channel_url': manager_core.DEFAULT_CHANNEL, 'http_channel_enabled': False}
+manager_core.get_config = lambda: {'network_mode': 'public', 'channel_url': manager_core.DEFAULT_CHANNEL, 'http_channel_enabled': False,
+                                   'allow_git_url_install': True}
 flags = []
 manager_core.unified_manager.execute_install_script = lambda url, path, **given: flags.append(given) or True
 
@@ -50,10 +51,33 @@ if installed:
     (nodes / installed).mkdir(parents=True)
     (nodes / installed / 'pyproject.toml').write_text('[project]\\nname = "zz-pack"\\nversion = "1.0.0"\\n')
     (nodes / installed / '.tracking').write_text('pyproject.toml')
+'''
+
+INSTALL = '''
 result = asyncio.run(manager_core.gitclone_install('https://git.example.invalid/grp/zz-pack', instant_execution=True, no_deps=True))
 left = {str(path.relative_to(nodes)): 'the tip' if git(path, 'rev-parse', 'HEAD') == tip else 'a clone' for path in nodes.rglob('*') if (path / '.git').is_dir()}
 left.update({str(path.relative_to(nodes)): 'version 1.0.0' for path in nodes.rglob('*') if (path / '.tracking').is_file()})
 print(json.dumps({'installed': result.result, 'left': left, 'asked the registry for': asked, 'flags of the clone': flags}))
+'''
+
+ROUTE = '''
+import ast, logging
+from types import SimpleNamespace
+from aiohttp import web
+os.environ['LC_ALL'] = 'C'
+source = (pathlib.Path(manager_core.__file__).parent / 'manager_server.py').read_text(encoding='utf-8')
+handler = [node for node in ast.parse(source).body if isinstance(node, ast.AsyncFunctionDef) and node.name == 'install_custom_node_git_url']
+scope = {'web': web, 'logging': logging, 'core': manager_core, '_reject_non_json_content_type': lambda request: None,
+         'routes': SimpleNamespace(post=lambda path: lambda handler: handler), 'is_dedicated_install_allowed': lambda flag, listen: True,
+         'args': SimpleNamespace(listen='127.0.0.1')}
+exec(compile(ast.Module(body=handler, type_ignores=[]), 'manager_server.py', 'exec'), scope)
+
+for url in URLS:
+    async def body():
+        return {'url': url}
+
+    answer = asyncio.run(scope['install_custom_node_git_url'](SimpleNamespace(json=body)))
+print(json.dumps({'status': answer.status, 'content type': answer.content_type, 'text': answer.text and answer.text.replace(tmp, '<tmp>')}))
 '''
 
 
@@ -61,8 +85,8 @@ ANOTHER_OF_THE_SAME_NAME = [{'id': 'zz-pack', 'title': 'zz-pack', 'author': 'oth
                              'reference': 'https://git.example.invalid/other/zz-pack', 'files': ['https://git.example.invalid/other/zz-pack']}]
 
 
-def install_by_url(folder_of_a_version=None, clone_works=True, channel=()):
-    return _run_child(SCRIPT.replace('FOLDER_OF_A_VERSION', repr(folder_of_a_version)).replace('CLONE_WORKS', repr(clone_works)).replace('LISTED_BY_THE_CHANNEL', repr(list(channel))))
+def install_by_url(folder_of_a_version=None, clone_works=True, channel=(), then=INSTALL):
+    return _run_child((SCRIPT + then).replace('FOLDER_OF_A_VERSION', repr(folder_of_a_version)).replace('CLONE_WORKS', repr(clone_works)).replace('LISTED_BY_THE_CHANNEL', repr(list(channel))))
 
 
 CLONED = {'installed': True, 'asked the registry for': [], 'flags of the clone': [{'instant_execution': True, 'no_deps': True}]}
@@ -83,3 +107,16 @@ def test_url_of_a_nodepack_that_is_installed_at_a_version_is_cloned_and_the_vers
 
 def test_enabled_version_is_enabled_again_when_the_clone_in_its_place_fails():
     assert install_by_url('zz-pack', clone_works=False) == {'installed': False, 'left': {'zz-pack': 'version 1.0.0'}, 'asked the registry for': [], 'flags of the clone': []}
+
+
+@pytest.mark.parametrize('url, reason', [
+    ('https://git.example.invalid/other/yy-pack', "fatal: '<tmp>/other/yy-pack' does not appear to be a git repository"),
+    ('https://git.example.invalid/grp/zz-pack', "fatal: '<tmp>/gone/zz-pack' does not appear to be a git repository"),
+], ids=['unlisted', 'of-the-registry'])
+def test_url_that_cannot_be_cloned_is_answered_with_what_git_said(url, reason):
+    assert install_by_url(clone_works=False, then=ROUTE.replace('URLS', repr([url]))) == {'status': 400, 'content type': 'text/plain', 'text': reason}
+
+
+def test_url_of_a_nodepack_that_is_installed_is_answered_with_nothing_changed():
+    url = 'https://git.example.invalid/grp/zz-pack'
+    assert install_by_url(then=ROUTE.replace('URLS', repr([url, url]))) == {'status': 200, 'content type': 'application/json', 'text': '{"changed": false}'}
