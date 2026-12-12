@@ -53,6 +53,7 @@ optional T6 file is not demanded (spec §2 T6 condition not met).
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import shutil
 import socket
@@ -99,6 +100,7 @@ MOUNT = CN_DIR / "comfyui-manager"
 CFG = COMFY_DIR / "user" / "__manager" / "config.ini"
 CFG_BACKUP = Path(str(CFG) + ".before-flags")
 SCRIPTS_FILE = COMFY_DIR / "user" / "__manager" / "startup-scripts" / "install-scripts.txt"
+RESERVED_FILE = COMFY_DIR / "user" / "__manager" / "startup-scripts" / "reserved-actions.json"
 LOGS_DIR = ROOT / "logs"
 VENV_PY = ROOT / "venv" / "bin" / "python"
 
@@ -242,6 +244,8 @@ def _reservation_guard() -> None:
     leak class: a leaked line would pip-install on ANY next boot of this root."""
     if SCRIPTS_FILE.exists() and "pip-test1" in SCRIPTS_FILE.read_text(errors="ignore"):
         SCRIPTS_FILE.unlink()
+    if RESERVED_FILE.exists() and PACK_NAME in RESERVED_FILE.read_text(errors="ignore"):
+        RESERVED_FILE.unlink()
     assert _scripts_clean(), "reservation guard failed to clear pip-test1 line (SC-23)"
 
 
@@ -541,27 +545,22 @@ class TestAllowArms:
 
     @needs_network
     def test_01_git_url_allow(self, allow_server):
-        """E2E-SC-12: S-A allow — 200 + real clone + clone-target proof."""
+        """E2E-SC-12: S-A allow — 200 = RESERVED for the next start, NOT cloned."""
         _require_smoke(allow_server)
         r = requests.post(f"{BASE_URL}/customnode/install/git_url",
                           json={"url": NODEPACK_URL}, timeout=120)
         assert r.status_code == 200, f"S-A allow expected 200, got {r.status_code}: {r.text!r}"
-        assert _wait_for(lambda: _pack_exists(PACK_NAME)), (
-            f"{PACK_NAME} not cloned within {POLL_TIMEOUT}s (SC-12)"
-        )
-        git_dir = _pack_dir() / ".git"
-        assert git_dir.is_dir(), "no .git DIRECTORY — not a real clone (SC-12)"
-        # Donor clone-target proof: .git/config [remote "origin"] url matches
-        # the requested URL modulo the .git suffix.
-        cp = configparser.ConfigParser()
-        cp.read(git_dir / "config")
-        section = 'remote "origin"'
-        assert section in cp, f'[{section}] missing from .git/config: {cp.sections()!r}'
-        remote_url = cp[section].get("url", "").rstrip("/")
-        expected = NODEPACK_URL.rstrip("/")
-        assert remote_url in (expected, expected + ".git"), (
-            f"clone targeted the WRONG repo: {remote_url!r} != {expected!r} (SC-12)"
-        )
+        assert RESERVED_FILE.is_file(), "no reservation file after S-A allow (SC-12)"
+        actions = [x for x in json.loads(RESERVED_FILE.read_text())["actions"] if x["key"] == PACK_NAME]
+        assert [x["kind"] for x in actions] == ["install"], actions
+        params = actions[0]["params"]
+        if params["version"] == "nightly":
+            assert (params["id"], params["repo_url"]) == (PACK_NAME, NODEPACK_URL), params
+        else:
+            assert params == {"id": PACK_NAME, "version": "unknown", "url": NODEPACK_URL}, params
+        assert not _pack_exists(PACK_NAME), f"{PACK_NAME} cloned before the restart (SC-12)"
+        reserved = requests.get(f"{BASE_URL}/manager/reserved", timeout=15).json()["reserved"]
+        assert reserved.get(PACK_NAME) == {"kind": "install", "version": params["version"]}, reserved
 
     @needs_network
     def test_02_pip_allow_reserved(self, allow_server):
@@ -590,9 +589,11 @@ class TestAllowArms:
     @needs_network
     def test_03_restart_consumes_reservation(self, allow_server):
         """E2E-SC-14: R-A restart THROUGH the holder; the consuming boot
-        executes + removes the reservation; MARKER import proves field-level."""
+        clones the reserved nodepack, executes + removes both reservations;
+        MARKER import and the clone-target proof are field-level."""
         _require_smoke(allow_server)
         assert SCRIPTS_FILE.is_file(), "precondition: reservation must exist (SC-13 first)"
+        assert RESERVED_FILE.is_file(), "precondition: reserved install must exist (SC-12 first)"
         # Restart THROUGH the holder (spec §3 binding item 3): stop the live
         # L-A process, relaunch as R-A with the SAME staged config, replace
         # the handle — class teardown then stops R-A.
@@ -614,6 +615,23 @@ class TestAllowArms:
         )
         assert "Startup script completed." in ra_log, (
             "R-A log lacks the startup-script completion line (SC-14)"
+        )
+        assert not RESERVED_FILE.exists(), "reserved-actions.json NOT removed by the consuming boot (SC-14)"
+        assert 0 <= ra_log.find("Reserved nodepack actions done.") < ra_log.find("Startup script completed."), (
+            "the reserved actions did not run before install-scripts.txt (SC-14)"
+        )
+        git_dir = _pack_dir() / ".git"
+        assert git_dir.is_dir(), "no .git DIRECTORY — not a real clone (SC-14)"
+        # Donor clone-target proof: .git/config [remote "origin"] url matches
+        # the requested URL modulo the .git suffix.
+        cp = configparser.ConfigParser()
+        cp.read(git_dir / "config")
+        section = 'remote "origin"'
+        assert section in cp, f'[{section}] missing from .git/config: {cp.sections()!r}'
+        remote_url = cp[section].get("url", "").rstrip("/")
+        expected = NODEPACK_URL.rstrip("/")
+        assert remote_url in (expected, expected + ".git"), (
+            f"clone targeted the WRONG repo: {remote_url!r} != {expected!r} (SC-14)"
         )
 
     @needs_network
@@ -648,45 +666,51 @@ class TestAllowArms:
 
     @needs_network
     def test_06_requirements_watchdog(self, allow_server):
-        """E2E-SC-42 (Q-6 watchdog, amendment A2): every management-script
-        EXECUTE in the L-A launch log must be attributable to the owned
-        fixture's OWN pinned requirements (python-slugify==8.0.4 — the
-        nodepack fixture's deliberate invariant-4 ride-along requirement).
-        Any other EXECUTE (e.g. a Manager-requirements install — the Q-6
-        risk this row guards) FAILS the watchdog.
+        """E2E-SC-42 (Q-6 watchdog, amendment A2): the L-A launch runs no
+        management script (both installs are reserved), and every
+        management-script EXECUTE in the R-A launch log must be attributable
+        to the owned fixtures: the nodepack fixture's OWN pinned requirement
+        (python-slugify==8.0.4 — its deliberate invariant-4 ride-along
+        requirement, installed when the start clones it) and the reserved pip
+        fixture. Any other EXECUTE (e.g. a Manager-requirements install — the
+        Q-6 risk this row guards) FAILS the watchdog.
 
-        The allowlisted line doubles as LIVE proof of the invariant-4
+        The pinned-requirement line doubles as LIVE proof of the invariant-4
         ride-along class: a dependency pip install executed inside the
         git-URL transaction without consulting allow_pip_install."""
-        la_log = _named_log("L-A")
         banner = "## ComfyUI-Manager: EXECUTE =>"
-        idx = 0
-        execs = []
-        while True:
-            idx = la_log.find(banner, idx)
-            if idx < 0:
-                break
-            execs.append(la_log[idx: idx + 600])
-            idx += len(banner)
+
+        def executions(log):
+            idx = 0
+            execs = []
+            while True:
+                idx = log.find(banner, idx)
+                if idx < 0:
+                    return execs
+                execs.append(log[idx: idx + 600])
+                idx += len(banner)
+
+        assert executions(_named_log("L-A")) == [], "management script executed during L-A (SC-42)"
+        execs = executions(_named_log("R-A"))
         # Non-vacuity (review iter-2 / A2 positive half): the ride-along
-        # MUST have happened — exactly ONE management-script execution,
-        # the fixture's single pinned requirement.
-        assert len(execs) == 1, (
-            f"expected exactly 1 management-script execution during L-A "
-            f"(the fixture's pinned requirement ride-along), found "
-            f"{len(execs)} (SC-42 / A2)"
+        # MUST have happened — exactly ONE execution for each fixture.
+        assert len(execs) == 2, (
+            f"expected exactly 2 management-script executions during R-A "
+            f"(the pinned requirement ride-along and the reserved pip fixture), "
+            f"found {len(execs)} (SC-42 / A2)"
         )
-        window = execs[0]
-        assert NODEPACK_PINNED_REQ in window, (
-            "unexpected management-script execution during L-A — not "
-            "attributable to the fixture's pinned requirement "
-            f"({NODEPACK_PINNED_REQ}) (SC-42 watchdog):\n{window}"
+        assert [NODEPACK_PINNED_REQ in window for window in execs].count(True) == 1, (
+            f"no single execution of the fixture's pinned requirement ({NODEPACK_PINNED_REQ}) (SC-42 watchdog):\n{execs}"
         )
-        # Line-level shape: it must be a pip-install command, not an
+        assert [PIP_PKG in window for window in execs].count(True) == 1, (
+            f"no single execution of the reserved pip fixture (SC-42 watchdog):\n{execs}"
+        )
+        # Line-level shape: each must be a pip-install command, not an
         # arbitrary script that merely mentions the requirement string.
-        assert "'pip'" in window and "'install'" in window, (
-            f"EXECUTE block is not a pip-install command (SC-42):\n{window}"
-        )
+        for window in execs:
+            assert "'pip'" in window and "'install'" in window, (
+                f"EXECUTE block is not a pip-install command (SC-42):\n{window}"
+            )
 
 
 @pytest.mark.skipif(

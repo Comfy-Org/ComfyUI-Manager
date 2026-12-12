@@ -153,18 +153,6 @@ def clone_stand_in(fails=False):
         (path / '.git/config').write_text(f'[remote "origin"]\\n\\turl = {url}\\n')
         return SimpleNamespace(git=SimpleNamespace(clear_cache=lambda: None), close=lambda: None)
 
-    run_script = core.manager_funcs.run_script
-
-    def helper_process(cmd, *args, **kwargs):
-        if '--clone' not in cmd:
-            return run_script(cmd, *args, **kwargs)
-        try:
-            clone(cmd[-2], cmd[-1])
-        except OSError:
-            return 1
-        return 0
-
-    core.manager_funcs.run_script = helper_process
     core.git.Repo.clone_from = staticmethod(clone)
 
 def a_clone_at_the_install_path():
@@ -213,13 +201,18 @@ def notice():
         core.check_invalid_nodes()
     return out.getvalue()
 
+RESERVING = {'reservation_key', 'send_queue_status_of_one_task'}
+
 def server_function(name, **namespace):
+    import git_utils
     path = pathlib.Path(manager_core.__file__).parent / 'manager_server.py'
-    found = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    found = [node for node in ast.walk(tree)
              if isinstance(node, ast.AsyncFunctionDef) and node.name == name]
+    found += [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in RESERVING - {name}]
     for node in found:
         node.decorator_list = []
-    namespace = dict(namespace)
+    namespace = {'core': core, 'logging': logging, 'os': os, 'git_utils': git_utils, **namespace}
     exec(compile(ast.Module(found, []), str(path), 'exec'), namespace)
     return namespace[name]
 
@@ -892,14 +885,12 @@ folder = pack({where + name!r}, {project_name!r})
 reload()
 scheduled = cannot_delete(lambda path: path == str(folder))
 try:
-    manager.unified_uninstall({node_id!r}, {is_unknown!r})
-    raised = None
+    answer = manager.unified_uninstall({node_id!r}, {is_unknown!r}).result
 except Exception as exc:
-    raised = type(exc).__name__
-emit({{'raised': raised, 'scheduled': scheduled, 'exists': folder.exists(), 'folder': str(folder), 'notice': notice()}})
+    answer = type(exc).__name__
+emit({{'answer': answer, 'scheduled': scheduled, 'exists': folder.exists(), 'folder': str(folder), 'notice': notice()}})
 ''')
-    assert data['raised'] == 'PermissionError'
-    assert data['scheduled'] == []
+    assert [data['answer'], data['scheduled']] == [False, [['#LAZY-DELETE-NODEPACK', data['folder']]]]
     assert data['exists'] is True
     assert f"{data['folder']} (nodepack: {project_name or name})" in data['notice'].splitlines()
 

@@ -48,7 +48,7 @@ manager_core.git.Repo.clone_from = clone_from
 result = []
 for url in {urls!r}:
     clones.clear()
-    asyncio.run(manager_core.gitclone_install(url, instant_execution=True))
+    asyncio.run(manager_core.gitclone_install(url))
     result.append([list(manager_core.extract_url_and_commit_id(url)), clones[:]])
 print(json.dumps(result))
 '''

@@ -48,7 +48,7 @@ def not_a_zip(path):
 
 def install(write_archive):
     core.manager_downloader.download_url = lambda url, directory, name: write_archive(pathlib.Path(directory) / name)
-    return manager.cnr_install('fixture', '2.0.0', instant_execution=True, no_deps=True)
+    return manager.cnr_install('fixture', '2.0.0', no_deps=True)
 
 def left():
     return sorted(path.name for path in nodes.iterdir())
@@ -130,4 +130,4 @@ result = manager.unified_uninstall('fixture', False)
 print(json.dumps({'action': result.action, 'ok': result.result,
     'scheduled': scheduled == [['fixture', '#LAZY-DELETE-NODEPACK', str(installed)]]}))
 ''')
-    assert data == {'action': 'uninstall', 'ok': True, 'scheduled': True}
+    assert data == {'action': 'uninstall', 'ok': False, 'scheduled': True}

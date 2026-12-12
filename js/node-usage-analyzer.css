@@ -125,6 +125,10 @@
 	position: relative;
 }
 
+.nu-manager-reserved {
+	color: red;
+}
+
 .nu-manager-footer {
 	display: flex;
 	flex-wrap: wrap;

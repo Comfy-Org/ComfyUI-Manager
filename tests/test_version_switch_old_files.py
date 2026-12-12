@@ -84,7 +84,7 @@ manager = core.UnifiedManager()
 manager.active_nodes['fixture'] = ('1.0.0', str(custom_nodes / 'fixture'))
 manager.execute_install_script = Mock(return_value=True)
 version = SimpleNamespace(version='2.0.0', download_url='https://example.invalid/fixture.zip', status='NodeVersionStatusActive')
-print(json.dumps(manager._cnr_switch_version('fixture', version, instant_execution=True, no_deps=True).result))
+print(json.dumps(manager._cnr_switch_version('fixture', version, no_deps=True).result))
 ''' % (str(custom_nodes), member, not_a_zip)
     child = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, cwd=str(REPO_ROOT), env={**os.environ, **dict(encoding)})
     assert child.returncode == 0, child.stderr[-600:]

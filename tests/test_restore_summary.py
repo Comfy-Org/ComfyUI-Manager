@@ -178,7 +178,8 @@ result = summary(cnr_custom_nodes={'fixture': '1.0.0'}, git_custom_nodes={URL: {
     ('cnr_utils.install_node = lambda name, version: None', [f'[  CHECKOUT ] fixture@{HASH}', '[  FAILED   ] fixture@1.0.0', []]),
     ("manager._cnr_install = lambda name, version, *args: core.ManagedResult('install-cnr').fail('the download failed')",
      [f'[  CHECKOUT ] fixture@{HASH}', '[  FAILED   ] fixture@1.0.0', ['disable fixture', 'enable fixture@nightly']]),
-    ("manager.cnr_inactive_nodes['fixture'] = {'2.0.0': str(nodes / '.disabled/fixture@2_0_0')}; "
+    ("(nodes / '.disabled/fixture@2_0_0').mkdir(parents=True); "
+     "manager.cnr_inactive_nodes['fixture'] = {'2.0.0': str(nodes / '.disabled/fixture@2_0_0')}; "
      "manager._cnr_switch_version = lambda name, version, *args: core.ManagedResult('switch-cnr').fail('the download failed')",
      [f'[  CHECKOUT ] fixture@{HASH}', '[  FAILED   ] fixture@1.0.0', ['enable fixture@cnr', 'disable fixture', 'enable fixture@nightly']]),
 ], ids=['the registry does not have it', 'its download fails', 'its download fails after another version was enabled'])
@@ -548,7 +549,7 @@ def packs(**files):
 def installs(*answers):
     answers, ran = list(answers), []
 
-    def try_install_script(url, repo_path, install_cmd, instant_execution=False):
+    def try_install_script(url, repo_path, install_cmd):
         ran.append(os.path.basename(repo_path) + ' ' + install_cmd[-1])
         return answers.pop(0)
 
@@ -617,7 +618,7 @@ def clone(url, path, **options):
     return Mock()
 
 core.git.Repo.clone_from = clone
-result = [manager.repo_install('{URL}', first, instant_execution=True).result, ran]
+result = [manager.repo_install('{URL}', first).result, ran]
 ''') == [True, ['first install.py', 'first install.py']]
 
 

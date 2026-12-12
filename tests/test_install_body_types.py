@@ -1,7 +1,7 @@
 """The two direct install routes answer 400 to a body they cannot use.
 
 Each case runs the real handler of `glob/manager_server.py` with the install
-allowed; `core` is replaced and records what it is asked to install.
+allowed; what the handler asks to install, or to reserve, is recorded.
 """
 import ast
 import asyncio
@@ -25,9 +25,9 @@ def post(name, body):
     assert len(handler) == 1
     asked = []
 
-    async def gitclone_install(url):
+    async def check_gitclone_install(url):
         asked.append(url)
-        return SimpleNamespace(action="install-git", result=True, target=url, msg="")
+        return 'b', SimpleNamespace(result=True)
 
     namespace = {
         "web": web, "logging": logging, "_reject_non_json_content_type": lambda request: None,
@@ -35,7 +35,8 @@ def post(name, body):
         "is_dedicated_install_allowed": lambda flag, listen: True,
         "args": SimpleNamespace(listen="127.0.0.1"),
         "core": SimpleNamespace(get_config=lambda: {"allow_git_url_install": True, "allow_pip_install": True},
-                                gitclone_install=gitclone_install, pip_install=asked.append),
+                                pip_install=asked.append, check_gitclone_install=check_gitclone_install,
+                                request_reserved_action=lambda key, outcome: {"scheduled": "install"}),
     }
     exec(compile(ast.Module(body=handler, type_ignores=[]), "<install handler>", "exec"), namespace)
 
@@ -49,7 +50,7 @@ NOT_AN_OBJECT = ["[]", '"text"', "7", "null"]
 NOT_A_STRING = ["7", "null", '["a"]', '{"a": 1}']
 
 
-def test_git_url_is_installed():
+def test_git_url_install_is_reserved():
     assert post(GIT_URL, '{"url": "https://github.com/a/b"}') == (200, ["https://github.com/a/b"])
 
 

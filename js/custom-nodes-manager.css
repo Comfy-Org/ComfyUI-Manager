@@ -151,6 +151,10 @@
 	position: relative;
 }
 
+.cn-manager-reserved {
+	color: red;
+}
+
 .cn-manager-footer {
 	display: flex;
 	flex-wrap: wrap;

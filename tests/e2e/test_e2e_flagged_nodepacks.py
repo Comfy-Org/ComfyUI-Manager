@@ -5,7 +5,6 @@ uses an isolated base directory; no installed nodes or user config are changed.
 """
 
 import asyncio
-import ast
 import io
 import json
 import os
@@ -201,6 +200,22 @@ def test_direct_cli_installs_flagged_without_server_options(tmp_path, registry, 
     assert 'Installation of this flagged CNR version is blocked' not in output
 
 
+def preinstall(root, node, version):
+    folder = root / 'custom_nodes' / node
+    folder.mkdir(parents=True)
+    files = {'__init__.py': 'NODE_CLASS_MAPPINGS = {}\n', 'pyproject.toml': f'[project]\nname = "{node}"\nversion = "{version}"\n',
+             'install.py': 'from pathlib import Path\n' f'Path("installed.txt").write_text("{version}")\n'}
+    for name, text in files.items():
+        (folder / name).write_text(text)
+    (folder / '.tracking').write_text('\n'.join(files))
+    (folder / 'installed.txt').write_text(version)
+
+
+def reserved(root):
+    path = root / 'user/__manager/startup-scripts/reserved-actions.json'
+    return {x['key']: x for x in json.loads(path.read_text())['actions']} if path.exists() else {}
+
+
 @pytest.fixture(scope='module', params=[
     ('127.0.0.1', False, 'normal'), ('0.0.0.0', False, 'normal'),
     ('0.0.0.0', True, 'normal'), ('0.0.0.0', True, 'strong'),
@@ -209,6 +224,8 @@ def test_direct_cli_installs_flagged_without_server_options(tmp_path, registry, 
 def comfy_server(request, tmp_path_factory, registry):
     listen, override, security = request.param
     root = tmp_path_factory.mktemp('flagged-v3')
+    for node in ('fixture-switch', 'fixture-reinstall', 'fixture-update'):
+        preinstall(root, node, '1.0.0')
     with running_server(root, listen, override, registry, security) as server:
         yield server
 
@@ -263,13 +280,13 @@ def test_install_policy(comfy_server, node, version, flagged):
     strong = server.security == 'strong'
     allowed = not strong and node != 'fixture-banned' and (
         not flagged or server.override or server.listen == '127.0.0.1')
-    marker = server.root / 'custom_nodes' / node / 'installed.txt'
-    assert marker.exists() is allowed, (result, server.log.read_text()[-6000:])
+    assert not (server.root / 'custom_nodes' / node).exists()
     assert sum('/install' in call for call in calls) == (0 if strong else 1), calls
-    assert any(call.startswith('/zip/') for call in calls) is allowed
+    assert not any(call.startswith('/zip/') for call in calls)
+    assert (node in reserved(server.root)) is allowed, (result, server.log.read_text()[-6000:])
     if allowed:
         assert result['message'] == 'success', result
-        assert marker.read_text() == ('2.0.0' if version == 'latest' else version)
+        assert reserved(server.root)[node]['params']['version'] == ('2.0.0' if version == 'latest' else version)
     elif strong:
         assert result['http'] == 403, result
     elif flagged:
@@ -282,7 +299,6 @@ def test_existing_pack_policy(comfy_server, operation):
     if server.security == 'strong':
         pytest.skip('Existing-pack transitions require an installed pack')
     node = {'install': 'fixture-switch', 'reinstall': 'fixture-reinstall', 'update': 'fixture-update'}[operation]
-    assert install(server, node, '1.0.0')['message'] == 'success'
     marker = server.root / 'custom_nodes' / node / 'installed.txt'
     log_before = len(server.log.read_text())
     before = len(server.registry.calls)
@@ -290,34 +306,55 @@ def test_existing_pack_policy(comfy_server, operation):
     calls = server.registry.calls[before:]
     allowed = server.override or server.listen == '127.0.0.1'
     assert sum('/install' in call for call in calls) == 1, calls
+    assert not any(call.startswith('/zip/') for call in calls)
+    assert marker.read_text() == '1.0.0'
     if allowed:
         assert result['message'] == 'success', result
-        if operation == 'reinstall':
-            assert marker.read_text() == '2.0.0', server.log.read_text()[-6000:]
-        else:
-            assert marker.read_text() == '1.0.0'
-            assert 'NodeVersionStatusFlagged' in (server.root / 'user/__manager/startup-scripts/install-scripts.txt').read_text()
+        assert reserved(server.root)[node]['kind'] == operation
     else:
         assert_flagged_denial(result, server.log.read_text()[log_before:])
-        assert marker.read_text() == '1.0.0'
-    assert any(call.startswith('/zip/') for call in calls) is (allowed and operation == 'reinstall')
+        assert node not in reserved(server.root)
+
+
+@pytest.mark.parametrize('restart_listen,restart_override,allowed', [
+    ('0.0.0.0', False, False), ('0.0.0.0', True, True), ('127.0.0.1', False, True),
+])
+def test_restart_uses_current_policy(tmp_path, registry, restart_listen, restart_override, allowed):
+    with running_server(tmp_path, '127.0.0.1', False, registry) as server:
+        assert install(server, 'fixture-switch', '2.0.0')['message'] == 'success'
+    installed = tmp_path / 'custom_nodes/fixture-switch'
+    before = len(registry.calls)
+    with running_server(tmp_path, restart_listen, restart_override, registry) as server:
+        calls = registry.calls[before:]
+        log = server.log.read_text()
+        assert sum('/install' in call for call in calls) == 1, calls
+        assert any(call.startswith('/zip/') for call in calls) is allowed
+        assert not (tmp_path / 'user/__manager/startup-scripts/reserved-actions.json').exists()
+        results = json.loads((tmp_path / 'user/__manager/reserved-actions-result.json').read_text())['results']
+        assert results['fixture-switch']['status'] == ('success' if allowed else 'error'), log[-6000:]
+        if allowed:
+            assert (installed / 'installed.txt').read_text() == '2.0.0', log[-6000:]
+        else:
+            assert not installed.exists()
+            assert_terminal_guidance(log)
 
 
 @pytest.mark.parametrize('restart_listen,restart_override,allowed', [
     ('0.0.0.0', False, False), ('0.0.0.0', True, True), ('127.0.0.1', False, True),
 ])
 @pytest.mark.parametrize('stored_status', [True, False])
-def test_restart_uses_current_policy(tmp_path, registry, restart_listen, restart_override, allowed, stored_status):
-    with running_server(tmp_path, '127.0.0.1', False, registry) as server:
-        assert install(server, 'fixture-switch', '1.0.0')['message'] == 'success'
-        assert install(server, 'fixture-switch', '2.0.0')['message'] == 'success'
-    if not stored_status:
-        reservation = tmp_path / 'user/__manager/startup-scripts/install-scripts.txt'
-        record = ast.literal_eval(reservation.read_text().strip())
-        assert record[1] == '#LAZY-CNR-SWITCH-SCRIPT'
-        assert len(record) == 9
-        reservation.write_text(repr(record[:8]) + '\n')
-    marker = tmp_path / 'custom_nodes/fixture-switch/installed.txt'
+def test_restart_carries_out_a_switch_that_an_earlier_version_reserved(tmp_path, registry, restart_listen, restart_override,
+                                                                       allowed, stored_status):
+    preinstall(tmp_path, 'fixture-switch', '1.0.0')
+    installed = tmp_path / 'custom_nodes/fixture-switch'
+    record = ['fixture-switch', '#LAZY-CNR-SWITCH-SCRIPT', registry.url + '/zip/fixture-switch/2.0.0', str(installed), str(installed),
+              False, str(tmp_path / 'custom_nodes'), str(E2E_ROOT / 'venv/bin/python')]
+    if stored_status:
+        record.append('NodeVersionStatusFlagged')
+    reservation = tmp_path / 'user/__manager/startup-scripts/install-scripts.txt'
+    reservation.parent.mkdir(parents=True)
+    reservation.write_text(repr(record) + '\n')
+    marker = installed / 'installed.txt'
     original = (marker.read_bytes(), marker.stat().st_mtime_ns)
     before = len(registry.calls)
     with running_server(tmp_path, restart_listen, restart_override, registry) as server:
@@ -359,11 +396,10 @@ def test_scheduled_snapshot_inherits_parent_policy(tmp_path, registry, existing,
     installed = tmp_path / 'custom_nodes/fixture-snapshot'
     marker = installed / 'installed.txt'
     reservation = tmp_path / 'user/__manager/startup-scripts/restore-snapshot.json'
+    if existing:
+        preinstall(tmp_path, 'fixture-snapshot', '1.0.0')
+        original = (marker.read_bytes(), marker.stat().st_mtime_ns)
     with running_server(tmp_path, '127.0.0.1', False, registry, security='normal-') as server:
-        if existing:
-            assert install(server, 'fixture-snapshot', '1.0.0')['message'] == 'success'
-            assert marker.read_text() == '1.0.0'
-            original = (marker.read_bytes(), marker.stat().st_mtime_ns)
         snapshot = tmp_path / 'user/__manager/snapshots/flagged-policy.json'
         snapshot.write_text(json.dumps({'cnr_custom_nodes': {'fixture-snapshot': version},
                                         'git_custom_nodes': {}, 'file_custom_nodes': []}))

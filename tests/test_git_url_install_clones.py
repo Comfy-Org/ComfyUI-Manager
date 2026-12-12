@@ -54,7 +54,7 @@ if installed:
 '''
 
 INSTALL = '''
-result = asyncio.run(manager_core.gitclone_install('https://git.example.invalid/grp/zz-pack', instant_execution=True, no_deps=True))
+result = asyncio.run(manager_core.gitclone_install('https://git.example.invalid/grp/zz-pack', no_deps=True))
 left = {str(path.relative_to(nodes)): 'the tip' if git(path, 'rev-parse', 'HEAD') == tip else 'a clone' for path in nodes.rglob('*') if (path / '.git').is_dir()}
 left.update({str(path.relative_to(nodes)): 'version 1.0.0' for path in nodes.rglob('*') if (path / '.tracking').is_file()})
 print(json.dumps({'installed': result.result, 'left': left, 'asked the registry for': asked, 'flags of the clone': flags}))
@@ -89,7 +89,7 @@ def install_by_url(folder_of_a_version=None, clone_works=True, channel=(), then=
     return _run_child((SCRIPT + then).replace('FOLDER_OF_A_VERSION', repr(folder_of_a_version)).replace('CLONE_WORKS', repr(clone_works)).replace('LISTED_BY_THE_CHANNEL', repr(list(channel))))
 
 
-CLONED = {'installed': True, 'asked the registry for': [], 'flags of the clone': [{'instant_execution': True, 'no_deps': True}]}
+CLONED = {'installed': True, 'asked the registry for': [], 'flags of the clone': [{'no_deps': True}]}
 
 
 def test_url_of_a_repository_that_the_registry_lists_is_cloned():
@@ -109,14 +109,41 @@ def test_enabled_version_is_enabled_again_when_the_clone_in_its_place_fails():
     assert install_by_url('zz-pack', clone_works=False) == {'installed': False, 'left': {'zz-pack': 'version 1.0.0'}, 'asked the registry for': [], 'flags of the clone': []}
 
 
+CARRY_OUT = '''
+result = asyncio.run(manager_core.gitclone_install(URL, no_deps=True))
+print(json.dumps({'installed': result.result, 'reason': result.reason and result.reason.replace(tmp, '<tmp>')}))
+'''
+
+
 @pytest.mark.parametrize('url, reason', [
     ('https://git.example.invalid/other/yy-pack', "fatal: '<tmp>/other/yy-pack' does not appear to be a git repository"),
     ('https://git.example.invalid/grp/zz-pack', "fatal: '<tmp>/gone/zz-pack' does not appear to be a git repository"),
 ], ids=['unlisted', 'of-the-registry'])
-def test_url_that_cannot_be_cloned_is_answered_with_what_git_said(url, reason):
-    assert install_by_url(clone_works=False, then=ROUTE.replace('URLS', repr([url]))) == {'status': 400, 'content type': 'text/plain', 'text': reason}
+def test_url_that_cannot_be_cloned_fails_with_what_git_said(url, reason):
+    assert install_by_url(clone_works=False, then=CARRY_OUT.replace('URL', repr(url))) == {'installed': False, 'reason': reason}
+
+
+def test_url_that_is_not_an_address_is_answered_with_the_reason():
+    assert install_by_url(then=ROUTE.replace('URLS', repr(['git.example.invalid']))) == {
+        'status': 400, 'content type': 'text/plain', 'text': "Invalid git url: 'git.example.invalid'"}
 
 
 def test_url_of_a_nodepack_that_is_installed_is_answered_with_nothing_changed():
     url = 'https://git.example.invalid/grp/zz-pack'
-    assert install_by_url(then=ROUTE.replace('URLS', repr([url, url]))) == {'status': 200, 'content type': 'application/json', 'text': '{"changed": false}'}
+    then = CARRY_OUT.replace('URL', repr(url)) + ROUTE.replace('URLS', repr([url]))
+    assert install_by_url(then=then) == {'status': 200, 'content type': 'application/json', 'text': '{"changed": false}'}
+
+
+def test_url_of_a_nodepack_that_is_not_installed_is_answered_with_the_install_it_scheduled():
+    url = 'https://git.example.invalid/other/yy-pack'
+    assert install_by_url(then=ROUTE.replace('URLS', repr([url]))) == {
+        'status': 200, 'content type': 'application/json', 'text': '{"changed": true, "scheduled": "install"}'}
+
+
+def test_url_of_a_nodepack_that_is_installed_and_whose_uninstall_is_scheduled_is_answered_with_the_canceled_uninstall():
+    url = 'https://git.example.invalid/grp/zz-pack'
+    then = CARRY_OUT.replace('URL', repr(url)) + """
+manager_core.request_reserved_action('zz-pack', manager_core.unified_manager.check_uninstall('zz-pack', False))
+""" + ROUTE.replace('URLS', repr([url]))
+    assert install_by_url(then=then) == {
+        'status': 200, 'content type': 'application/json', 'text': '{"changed": true, "canceled": "uninstall"}'}

@@ -171,6 +171,15 @@ The following settings are applied based on the section marked as `is_default`.
 * `download_model_base`: Path for downloading models
 
 
+## Scheduled nodepack actions
+* Install, reinstall, uninstall, update, version switch, fix, enable and disable of a nodepack in the Manager are not done at once: they are scheduled for the next start of ComfyUI.
+  * The nodepack shows what is scheduled, with a `Cancel` button, and `Restart` is offered while anything is scheduled. A later action on the same nodepack replaces the scheduled one.
+  * The scheduled actions are saved in `<USER_DIRECTORY>/__manager/startup-scripts/reserved-actions.json`. Upon restarting ComfyUI, they are carried out before the custom nodes are loaded, and the file is deleted.
+  * A scheduled action that failed is shown once in the browser after the restart, with its reason.
+  * `Update ComfyUI` and `Switch ComfyUI` are scheduled the same way, and their button cancels the scheduled one.
+  * `cm-cli` commands are carried out at once.
+
+
 ## Snapshot-Manager
 * When you press `Save snapshot` or use `Update All` on `Manager Menu`, the current installation status snapshot is saved.
   * Snapshot file dir: `<USER_DIRECTORY>/default/ComfyUI-Manager/snapshots`
@@ -272,7 +281,6 @@ The following settings are applied based on the section marked as `is_default`.
     model_download_by_agent = <When downloading models, use an agent instead of torchvision_download_url.>
     downgrade_blacklist = <Set a list of packages to prevent downgrades. List them separated by commas.>
     security_level = <Set the security level => strong|normal|normal-|weak>
-    always_lazy_install = <Whether to perform dependency installation on restart even in environments other than Windows.>
     network_mode = <Set the network mode => public|private|offline>
     ```
 
@@ -497,11 +505,11 @@ request the installation again so Manager can check its current Registry status.
 
 The check applies to server-initiated installation, reinstallation, version switches, updates,
 and snapshot restores. A policy refusal preserves the existing nodepack.
-Scheduled version switches save the returned status and check the current
-listener and setting again at startup, before downloading or running scripts.
-Server-scheduled snapshot restores inherit the permission computed from the
-server's current listener and setting. Standalone `cm-cli` commands remain local
-administrator operations and do not use the server listener policy.
+The server checks it when the action is scheduled, and the start checks the
+current status, listener and setting again, before downloading or running scripts.
+Scheduled nodepack actions and server-scheduled snapshot restores inherit the permission
+computed from the server's current listener and setting. Standalone `cm-cli`
+commands remain local administrator operations and do not use the server listener policy.
 Saved statuses are not refreshed from the Registry.
 
 

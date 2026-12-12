@@ -78,9 +78,9 @@ for number, line in enumerate({[*LINES, *URL_LINES, *BLACKLISTED, *WITH_A_ROW_AF
     (pack / 'requirements.txt').write_text(line + '\\n', encoding='utf-8')
     manager.unknown_active_nodes = {{'pack': ('https://example.invalid/pack', str(pack))}}
     runs[line] = {{}}
-    for path, action in [('install', lambda: manager.execute_install_script(None, str(pack), instant_execution=True)),
-                         ('fix', lambda: manager.unified_fix('pack', 'unknown', instant_execution=True).result),
-                         ('install from a git url', lambda: manager_core.execute_install_script(None, str(pack), instant_execution=True))]:
+    for path, action in [('install', lambda: manager.execute_install_script(None, str(pack))),
+                         ('fix', lambda: manager.unified_fix('pack', 'unknown').result),
+                         ('install from a git url', lambda: manager_core.execute_install_script(None, str(pack)))]:
         manager.processed_install = set()
         del executed[:]
         out = io.StringIO()
@@ -202,8 +202,8 @@ for number, row in enumerate({[*SAME_ROW_OF_TWO_NODEPACKS]!r}):
     manager.unknown_active_nodes = {{pack.name: ('https://example.invalid/' + pack.name, str(pack)) for pack in packs}}
     runs[row] = {{}}
     fixed = set()
-    for path, action in [('install', lambda pack: manager.execute_install_script(None, str(pack), instant_execution=True)),
-                         ('fix', lambda pack: manager.unified_fix(pack.name, 'unknown', instant_execution=True, fixed=fixed))]:
+    for path, action in [('install', lambda pack: manager.execute_install_script(None, str(pack))),
+                         ('fix', lambda pack: manager.unified_fix(pack.name, 'unknown', fixed=fixed))]:
         manager.processed_install = set()
         del installed_in[:]
         for pack in packs:

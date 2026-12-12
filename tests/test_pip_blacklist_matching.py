@@ -405,13 +405,14 @@ manager_core.manager_funcs.run_script = lambda cmd, cwd='.': executed.append(cmd
 cm_global.pip_blacklist = {{'torch'}}
 cm_global.pip_downgrade_blacklist = ['opencv-python']
 requirements = {{}}
-for caller, target in (('function', manager_core), ('manager', manager_core.unified_manager)):
+for caller, install in (('function', lambda pack: manager_core.execute_install_script(None, pack)),
+                        ('manager', lambda pack: manager_core.unified_manager.execute_install_script(None, pack))):
     pack = pathlib.Path(tmp) / caller
     pack.mkdir()
     (pack / 'requirements.txt').write_text({REQUIREMENTS_TXT!r}, encoding='utf-8')
     manager_core.unified_manager.processed_install = set()
     del executed[:]
-    target.execute_install_script(None, str(pack), instant_execution=True)
+    install(str(pack))
     requirements[caller] = [' '.join(cmd[cmd.index('install') + 1:]) for cmd in executed]
 
 # one pip install command
@@ -421,7 +422,7 @@ for pip in {PIP_COMMANDS!r}:
     for arguments, _ in {INSTALL_ARGUMENTS!r}:
         install_cmd = [*pip, 'install', *arguments]
         del executed[:]
-        result = manager_core.try_install_script(None, '.', install_cmd, instant_execution=True)
+        result = manager_core.try_install_script(None, '.', install_cmd)
         immediate[' '.join(install_cmd)] = [result, executed == [install_cmd], executed == []]
 
 print(json.dumps({{'requirements': requirements, 'immediate': immediate}}))
