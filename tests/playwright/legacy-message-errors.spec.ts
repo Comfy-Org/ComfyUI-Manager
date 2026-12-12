@@ -109,6 +109,48 @@ for (const kind of ['nodes', 'models']) {
     expect(errors).toEqual([]);
   });
 
+  test(`${kind}: the reason the server gives for each rejected item shows as text`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto('/');
+    await waitForComfyUI(page);
+    if (kind === 'nodes') {
+      await routeNodeList(page, {
+        first: makePack('first', { version: 'unknown' }),
+        second: makePack('second', { version: 'unknown' }),
+      });
+    } else {
+      await routeModelList(page, [makeModel('first'), makeModel('second')]);
+    }
+    await page.route('**/v2/manager/queue/batch', async route => {
+      const batch = route.request().postDataJSON();
+      const [first, second] = batch[kind === 'nodes' ? 'install' : 'install_model'];
+      await route.fulfill({ json: { failed: [first.id, second.id],
+        reasons: { [first.id]: { reason: 'security_level' }, [second.id]: { text: XSS_PAYLOAD } } } });
+    });
+    await openManagerMenu(page);
+    await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));
+    await page.evaluate(async ({ file, exported, kind, prefix }) => {
+      const module = await import(`/extensions/comfyui-manager-legacy/${file}.js`);
+      const manager = module[exported].instance;
+      const button = manager.element.querySelector(`.${prefix}-btn-install`);
+      if (kind === 'nodes') {
+        await manager.installNodes(Object.values(manager.custom_nodes).map((item: any) => item.hash),
+          { target: button, label: 'Install', mode: 'install' });
+      } else {
+        await manager.installModels(manager.modelList, button);
+      }
+    }, { file, exported, kind, prefix });
+    const dialog = page.locator('#cm-message-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveClass(/cm-message-error/);
+    expect(await dialog.locator('li').evaluateAll(items => items.map(item => (item as HTMLElement).innerText.split('\n'))))
+      .toEqual([['first', 'Not allowed at the current security level.'], ['second', XSS_PAYLOAD]]);
+    expect(await dialog.locator('img').count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).__xss_fired)).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
+
   for (const rejectedCount of [0, 1]) {
     test(`${kind}: ${rejectedCount} rejections keep accepted work pending until completion`, async ({ page }) => {
       await page.goto('/');
@@ -524,7 +566,7 @@ test('nodes: lookup errors and missing row IDs remain literal text', async ({ pa
     const saved = api.fetchApi;
     const previousManager = common.manager_instance;
     common.setManagerInstance({ datasrc_combo: { value: 'cache' } });
-    api.fetchApi = async () => ({ status: 500, statusText: payload, text: async () => '' });
+    api.fetchApi = async () => ({ status: 500, statusText: payload, headers: new Headers(), text: async () => '' });
     const results = [];
     try {
       for (const invoke of [

@@ -1,5 +1,5 @@
 import { api } from "../../scripts/api.js";
-import { sleep, customConfirm, customAlert, show_message, generateUUID, md5, failureReason, NOT_ALLOWED } from "./common.js";
+import { sleep, customConfirm, customAlert, show_message, generateUUID, md5, failureReason, refusalReason, NOT_ALLOWED } from "./common.js";
 
 // Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
 // in the node list, put it in the queue, and wait until the queue has finished it.
@@ -66,9 +66,9 @@ async function enableNodePack(target) {
 			return { failure: await failureReason(response) };
 		}
 
-		const { failed } = await response.json();
+		const { failed, reasons } = await response.json();
 		if(failed.length > 0) {
-			return { failure: 'The queue refused it. The terminal log has the reason.' };
+			return { failure: refusalReason(reasons[failed[0]]) };
 		}
 
 		// A report that does not reach the page would leave the listener in place, and the batch,

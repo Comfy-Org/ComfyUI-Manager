@@ -1,11 +1,14 @@
 import ast
 import asyncio
+import functools
+import http.server
 import logging
 import os
 import subprocess
 import sys
 import threading
 import traceback
+import urllib.request
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from legacy_html_testutil import PACKAGE
+from legacy_html_testutil import PACKAGE, load_functions
 from test_invalid_installation import BAR_URL, FOO_URL, NODE_LIST, cannot_delete, core, custom_nodes, pack, registry_api  # noqa: F401 -- fixtures
 
 pytestmark = pytest.mark.parametrize('core', ['legacy'], indirect=True)
@@ -435,7 +438,7 @@ def reports(reader, monkeypatch, *tasks, **server_names):
     no_check.set()
     namespace = server({'task_worker', 'TaskBatch'}, core=reader, logging=logging, traceback=traceback, os=os,
                        folder_paths=SimpleNamespace(__file__=str(scratch / 'folder_paths.py')),
-                       get_model_path=lambda data: str(scratch / data['filename']), download_url_with_agent=lambda url, path: False,
+                       get_model_path=lambda data: str(scratch / data['filename']), download_url_with_agent=Mock(side_effect=ConnectionRefusedError(111, 'Connection refused')),
                        manager_util=SimpleNamespace(clear_pip_cache=lambda: None), replaces_cnr_with_nightly=lambda node_id: False,
                        is_allowed_security_level=lambda level: True, update_check_done=no_check, tasks_in_progress=set(),
                        task_worker_lock=threading.Lock(), SECURITY_MESSAGE_MIDDLE_P='',
@@ -467,7 +470,7 @@ def test_an_ended_task_asks_for_a_restart_when_it_succeeded_or_changed_what_is_i
     assert result['ok'] == ['success', True]
     assert result['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
     assert result['gone'][1] is False
-    assert result['a-model'] == ['Model installation error: https://example.invalid/a.safetensors', False]
+    assert result['a-model'] == ['[Errno 111] Connection refused', False]
     assert result['comfyui'] == ['skip', False]
     assert sorted(path.name for path in custom_nodes.iterdir()) == ['zz-ok']
 
@@ -493,7 +496,74 @@ def test_a_failed_install_asks_for_a_restart_when_the_installed_nodepacks_cannot
 
     assert result['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
     assert result['gone'][1] is True
-    assert result['a-model'] == ['Model installation error: https://example.invalid/a.safetensors', False]
+    assert result['a-model'] == ['[Errno 111] Connection refused', False]
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+@pytest.mark.parametrize('filename, writable, reason, left', [
+    ('gone.safetensors', True, 'HTTP Error 404: File not found', []),
+    ('a.pth', False, "[Errno 13] Permission denied: '<models>/vae_approx'", []),
+    ('a.zip', True, 'File is not a zip file', ['a.zip']),
+], ids=['not-found', 'folder-not-writable', 'not-a-zip'])
+def test_a_model_download_that_fails_ends_with_its_reason(core, custom_nodes, monkeypatch, tmp_path, filename, writable, reason, left):  # noqa: F811
+    downloader = load_functions(PACKAGE / 'common/manager_downloader.py', {'download_url_with_agent'}, {'urllib': urllib, 'os': os})
+    served = tmp_path / 'served'
+    served.mkdir()
+    (served / 'a.pth').write_bytes(b'weights')
+    (served / 'a.zip').write_bytes(b'not an archive')
+    models = tmp_path / 'models'
+    models.mkdir(mode=0o700 if writable else 0o500)
+    host = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(served)))
+    threading.Thread(target=host.serve_forever, daemon=True).start()
+    model = ('install-model', ('a-model', {'name': 'a', 'url': f'http://127.0.0.1:{host.server_port}/{filename}', 'filename': filename}))
+    try:
+        result = ended(core, monkeypatch, model, download_url_with_agent=downloader['download_url_with_agent'],
+                       get_model_path=lambda data: str(models / 'vae_approx' / data['filename']))
+    finally:
+        host.shutdown()
+        models.chmod(0o700)
+
+    assert result['a-model'] == [reason.replace('<models>', str(models)), False]
+    assert sorted(path.name for path in models.glob('vae_approx/*')) == left
+
+
+@pytest.mark.parametrize('stable, repository, reason', [
+    (True, True, 'No version tag of ComfyUI was found'),
+    (False, False, 'Not a git repository'),
+], ids=['stable-without-a-tag', 'nightly-not-a-clone'])
+def test_an_update_of_comfyui_that_fails_has_the_reason_as_its_result(core, custom_nodes, tmp_path, stable, repository, reason):  # noqa: F811
+    comfyui = tmp_path / 'ComfyUI'
+    comfyui.mkdir()
+    if repository:
+        subprocess.run(['git', 'init', '-q', '-b', 'master'], cwd=comfyui, check=True)
+        subprocess.run(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'],
+                       cwd=comfyui, check=True)
+    events = []
+    namespace = server({'task_worker', 'TaskBatch'}, core=core, logging=logging, traceback=traceback, os=os,
+                       folder_paths=SimpleNamespace(__file__=str(comfyui / 'folder_paths.py')), tasks_in_progress=set(),
+                       task_worker_lock=threading.Lock(),
+                       PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    namespace['task_batch_queue'] = deque([namespace['TaskBatch'](None, [('update-comfyui', ('comfyui', stable))], None)])
+    asyncio.run(namespace['task_worker']())
+
+    assert next(event for event in events if event['status'] == 'batch-done')['nodepack_result'] == {'comfyui': reason}
+
+
+def test_an_update_of_comfyui_that_fails_without_a_word_has_the_terminal_log_as_its_reason(core, custom_nodes, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(core, 'update_path', Mock(side_effect=TimeoutError()))
+    events = []
+    namespace = server({'task_worker', 'TaskBatch'}, core=core, logging=logging, traceback=traceback, os=os,
+                       folder_paths=SimpleNamespace(__file__=str(tmp_path / 'folder_paths.py')), tasks_in_progress=set(),
+                       task_worker_lock=threading.Lock(),
+                       PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    namespace['task_batch_queue'] = deque([namespace['TaskBatch'](None, [('update-comfyui', ('comfyui', False))], None)])
+    asyncio.run(namespace['task_worker']())
+
+    assert next(event for event in events if event['status'] == 'batch-done')['nodepack_result'] == {'comfyui': 'The terminal log has the reason.'}
 
 
 def test_a_failed_install_that_left_its_clone_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811

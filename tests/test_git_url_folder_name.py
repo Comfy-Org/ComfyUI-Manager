@@ -93,3 +93,21 @@ def test_cm_cli_install_of_the_url_clones_into_the_folder_named_after_the_reposi
         'asyncio': asyncio, 'glob_core': core, 'git_utils': core.git_utils, 'print': lambda *objects, **kwargs: None,
         'cmd_ctx': SimpleNamespace(no_deps=True)})['install_node'](URL)
     assert clones(custom_nodes) == ['zz.pack']
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('url', ['https://github.com/grp/gone', 'https://someone:a-token@github.com/grp/gone'], ids=['url', 'url-with-credentials'])
+def test_url_git_cannot_clone_fails_with_the_line_where_git_says_why(core, custom_nodes, url):
+    asyncio.run(core.unified_manager.reload('cache'))
+    result = asyncio.run(core.gitclone_install(url, instant_execution=True, no_deps=True))
+
+    said = f"fatal: '{custom_nodes.parent}/grp/gone' does not appear to be a git repository"
+    assert [result.result, result.reason, result.msg, clones(custom_nodes)] == [
+        False, said, f"Install(git-clone)[1] error: https://github.com/grp/gone / {said}", []]
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+def test_reason_of_a_git_error_is_the_line_where_git_says_why_without_the_credentials_of_an_address(core):
+    error = core.git.GitCommandError(['git', 'pull'], 1, stderr="From https://host.invalid/x\nerror: cannot pull from 'https://user:t0ken@host.invalid/x.git/'\nfatal: no more\n")
+
+    assert core.failure_reason(error) == "error: cannot pull from 'https://host.invalid/x.git/'"

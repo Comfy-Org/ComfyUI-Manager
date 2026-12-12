@@ -8,7 +8,7 @@ import {
 	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
 	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
-	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind
+	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind, refusedMessage
 } from  "./common.js";
 
 // Registry titles, names and descriptions are server-escaped; other fields are raw.
@@ -1707,7 +1707,7 @@ export class CustomNodesManager {
 			this.batch_id = generateUUID();
 			batch['batch_id'] = this.batch_id;
 
-			let failed;
+			let failed, reasons;
 			try {
 				const { data, error } = await fetchData(`/v2/manager/queue/batch`, {
 					method: 'POST',
@@ -1716,11 +1716,11 @@ export class CustomNodesManager {
 				});
 				if (error) throw error;
 				if (!Array.isArray(data?.failed)) throw new Error('Invalid batch response.');
-				failed = data.failed;
+				({ failed, reasons } = data);
 			} catch (error) {
 				errorMsg = `Failed to submit installation request: ${sanitizeHTML(String(error))}`;
 				this.showError(errorMsg);
-				show_message({ kind: "error", title: notDoneTitle(mode, target_items.length), text: "The queue did not take the request, so nothing was done.", detail: String(error) });
+				show_message({ kind: "error", title: notDoneTitle(mode, target_items.length), text: "The queue did not take the request, so nothing was done.", detail: error.message });
 				target.classList.remove("cn-btn-loading");
 				this.element.querySelectorAll(".cn-btn-loading").forEach(button => {
 					button.classList.remove("cn-btn-loading");
@@ -1734,11 +1734,11 @@ export class CustomNodesManager {
 			for (const id of failed) {
 				const item = target_items.find(item => item.originalData.id === id);
 				errorMsg += `[FAIL] ${item?.title ?? sanitizeHTML(String(id))}\n`;
-				refused.push(item ? textOfHTML(item.title) : id);
+				refused.push({ name: item ? textOfHTML(item.title) : id, refusal: reasons[id] });
 			}
 			if (errorMsg) {
 				this.showError(errorMsg);
-				show_message({ kind: outcomeKind(refused.length, target_items.length), title: notDoneTitle(mode, refused.length), text: `The queue refused ${refused.length > 1 ? "them" : "it"}. The terminal log has the reason.`, lists: [{ items: refused }] });
+				show_message(refusedMessage(notDoneTitle(mode, refused.length), refused, target_items.length));
 			}
 
 			showTerminal();
