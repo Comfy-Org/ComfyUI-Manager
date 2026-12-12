@@ -1,0 +1,562 @@
+# ruff: noqa: F811 -- the page fixture is imported by name and taken as an argument
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import pytest
+from playwright.sync_api import Page, TimeoutError
+
+from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
+from test_update_all_result import ERROR_COLOR, EXTENSION, JS, REBOOT, ROWS, TOKENS, UPDATED, finish, open_menu, page  # noqa: F401 -- fixture
+
+MESSAGE = "#cm-message-dialog"
+GIT_URL = "/v2/customnode/install/git_url"
+PIP = "/v2/customnode/install/pip"
+BATCH = "/v2/manager/queue/batch"
+URL = "https://example.test/someone/pack"
+PLAIN_TEXT = {"contentType": "text/plain"}
+PACKS = {
+    "comfyui-broken": {"id": "comfyui-broken", "title": "Broken Pack", "state": "enabled", "import-fail": True,
+                       "author": "someone", "description": "", "files": ["https://example.test/broken"],
+                       "version": "1.0.0", "cnr_latest": "1.0.0"},
+    "comfyui-loose": {"id": "comfyui-loose", "title": "Loose Pack", "state": "enabled", "invalid-installation": True,
+                      "author": "someone", "description": "", "files": ["https://example.test/loose"],
+                      "version": "1.0.0", "cnr_latest": "1.0.0"},
+}
+
+
+def message(page, title):
+    try:
+        page.wait_for_function("(title) => document.querySelector('#cm-message-dialog h2')?.innerText.trim() == title", arg=title, timeout=5000)
+    except TimeoutError:
+        shown = page.evaluate("() => [...document.querySelectorAll('#cm-message-dialog, .comfy-modal')].filter((box) => box.checkVisibility()).map((box) => box.innerText)")
+        raise AssertionError(f"{title!r} is not shown; shown: {shown!r}") from None
+    assert page.evaluate("errors") == []
+    assert page.locator(".comfy-modal").filter(visible=True).count() == 0
+    return page.locator(MESSAGE)
+
+
+def kind_of(box):
+    return box.evaluate("box => [...box.classList].find((name) => /^cm-message-(error|warning|done|info|progress)$/.test(name)).slice('cm-message-'.length)")
+
+
+def items_of(box):
+    return box.locator(".cm-message-list li").evaluate_all("items => items.map((item) => item.innerText.split('\\n'))")
+
+
+def requested(page, path):
+    return page.evaluate("requested.filter((request) => request.path == '%s').map((request) => request.body)" % path)
+
+
+def answer(page, path, body, status=200, content_type=None):
+    page.evaluate("""([path, body, status, type]) => {
+        window.answers[path] = body;
+        (window.statuses ??= {})[path] = status;
+        if(type) (window.contentTypes ??= {})[path] = type;
+    }""", [path, body, status, content_type])
+
+
+def install_by_git_url(page, url):
+    page.once("dialog", lambda dialog: dialog.accept(url))
+    page.get_by_role("button", name="Install via Git URL", exact=True).click()
+
+
+def install_pip(page, packages):
+    page.once("dialog", lambda dialog: dialog.accept(packages))
+    page.get_by_role("button", name="Install PIP packages", exact=True).click()
+
+
+def restart_and_confirm(page, box):
+    box.get_by_role("button", name="Restart", exact=True).click()
+    page.get_by_text("Are you sure you'd like to reboot the server?").wait_for()
+    page.get_by_role("button", name="Confirm").click()
+    page.wait_for_function("requested.some((request) => request.method == 'POST' && request.path == '%s')" % REBOOT)
+
+
+def open_custom_nodes_manager(page, packs=PACKS):
+    answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": packs})
+    answer(page, "/v2/customnode/getmappings", {})
+    page.get_by_role("button", name="Custom Nodes Manager", exact=True).click()
+    page.locator(".cn-manager-grid .tg-body .tg-row").first.wait_for()
+
+
+@pytest.mark.parametrize("install, title, body", [
+    (lambda page: install_by_git_url(page, URL), "Nodepack installed", (GIT_URL, {"url": URL})),
+    (lambda page: install_pip(page, "verify-package"), "Pip packages scheduled", (PIP, {"packages": "verify-package"})),
+], ids=["git-url", "pip"])
+def test_an_install_that_needs_a_restart_asks_for_it_beside_its_buttons(page, install, title, body):
+    open_menu(page)
+    install(page)
+
+    box = message(page, title)
+    assert requested(page, body[0]) == [body[1]]
+    assert kind_of(box) == "done"
+    assert box.locator(".cm-message-restart").inner_text().startswith("Restart ComfyUI to ")
+    assert box.locator(".cm-message-body button:has-text('Restart')").count() == 0
+    assert box.locator(".cm-message-footer button").evaluate_all("""buttons => buttons.map((button) => {
+        const lines = new Set();
+        const words = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+        while(words.nextNode()) {
+            const range = document.createRange();
+            range.selectNodeContents(words.currentNode);
+            [...range.getClientRects()].forEach((rect) => lines.add(Math.round(rect.top)));
+        }
+        return [button.innerText.trim(), lines.size, button.classList.contains('cm-message-primary')];
+    })""") == [["Close", 1, False], ["Restart", 1, True]]
+    restart_and_confirm(page, box)
+
+
+def test_restart_of_an_install_on_comfy_desktop_closes_the_message_and_the_menu(page):
+    open_menu(page, electron=True)
+    install_by_git_url(page, URL)
+
+    box = message(page, "Nodepack installed")
+    box.get_by_role("button", name=re.compile("^restart$", re.IGNORECASE)).click()
+    page.wait_for_function("window.restarts == 1")
+    assert page.evaluate("errors") == []
+    assert page.locator(MESSAGE).count() == 0
+    page.locator("#cm-manager-dialog").wait_for(state="hidden")
+
+
+@pytest.mark.parametrize("install, typed, title", [
+    (install_by_git_url, "https://example.test/someone/<b>pack</b>\"'", "Nodepack installed"),
+    (install_pip, "<b>pack</b> & \"x\" 'y'", "Invalid package list"),
+], ids=["git-url", "pip"])
+def test_what_was_typed_shows_apart_as_typed(page, install, typed, title):
+    open_menu(page)
+    install(page, typed)
+
+    box = message(page, title)
+    assert box.locator(".cm-message-detail pre").text_content() == typed
+    assert box.locator("b").count() == 0
+
+
+def test_an_invalid_pip_list_is_a_failure_and_sends_nothing(page):
+    open_menu(page)
+    install_pip(page, "a & b")
+
+    box = message(page, "Invalid package list")
+    page.wait_for_timeout(300)
+    assert requested(page, PIP) == []
+    assert kind_of(box) == "error"
+
+
+def test_the_reason_the_server_gives_shows_with_what_it_is_about_and_is_text(page):
+    open_menu(page)
+    answer(page, PIP, 'no <b>such</b> & "package"', 400, "text/plain")
+    install_pip(page, "verify-package")
+
+    box = message(page, "Pip packages not scheduled")
+    assert kind_of(box) == "error"
+    assert items_of(box) == [["verify-package", 'no <b>such</b> & "package"']]
+    assert box.locator("b").count() == 0
+
+
+@pytest.mark.parametrize("body, title, flag", [
+    ({"reason": "allow_pip_install"}, "Install PIP packages is turned off", "allow_pip_install = true"),
+    (None, "Install via Git URL is turned off", "allow_git_url_install = true"),
+    ([], "Install via Git URL is turned off", "allow_git_url_install = true"),
+    ({"reason": 42}, "Install via Git URL is turned off", "allow_git_url_install = true"),
+], ids=["named-by-the-server", "null", "array", "not-a-name"])
+def test_a_refusal_of_an_install_names_the_setting_the_server_names_or_its_own(page, body, title, flag):
+    open_menu(page)
+    answer(page, GIT_URL, body, 403)
+    install_by_git_url(page, URL)
+
+    box = message(page, title)
+    assert kind_of(box) == "warning"
+    assert flag in [name for name, *_ in items_of(box)]
+
+
+def test_a_title_and_a_traceback_with_markup_show_as_text(page):
+    title, traceback = '<b>Pack</b> & "q"', 'Traceback (most recent call last):\nImportError: <b>x</b> & "q"'
+    open_menu(page)
+    answer(page, "/v2/customnode/import_fail_info", {"msg": traceback})
+    open_custom_nodes_manager(page, {"comfyui-broken": {**PACKS["comfyui-broken"], "title": title.replace("<", "&lt;").replace(">", "&gt;")}})
+    page.locator(".cn-btn-import-failed").click()
+
+    box = message(page, "Import failed")
+    assert box.locator(".cm-message-body > p").inner_text() == f"'{title}' failed to load when ComfyUI started."
+    assert box.locator(".cm-message-detail pre").text_content() == traceback
+    assert box.locator(".cm-message-last-line").inner_text() == 'ImportError: <b>x</b> & "q"'
+    assert box.locator("b").count() == 0
+
+
+@pytest.mark.parametrize("button, title", [
+    (".cn-btn-import-failed", "Import failed"),
+    (".cn-btn-invalid-installation", "Invalid installation"),
+], ids=["import-failed", "invalid-installation"])
+def test_what_a_row_says_of_its_nodepack_is_not_in_the_color_of_an_error(page, button, title):
+    page.add_style_tag(content=":root { --destructive: %s; --warning: %s; }" % (ERROR_COLOR, ERROR_COLOR))
+    open_menu(page)
+    answer(page, "/v2/customnode/import_fail_info", {"msg": "Traceback (most recent call last):\nImportError: no module named gguf"})
+    open_custom_nodes_manager(page)
+    page.locator(button).click()
+
+    box = message(page, title)
+    colors = box.evaluate("""box => [box, ...box.querySelectorAll('*')].filter((element) => element.checkVisibility()
+        && [...element.childNodes].some((node) => node.nodeType == 3 && node.textContent.trim()))
+        .map((element) => getComputedStyle(element).color)""")
+    assert ERROR_COLOR not in colors, colors
+
+
+def test_the_ids_the_registry_does_not_have_are_rows_as_the_workflow_has_them(page):
+    page.add_style_tag(content=TOKENS)
+    ids = ["pack-one", '<b>pack</b> & "two"', 3]
+    open_menu(page)
+    page.evaluate("""async (ids) => {
+        const { app } = await import('/scripts/app.js');
+        app.graph._nodes = ids.map((cnr_id, i) => ({type: 'Missing' + i, properties: {cnr_id}}));
+    }""", ids)
+    answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": PACKS})
+    answer(page, "/v2/customnode/getmappings", {})
+    page.get_by_role("button", name="Install Missing Custom Nodes", exact=True).click()
+
+    box = message(page, "Nodepacks not found")
+    assert kind_of(box) == "warning"
+    assert items_of(box) == [[str(cnr_id)] for cnr_id in ids]
+    assert box.locator("li").evaluate_all(ROWS) == [["rgb(70, 80, 90)", True, True]] * 3
+    assert box.locator("b").count() == 0
+
+
+def test_a_long_text_without_a_place_to_break_stays_inside_the_message(page):
+    long_url = "https://example.test/someone/" + "a" * 300
+    open_menu(page)
+    answer(page, GIT_URL, "", 400)
+    install_by_git_url(page, long_url)
+
+    box = message(page, "Nodepack not installed")
+    text = box.locator(".cm-message-list li span", has_text=long_url)
+    assert text.evaluate("""text => [text.scrollWidth <= text.clientWidth,
+        text.getBoundingClientRect().right <= text.closest('.cm-ui-dialog').getBoundingClientRect().right]""") == [True, True]
+
+
+def test_a_new_message_takes_the_place_of_the_one_shown(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+    answer(page, GIT_URL, "", 400)
+    install_by_git_url(page, URL)
+    message(page, "Nodepack not installed")
+
+    finish(page, {"comfyui-techstoolz": UPDATED})
+    message(page, "Update All")
+    assert page.locator(MESSAGE).count() == 1
+
+
+def test_close_and_the_x_of_the_frame_take_the_message_away(page):
+    open_menu(page)
+    answer(page, GIT_URL, "", 400)
+    install_by_git_url(page, URL)
+    message(page, "Nodepack not installed").get_by_role("button", name="Close", exact=True).last.click()
+    assert page.locator(MESSAGE).count() == 0
+
+    install_by_git_url(page, URL)
+    message(page, "Nodepack not installed").locator(".cm-ui-close").click()
+    assert page.locator(MESSAGE).count() == 0
+
+
+@dataclass
+class Message:
+    id: str
+    call: tuple
+    trigger: str
+    drive: Callable[[Page], None] | None
+    kind: str
+    title: str
+    says: tuple = ()
+    restart: bool = False
+    answers: dict = field(default_factory=dict)
+
+
+SNAPSHOT = "2026-12-10_00-00-00_snapshot"
+NEW_PACK = {"id": "comfyui-new", "title": "New Pack", "state": "not-installed", "author": "someone", "description": "",
+            "files": ["https://example.test/new"], "version": "1.0.0", "cnr_latest": "1.0.0"}
+OFF_PACK = {"comfyui-off": {"title": "Off Pack", "state": "disabled", "files": ["https://example.test/off"]}}
+MODEL = {"id": "model-x", "name": "Model X", "type": "checkpoint", "base": "SD1.5", "save_path": "default",
+         "description": "", "reference": "https://example.test/model-x", "filename": "model-x.safetensors",
+         "url": "https://example.test/model-x.safetensors", "size": "1MB", "installed": "False"}
+FAILED = {"json": {"failed": ["comfyui-broken"]}}
+
+
+def report_queue(page, detail):
+    page.evaluate("""async (detail) => {
+        const { api } = await import('/scripts/api.js');
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail}));
+    }""", detail)
+
+
+def last_batch(page):
+    page.wait_for_function("requested.some((request) => request.path == '%s')" % BATCH)
+    return page.evaluate("requested.filter((request) => request.path == '%s').at(-1).body" % BATCH)
+
+
+def ask_for(packs, remaining=None):
+    def drive(page):
+        answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": packs})
+        answer(page, "/v2/manager/queue/status", {"is_processing": False})
+        page.evaluate("""async (module) => {
+            await import(module);
+            const { api } = await import('/scripts/api.js');
+            api.dispatchEvent(new CustomEvent('cm-api-try-install-customnode', {detail: {
+                sender: 'Some Extension', msg: 'it needs Off Pack',
+                target: {title: 'Off Pack', installed: 'Disabled', files: ['https://example.test/off']}}}));
+        }""", EXTENSION + "cm-api.js")
+        page.get_by_role("button", name="Confirm").click()
+        if remaining is not None:
+            batch = last_batch(page)
+            report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": remaining,
+                                "nodepack_result": {batch["install"][0]["ui_id"]: "success"}, "model_result": {}})
+    return drive
+
+
+def custom_nodes_manager_with(page, *packs):
+    answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": {**PACKS, **{p["id"]: p for p in packs}}})
+    answer(page, "/v2/customnode/getmappings", {})
+    page.get_by_role("button", name="Custom Nodes Manager", exact=True).click()
+    page.locator(".cn-manager-grid .tg-body .tg-row").first.wait_for()
+
+
+def click_in_custom_nodes_manager(selector, *packs):
+    def drive(page):
+        custom_nodes_manager_with(page, *packs)
+        page.locator(selector).first.click()
+    return drive
+
+
+disable_broken_pack = click_in_custom_nodes_manager(".cn-manager-grid button[mode='disable']")
+
+
+def disable_broken_pack_and_report(result):
+    def drive(page):
+        disable_broken_pack(page)
+        batch = last_batch(page)
+        report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": 0,
+                            "nodepack_result": {batch["disable"][0]["ui_id"]: result}, "model_result": {}})
+    return drive
+
+
+def install_model(page):
+    answer(page, "/v2/externalmodel/getlist", {"models": [dict(MODEL)]})
+    page.get_by_role("button", name="Model Manager", exact=True).click()
+    page.locator(".cmm-manager-grid .cmm-btn-install").first.click()
+
+
+def install_model_and_report(result):
+    def drive(page):
+        install_model(page)
+        batch = last_batch(page)
+        report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": 0,
+                            "nodepack_result": {}, "model_result": {batch["install_model"][0]["ui_id"]: result}})
+    return drive
+
+
+def in_snapshot_manager(button):
+    def drive(page):
+        answer(page, "/v2/snapshot/getlist", {"items": [SNAPSHOT]})
+        page.get_by_role("button", name="Snapshot Manager", exact=True).click()
+        page.get_by_role("button", name=button, exact=True).click()
+    return drive
+
+
+def update_all(page):
+    page.get_by_role("button", name="Update All", exact=True).click()
+    finish(page, {"comfyui-techstoolz": UPDATED})
+
+
+def install_missing(page):
+    page.evaluate("""async () => {
+        const { app } = await import('/scripts/app.js');
+        app.graph._nodes = [{type: 'MissingNode', properties: {cnr_id: 'pack-one'}}];
+    }""")
+    answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": PACKS})
+    answer(page, "/v2/customnode/getmappings", {})
+    page.get_by_role("button", name="Install Missing Custom Nodes", exact=True).click()
+
+
+IMPORT_FAIL_INFO = {"/v2/customnode/import_fail_info": {"json": {"msg": "Traceback (most recent call last):\nImportError: no module named gguf"}}}
+ENABLE = "an extension asks for a disabled nodepack; Confirm"
+REFUSED = {"status": 400, "json": "Invalid target", **PLAIN_TEXT}
+NOT_ALLOWED = ("The security level of the Manager does not allow this action.", "security_level in config.ini")
+MESSAGES = [
+    Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), f"{ENABLE}; while the queue enables it",
+            ask_for(OFF_PACK), "progress", "Enabling nodepack", ("Enabling 'Off Pack'. ComfyUI restarts when it is done.",)),
+    Message("enable-failed", ("cm-api.js", '{ kind: "error", title: "Nodepack not enabled"'), f"{ENABLE}; the list has no such disabled nodepack",
+            ask_for({}), "error", "Nodepack not enabled", ("Off Pack", "No disabled nodepack with this address was found.")),
+    Message("enabled-busy", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), f"{ENABLE}; other work is queued behind it",
+            ask_for(OFF_PACK, remaining=2), "done", "Nodepack enabled",
+            ("'Off Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.", "Restart ComfyUI when they are done.")),
+    Message("reboot-refused", ("cm-api.js", "NOT_ALLOWED"), f"{ENABLE}; the server refuses the restart",
+            ask_for(OFF_PACK, remaining=1), "warning", "Not allowed", NOT_ALLOWED, answers={REBOOT: {"status": 403}}),
+    Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), f"{ENABLE}; the restart is sent",
+            ask_for(OFF_PACK, remaining=1), "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",)),
+    Message("update-all", ("comfyui-manager.js", '{ kind, title: "Update All"'), "Update All, when the queue ends",
+            update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
+    Message("pip-invalid", ("common.js", '{ kind: "error", title: "Invalid package list"'), "Install PIP packages with an & in the list",
+            lambda page: install_pip(page, "a & b"), "error", "Invalid package list", ("A package list cannot contain '&'.", "a & b")),
+    Message("pip-refused", ("common.js", "await flagRefusal(res, 'allow_pip_install')"), "Install PIP packages, refused by its own setting",
+            lambda page: install_pip(page, "verify-package"), "warning", "Install PIP packages is turned off",
+            ("It needs both of these:", "allow_pip_install = true", "network_mode = personal_cloud", "Both values are read once at ComfyUI startup"),
+            answers={PIP: {"status": 403, "json": {"reason": "allow_pip_install"}}}),
+    Message("pip-processed", ("common.js", '{ kind: "done", title: "Pip packages scheduled"'), "Install PIP packages, accepted",
+            lambda page: install_pip(page, "verify-package"), "done", "Pip packages scheduled",
+            ("They are installed when ComfyUI starts again.", "verify-package"), restart=True),
+    Message("pip-failed", ("common.js", '{ kind: "error", title: "Pip packages not scheduled"'), "Install PIP packages, any other answer",
+            lambda page: install_pip(page, "verify-package"), "error", "Pip packages not scheduled", ("verify-package", "the packages are not valid"),
+            answers={PIP: {"status": 400, "json": "the packages are not valid", **PLAIN_TEXT}}),
+    Message("git-url-invalid", ("common.js", '{ kind: "error", title: "Invalid Git URL"'), "Install via Git URL with an address that is not one",
+            lambda page: install_by_git_url(page, "not an address"), "error", "Invalid Git URL", ("Enter the address of a Git repository", "not an address")),
+    Message("git-url-wait", ("common.js", '{ kind: "progress", title: "Installing nodepack"'), "Install via Git URL, while the server works",
+            lambda page: install_by_git_url(page, URL), "progress", "Installing nodepack", ("Cloning the repository.", URL)),
+    Message("git-url-refused", ("common.js", "await flagRefusal(res, 'allow_git_url_install')"), "Install via Git URL, refused by its own setting",
+            lambda page: install_by_git_url(page, URL), "warning", "Install via Git URL is turned off", ("allow_git_url_install = true",),
+            answers={GIT_URL: {"status": 403, "json": {"reason": "allow_git_url_install"}}}),
+    Message("git-url-installed", ("common.js", '{ kind: "done", title: "Nodepack installed"'), "Install via Git URL, installed",
+            lambda page: install_by_git_url(page, URL), "done", "Nodepack installed", ("The nodepack was installed from its Git URL.", URL), restart=True),
+    Message("git-url-failed", ("common.js", '{ kind: "error", title: "Nodepack not installed"'), "Install via Git URL, failed",
+            lambda page: install_by_git_url(page, URL), "error", "Nodepack not installed", ("The terminal log has the reason.", URL, "HTTP 400"),
+            answers={GIT_URL: {"status": 400}}),
+    Message("import-fail-unrecorded", ("custom-nodes-manager.js", "{ kind: \"error\", title: \"Import failed\", text: `'${name}' failed to load when ComfyUI started. No"),
+            "IMPORT FAILED of a row, for a nodepack the server recorded no error of", click_in_custom_nodes_manager(".cn-btn-import-failed"),
+            "error", "Import failed", ("'Broken Pack' failed to load when ComfyUI started. No error message was recorded.",),
+            answers={"/v2/customnode/import_fail_info": {"status": 400}}),
+    Message("import-fail-unreadable", ("custom-nodes-manager.js", '{ kind: "error", title: "Import failed", text: "The error message could not be read."'),
+            "IMPORT FAILED of a row, and the server fails", click_in_custom_nodes_manager(".cn-btn-import-failed"),
+            "error", "Import failed", ("The error message could not be read.", "Broken Pack", "HTTP 500"),
+            answers={"/v2/customnode/import_fail_info": {"status": 500}}),
+    Message("import-fail", ("custom-nodes-manager.js", "{ kind: \"error\", title: \"Import failed\", text: `'${name}' failed to load when ComfyUI started.`, detail"),
+            "IMPORT FAILED of a row", click_in_custom_nodes_manager(".cn-btn-import-failed"),
+            "error", "Import failed", ("'Broken Pack' failed to load when ComfyUI started.", "ImportError: no module named gguf"), answers=IMPORT_FAIL_INFO),
+    Message("invalid-installation", ("custom-nodes-manager.js", '{ kind: "warning", title: "Invalid installation"'), "INVALID INSTALLATION of a row",
+            click_in_custom_nodes_manager(".cn-btn-invalid-installation"), "warning", "Invalid installation",
+            ("Loose Pack", "was not installed through ComfyUI-Manager, or its installation is damaged", "click Reinstall in the Action column")),
+    Message("versions-failed", ("custom-nodes-manager.js", '{ kind: "error", title: "Versions not loaded"'), "Install of a registry row, its versions cannot be read",
+            click_in_custom_nodes_manager(".cn-manager-grid button[mode='install']", NEW_PACK), "error", "Versions not loaded",
+            ("could not be read from ComfyRegistry", "New Pack", "HTTP 500"), answers={"/v2/customnode/versions/comfyui-new": {"status": 500}}),
+    Message("not-listed", ("custom-nodes-manager.js", "{ kind: \"error\", title: notDoneTitle(mode, 1)"), "none: the buttons of a row and of a "
+            "selection act only on rows that are listed, and a new filter clears the selection", None, "error", "Nodepack not installed"),
+    Message("submit-failed", ("custom-nodes-manager.js", "{ kind: \"error\", title: notDoneTitle(mode, target_items.length)"),
+            "an action on rows; the batch cannot be sent", disable_broken_pack, "error", "Nodepack not disabled",
+            ("The queue did not take the request, so nothing was done.", "Error:"), answers={BATCH: {"status": 500}}),
+    Message("refused-rows", ("custom-nodes-manager.js", "{ kind: outcomeKind(refused.length"), "an action on rows; the queue refuses rows",
+            disable_broken_pack, "error", "Nodepack not disabled", ("The queue refused it. The terminal log has the reason.", "Broken Pack"),
+            answers={BATCH: FAILED}),
+    Message("task-failed", ("custom-nodes-manager.js", "{ kind: outcomeKind(failures.length"), "an action on rows; a task of the queue fails",
+            disable_broken_pack_and_report("the folder is in use"), "error", "Nodepack not disabled", ("Broken Pack", "the folder is in use")),
+    Message("missing-ids", ("custom-nodes-manager.js", '{ kind: "warning", title: "Nodepacks not found"'), "Install Missing Custom Nodes, ids the registry does not have",
+            install_missing, "warning", "Nodepacks not found",
+            ("The workflow uses nodepacks that ComfyRegistry does not list.", "pack-one", "The cache may be outdated")),
+    Message("model-submit-failed", ("model-manager.js", '{ kind: "error", title: target_items.length'), "Install of a model; the batch cannot be sent",
+            install_model, "error", "Model not installed", ("The queue did not take the request, so nothing was installed.", "Error:"),
+            answers={BATCH: {"status": 500}}),
+    Message("model-refused", ("model-manager.js", "{ kind: outcomeKind(refused.length"), "Install of a model; the queue refuses it",
+            install_model, "error", "Model not installed", ("The queue refused it. The terminal log has the reason.", "Model X"),
+            answers={BATCH: {"json": {"failed": ["model-x"]}}}),
+    Message("model-task-failed", ("model-manager.js", "{ kind: outcomeKind(failures.length"), "Install of a model; its task fails",
+            install_model_and_report("the download failed"), "error", "Model not installed", ("The terminal log has the reason.", "Model X", "the download failed")),
+    Message("restore-refused", ("snapshot.js", "NOT_ALLOWED"), "Restore of a snapshot, refused by the security level",
+            in_snapshot_manager("Restore"), "warning", "Not allowed", NOT_ALLOWED, answers={"/v2/snapshot/restore": {"status": 403}}),
+    Message("restore-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: await'),
+            "Restore of a snapshot, another answer that is not ok", in_snapshot_manager("Restore"), "error", "Snapshot not restored",
+            (SNAPSHOT, "Invalid target"), answers={"/v2/snapshot/restore": REFUSED}),
+    Message("restore-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: String'),
+            "Restore of a snapshot, no answer", in_snapshot_manager("Restore"), "error", "Snapshot not restored",
+            (SNAPSHOT, "TypeError: Failed to fetch"), answers={"/v2/snapshot/restore": {"fails": True}}),
+    Message("remove-refused", ("snapshot.js", "NOT_ALLOWED"), "Remove of a snapshot, refused by the security level",
+            in_snapshot_manager("Remove"), "warning", "Not allowed", NOT_ALLOWED, answers={"/v2/snapshot/remove": {"status": 403}}),
+    Message("remove-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: await'),
+            "Remove of a snapshot, another answer that is not ok", in_snapshot_manager("Remove"), "error", "Snapshot not removed",
+            (SNAPSHOT, "HTTP 400"), answers={"/v2/snapshot/remove": {"status": 400}}),
+    Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String'),
+            "Remove of a snapshot, no answer", in_snapshot_manager("Remove"), "error", "Snapshot not removed",
+            (SNAPSHOT, "TypeError: Failed to fetch"), answers={"/v2/snapshot/remove": {"fails": True}}),
+    Message("backup-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, no answer",
+            in_snapshot_manager("Save snapshot"), "error", "Snapshot not saved", ("TypeError: Failed to fetch",),
+            answers={"/v2/snapshot/save": {"fails": True}}),
+    Message("snapshot-list-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot list not loaded"'), "none: show() of the Snapshot Manager "
+            "does not wait for invalidateControl(), so nothing in its try throws", None, "error", "Snapshot list not loaded"),
+]
+
+
+def calls_of_show_message():
+    for path in sorted(JS.glob("*.js")):
+        source = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"(?<![\w.])show_message\(", source):
+            if source[max(0, match.start() - len("function ")):match.start()] != "function ":
+                yield path.name, source.count("\n", 0, match.start()) + 1, re.sub(r"\s+", " ", source[match.end():match.end() + 160])
+
+
+def rows_by_call():
+    rows = {}
+    for row in MESSAGES:
+        rows.setdefault(row.call, []).append(row)
+    pairs, taken = [], {}
+    for file, line, argument in calls_of_show_message():
+        matches = [call for call in rows if call[0] == file and argument.startswith(call[1])]
+        assert len(matches) == 1, (file, line, argument, matches)
+        call = matches[0]
+        index = taken.get(call, 0)
+        taken[call] = index + 1
+        pairs.append((file, line, rows[call][index] if index < len(rows[call]) else None))
+    return pairs, {call: len(messages) - taken.get(call, 0) for call, messages in rows.items()}
+
+
+def test_every_call_of_show_message_has_a_row():
+    pairs, left = rows_by_call()
+    assert [f"{file}:{line}" for file, line, row in pairs if row is None] == []
+    assert {call: count for call, count in left.items() if count} == {}
+    assert len(pairs) == len(MESSAGES)
+
+
+OBSERVE = """() => {
+    window.shown = [];
+    const look = () => {
+        for(const box of document.querySelectorAll('.comfy-modal')) {
+            if(box.checkVisibility()) {
+                window.shown.push({box: '.comfy-modal', text: box.innerText});
+            }
+        }
+        const box = document.querySelector('#cm-message-dialog');
+        if(!box?.checkVisibility()) return;
+        const seen = {
+            box: '#cm-message-dialog',
+            kind: [...box.classList].find((name) => /^cm-message-(error|warning|done|info|progress)$/.test(name))?.slice('cm-message-'.length),
+            title: box.querySelector('h2')?.innerText.trim(),
+            body: box.querySelector('.cm-message-body')?.innerText,
+            buttons: [...box.querySelectorAll('.cm-message-footer button')].map((button) => [button.innerText.trim(), button.classList.contains('cm-message-primary')]),
+        };
+        if(JSON.stringify(window.shown.at(-1)) != JSON.stringify(seen)) {
+            window.shown.push(seen);
+        }
+    };
+    new MutationObserver(look).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
+}"""
+
+
+@pytest.mark.parametrize("row", [
+    pytest.param(row, id=row.id, marks=[pytest.mark.skip(reason=row.trigger)] if row.drive is None else [])
+    for row in MESSAGES])
+def test_each_message_says_what_happened_to_what_and_why(page, row):
+    open_menu(page)
+    page.evaluate(OBSERVE)
+    for path, how in row.answers.items():
+        if how.get("fails"):
+            page.evaluate("(path) => (window.unreachable ??= []).push(path)", path)
+        else:
+            answer(page, path, how.get("json", ""), how.get("status", 200), how.get("contentType"))
+    row.drive(page)
+
+    try:
+        page.wait_for_function("(title) => shown.some((seen) => seen.title == title)", arg=row.title, timeout=5000)
+    except TimeoutError:
+        raise AssertionError(f"{row.title!r} is not shown; shown: {page.evaluate('shown')!r}") from None
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+    shown = page.evaluate("shown")
+    assert [seen for seen in shown if seen["box"] != MESSAGE] == []
+    seen = [seen for seen in shown if seen["title"] == row.title][-1]
+    assert seen["kind"] == row.kind, seen
+    assert [piece for piece in row.says if piece not in seen["body"]] == [], seen
+    buttons = dict(seen["buttons"])
+    assert ("Restart" in buttons) == row.restart, buttons
+    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else ["Restart" if row.restart else "Close"]), buttons

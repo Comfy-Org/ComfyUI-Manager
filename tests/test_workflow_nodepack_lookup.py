@@ -114,11 +114,11 @@ def open_list(page, mode, packs, nodes, registered, mapped=True):
         manager.show(CustomNodesManager.ShowMode[mode]);
     }""", {"module": EXTENSION + "custom-nodes-manager.js", "mode": mode, "server": server, "nodes": nodes,
            "registered": registered})
-    page.wait_for_function("/^[\\d,]+ custom nodes$/.test(document.querySelector('.cn-manager-status').textContent)")
+    page.wait_for_function("/^[\\d,]+ nodepacks?$/.test(document.querySelector('.cn-manager-status').textContent)")
     return page.evaluate("""() => ({
         rows: [...document.querySelectorAll('.cn-manager-grid .tg-body .cn-pack-name')].map(cell => cell.innerText.trim()),
         status: document.querySelector('.cn-manager-status').textContent,
-        message: document.querySelector('.comfy-modal')?.innerText ?? '',
+        message: document.querySelector('#cm-message-dialog')?.innerText ?? '',
     })""")
 
 
@@ -130,14 +130,14 @@ def workflow_node(cnr_id):
 def test_in_workflow_lists_the_installed_nodepack_of_a_node(page, cnr_id):
     shown = open_list(page, "IN_WORKFLOW", node_packs("enabled"), [workflow_node(cnr_id)], [NODE])
 
-    assert shown == {"rows": [TITLE], "status": "1 custom nodes", "message": ""}
+    assert shown == {"rows": [TITLE], "status": "1 nodepack", "message": ""}
     assert page.errors == []
 
 
 def test_in_workflow_lists_nothing_for_a_node_whose_id_is_a_number(page):
     shown = open_list(page, "IN_WORKFLOW", node_packs("enabled"), [workflow_node(123)], [NODE])
 
-    assert shown == {"rows": [], "status": "0 custom nodes", "message": ""}
+    assert shown == {"rows": [], "status": "0 nodepacks", "message": ""}
     assert page.errors == []
 
 
@@ -146,7 +146,7 @@ def test_in_workflow_lists_nothing_for_a_node_whose_id_is_a_number(page):
 def test_missing_lists_the_nodepack_of_an_unknown_node_without_saying_it_is_not_in_the_registry(page, cnr_id, mapped):
     shown = open_list(page, "MISSING", node_packs("not-installed"), [workflow_node(cnr_id)], [], mapped)
 
-    assert shown == {"rows": [TITLE], "status": "1 custom nodes", "message": ""}
+    assert shown == {"rows": [TITLE], "status": "1 nodepack", "message": ""}
     assert page.errors == []
 
 
@@ -157,7 +157,7 @@ def test_missing_says_which_id_of_the_workflow_no_nodepack_has(page, cnr_id):
     shown = open_list(page, "MISSING", node_packs("not-installed"), [node], [])
 
     assert shown["rows"] == []
-    assert "Failed to find the following ComfyRegistry list." in shown["message"]
+    assert "The workflow uses nodepacks that ComfyRegistry does not list." in shown["message"]
     assert str(cnr_id) in shown["message"]
     assert page.errors == []
 
@@ -182,7 +182,7 @@ def test_in_workflow_does_not_list_a_nodepack_named_as_the_core_for_a_built_in_n
 
     shown = open_list(page, "IN_WORKFLOW", with_core_lookalike(node_packs("enabled"), "enabled"), [node], ["KSampler"])
 
-    assert shown == {"rows": [], "status": "0 custom nodes", "message": ""}
+    assert shown == {"rows": [], "status": "0 nodepacks", "message": ""}
     assert page.errors == []
 
 

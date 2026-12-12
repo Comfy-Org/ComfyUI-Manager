@@ -8,7 +8,7 @@ import {
 	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
 	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
-	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme
+	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind
 } from  "./common.js";
 
 // Registry titles, names and descriptions are server-escaped; other fields are raw.
@@ -19,6 +19,14 @@ import ManagerGrid from "./manager-grid.js";
 loadCss("./custom-nodes-manager.css");
 
 const gridId = "node";
+
+const ACTION_DONE = { install: "installed", enable: "enabled", disable: "disabled", update: "updated", fix: "fixed", reinstall: "reinstalled", uninstall: "uninstalled" };
+function notDoneTitle(mode, count) {
+	if(mode == "switch") {
+		return count > 1 ? "Versions not switched" : "Version not switched";
+	}
+	return `${count > 1 ? "Nodepacks" : "Nodepack"} not ${ACTION_DONE[mode]}`;
+}
 
 const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder and installs the nodepack again.";
 
@@ -515,7 +523,7 @@ export class CustomNodesManager {
 				click: async (e) => {
 					const url = await customPrompt("Please enter the URL of the Git repository to install", "");
 					if (url !== null) {
-						install_via_git_url(url, this.manager_dialog);
+						install_via_git_url(url);
 					}
 				}
 			}
@@ -547,7 +555,7 @@ export class CustomNodesManager {
 		grid.bind('onUpdated', (e, d) => {
 			const viewRows = grid.viewRows;
             prevViewRowsLength = viewRows.length;
-            this.showStatus(`${prevViewRowsLength.toLocaleString()} custom nodes`);
+            this.showStatus(`${prevViewRowsLength.toLocaleString()} ${prevViewRowsLength == 1 ? "nodepack" : "nodepacks"}`);
 		});
 
 		grid.bind('onSelectChanged', (e, changes) => {
@@ -769,18 +777,17 @@ export class CustomNodesManager {
 									body: JSON.stringify(info)
 								});
 
-		let res = await response.json();
-
-		// `title` is server-escaped; `res['msg']` below is raw and is escaped.
-		let title = `<FONT COLOR=GREEN><B>Error message occurred while importing the '${String(rowItem.title ?? '')}' module.</B></FONT><BR><HR><BR>`
-
-		if(res.code == 400)
-		{
-			show_message(title+'The information is not available.')
+		const name = textOfHTML(rowItem.title ?? '');
+		if(response.status == 400) {
+			show_message({ kind: "error", title: "Import failed", text: `'${name}' failed to load when ComfyUI started. No error message was recorded.` });
+			return;
 		}
-		else {
-			show_message(title+sanitizeHTML(res['msg']).replace(/ /g, '&nbsp;').replace(/\n/g, '<BR>'));
+		if(!response.ok) {
+			show_message({ kind: "error", title: "Import failed", text: "The error message could not be read.", lists: [{ items: [{ name, reason: await failureReason(response) }] }] });
+			return;
 		}
+		const res = await response.json();
+		show_message({ kind: "error", title: "Import failed", text: `'${name}' failed to load when ComfyUI started.`, detail: res['msg'] });
 	}
 
 	renderGrid() {
@@ -825,7 +832,12 @@ export class CustomNodesManager {
 					button.className = 'cn-btn-invalid-installation';
 					button.innerText = 'INVALID INSTALLATION ↗';
 					button.title = INVALID_INSTALLATION_GUIDANCE;
-					button.onclick = () => show_message(`<span style="color: var(--fg-color)"><B>The '${String(title ?? '')}' nodepack is an invalid installation.</B><BR><HR><BR>${INVALID_INSTALLATION_GUIDANCE}<BR><BR>To fix it, click <B>Reinstall</B> in the Action column of its row.</span>`);
+					button.onclick = () => show_message({
+						kind: "warning",
+						title: "Invalid installation",
+						lists: [{ items: [{ name: textOfHTML(rowItem.title ?? ''), reason: INVALID_INSTALLATION_GUIDANCE }] }],
+						hint: "To fix it, click Reinstall in the Action column of its row."
+					});
 					container.appendChild(button);
 					container.appendChild(document.createElement('br'));
 				} else if (rowItem.action === 'import-fail') {
@@ -1592,7 +1604,7 @@ export class CustomNodesManager {
             });
 		}
 		else {
-			show_message('Failed to fetch versions from ComfyRegistry.');
+			show_message({ kind: "error", title: "Versions not loaded", text: "The versions of the nodepack could not be read from ComfyRegistry.", lists: [{ items: [{ name: textOfHTML(title), reason: await failureReason(res) }] }] });
 		}
 	}
 
@@ -1600,7 +1612,7 @@ export class CustomNodesManager {
 		const { target, label, mode} = btn;
 
 		if(mode === "uninstall") {
-			title = title || `${list.length} custom nodes`;
+			title = title || `${list.length} nodepacks`;
 
 			const confirmed = await customConfirm(`Are you sure uninstall ${title}?`);
 			if (!confirmed) {
@@ -1609,7 +1621,7 @@ export class CustomNodesManager {
 		}
 
 		if(mode === "reinstall") {
-			title = title || `${list.length} custom nodes`;
+			title = title || `${list.length} nodepacks`;
 
 			const what = list.length > 1 ? "their folders and installs the nodepacks" : "its folder and installs the nodepack";
 			const confirmed = await customConfirm(`Reinstall ${title}? This deletes ${what} again.`);
@@ -1622,6 +1634,7 @@ export class CustomNodesManager {
 		this.showError("");
 
 		let errorMsg = "";
+		let failure;
 
 		let target_items = [];
 
@@ -1631,7 +1644,8 @@ export class CustomNodesManager {
 			const item = this.grid.getRowItemBy("hash", hash);
 
 			if (!item) {
-				errorMsg = `Not found custom node: ${sanitizeHTML(String(hash))}`;
+				errorMsg = `Not found nodepack: ${sanitizeHTML(String(hash))}`;
+				failure = { name: hash, reason: "This nodepack is not in the list." };
 				break;
 			}
 
@@ -1681,7 +1695,7 @@ export class CustomNodesManager {
 
 		if(errorMsg) {
 			this.showError(errorMsg);
-			show_message("[Installation Errors]\n"+errorMsg);
+			show_message({ kind: "error", title: notDoneTitle(mode, 1), lists: [{ items: [failure] }] });
 
 			// reset
 			for(let k in target_items) {
@@ -1706,7 +1720,7 @@ export class CustomNodesManager {
 			} catch (error) {
 				errorMsg = `Failed to submit installation request: ${sanitizeHTML(String(error))}`;
 				this.showError(errorMsg);
-				show_message("[Installation Errors]\n" + errorMsg);
+				show_message({ kind: "error", title: notDoneTitle(mode, target_items.length), text: "The queue did not take the request, so nothing was done.", detail: String(error) });
 				target.classList.remove("cn-btn-loading");
 				this.element.querySelectorAll(".cn-btn-loading").forEach(button => {
 					button.classList.remove("cn-btn-loading");
@@ -1716,13 +1730,15 @@ export class CustomNodesManager {
 				this.install_context = undefined;
 				return;
 			}
+			const refused = [];
 			for (const id of failed) {
 				const item = target_items.find(item => item.originalData.id === id);
 				errorMsg += `[FAIL] ${item?.title ?? sanitizeHTML(String(id))}\n`;
+				refused.push(item ? textOfHTML(item.title) : id);
 			}
 			if (errorMsg) {
 				this.showError(errorMsg);
-				show_message("[Installation Errors]\n" + errorMsg);
+				show_message({ kind: outcomeKind(refused.length, target_items.length), title: notDoneTitle(mode, refused.length), text: `The queue refused ${refused.length > 1 ? "them" : "it"}. The terminal log has the reason.`, lists: [{ items: refused }] });
 			}
 
 			showTerminal();
@@ -1741,7 +1757,7 @@ export class CustomNodesManager {
 	}
 
 	async checkUpdate(mode) {
-		infoToast('Fetching updated information. This may take some time if many custom nodes are installed.');
+		infoToast('Fetching updated information. This may take some time if many nodepacks are installed.');
 		this.showStatus("Checking updates ...");
 
 		this.checkId = generateUUID();
@@ -1851,7 +1867,7 @@ export class CustomNodesManager {
 
 		if(context.targets.some(item => item.restart)) {
 			this.showRestart();
-			this.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+			this.showMessage(`To apply the installed/updated/disabled/enabled nodepack, please restart ComfyUI. And refresh browser.`, "red");
 		}
 	}
 
@@ -1869,12 +1885,16 @@ export class CustomNodesManager {
 		target.classList.remove("cn-btn-loading");
 
 		let errorMsg = "";
+		const failures = [];
 
 		for(let hash in result){
 			let v = result[hash];
 
-			if(v != 'success' && v != 'skip')
+			if(v != 'success' && v != 'skip') {
 				errorMsg += sanitizeHTML(String(v))+'\n';
+				const item = self.install_context.targets.find((target) => target.hash == hash);
+				failures.push({ name: item ? textOfHTML(item.title) : hash, reason: String(v) });
+			}
 		}
 
 		for(let k in self.install_context.targets) {
@@ -1884,17 +1904,17 @@ export class CustomNodesManager {
 
 		if (errorMsg) {
 			self.showError(errorMsg);
-			show_message("Installation Error:\n"+errorMsg);
+			show_message({ kind: outcomeKind(failures.length, Object.keys(result).length), title: notDoneTitle(mode, failures.length), lists: [{ items: failures }] });
 		} else {
-			self.showStatus(`${label} ${Object.keys(result).length} custom node(s) successfully`);
+			self.showStatus(`${label} ${Object.keys(result).length} nodepack(s) successfully`);
 		}
 
 		if(info.restart_required) {
 			self.showRestart();
-			self.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
+			self.showMessage(`To apply the installed/updated/disabled/enabled nodepack, please restart ComfyUI. And refresh browser.`, "red");
 		}
 
-		infoToast(`[ComfyUI-Manager] All node pack tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
+		infoToast(`[ComfyUI-Manager] All nodepack tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		self.install_context = undefined;
 	}
 
@@ -2007,12 +2027,13 @@ export class CustomNodesManager {
 
 
 		if(unresolved_cnr_list.length > 0) {
-			let error_msg = "Failed to find the following ComfyRegistry list.\nThe cache may be outdated, or the nodes may have been removed from ComfyRegistry.<HR>";
-			for(let i in unresolved_cnr_list) {
-				error_msg += '<li>'+sanitizeHTML(String(unresolved_cnr_list[i]))+'</li>';
-			}
-
-			show_message(error_msg);
+			show_message({
+				kind: "warning",
+				title: "Nodepacks not found",
+				text: "The workflow uses nodepacks that ComfyRegistry does not list.",
+				lists: [{ items: unresolved_cnr_list.map(String) }],
+				hint: "The cache may be outdated, or the nodepacks were removed from ComfyRegistry."
+			});
 		}
 
 		if(outdated_comfyui) {
@@ -2190,12 +2211,12 @@ export class CustomNodesManager {
 			}
 		}
 
-		this.showStatus(`Loading custom nodes (${mode}) ...`);
+		this.showStatus(`Loading nodepacks (${mode}) ...`);
 
 		// a server that was not restarted since its update still fetches every repository without skip_update
 		const res = await fetchData(`/v2/customnode/getlist?mode=${mode}&skip_update=true`);
 		if (res.error) {
-			this.showError(res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get custom node list.");
+			this.showError(res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get nodepack list.");
 			this.hideLoading();
 			return;
 		}

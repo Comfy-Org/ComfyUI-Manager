@@ -2862,7 +2862,7 @@ def check_state_of_git_node_pack_single(item, do_fetch=False, do_update_check=Tr
                 elif do_update and not success:
                     item['update-state'] = 'fail'
             except Exception:
-                print(f"[ComfyUI-Manager] Failed to check state of the git node pack: {dir_path}")
+                print(f"[ComfyUI-Manager] Failed to check state of the git nodepack: {dir_path}")
 
 
 def get_installed_pip_packages():
@@ -2938,7 +2938,7 @@ async def get_current_snapshot(custom_nodes_only = False):
                             continue
                         git_custom_nodes[url] = dict(hash=commit_hash, disabled=is_disabled)
                 except Exception:
-                    print(f"Failed to extract snapshots for the custom node '{path}'.")
+                    print(f"Failed to extract snapshots for the nodepack '{path}'.")
 
             elif path.endswith('.py'):
                 is_disabled = path.endswith(".py.disabled")
@@ -3505,7 +3505,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                         processed_urls.append(x)
                         continue
 
-                    # the url of the snapshot is what is cloned: the node list may not have the node pack, or have another repository under its name
+                    # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
                         res = unified_manager._install_git(pack_id, 'nightly', x, instant_execution=True, no_deps=False, return_postinstall=True)
                     except Exception as e:
