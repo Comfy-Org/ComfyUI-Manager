@@ -413,8 +413,9 @@ MESSAGES = [
     Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String'),
             "Remove of a snapshot, and no answer comes", REMOVE, "error", "Snapshot not removed", (SNAPSHOT, "Failed to fetch"),
             answers={**SNAPSHOT_LIST, "/snapshot/remove": {"fails": True}}),
-    Message("backup-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and no answer comes",
-            SAVE, "error", "Snapshot not saved", ("Failed to fetch",), answers={**SNAPSHOT_LIST, "/snapshot/save": {"fails": True}}),
+    Message("backup-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and the server cannot write it",
+            SAVE, "error", "Snapshot not saved", ("Permission denied",),
+            answers={**SNAPSHOT_LIST, "/snapshot/save": {"status": 400, "text": "Permission denied", "contentType": "text/plain"}}),
     Message("snapshot-list-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot list not loaded"'), "none: the try of SnapshotManager.show holds "
             "no statement that throws (the list is read by a call it does not await)", "", "error", "Snapshot list not loaded"),
 ]

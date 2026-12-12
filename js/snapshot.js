@@ -65,16 +65,22 @@ async function remove_snapshot(target) {
 }
 
 async function save_current_snapshot() {
+	let reason = null;
 	try {
 		const response = await api.fetchApi('/snapshot/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
-		return true;
+		if(!response.ok) {
+			reason = await failureReason(response);
+		}
 	}
 	catch(exception) {
-		show_message({ kind: "error", title: "Snapshot not saved", detail: String(exception) });
-		return false;
+		reason = String(exception);
 	}
-	finally {
-		await SnapshotManager.instance.invalidateControl();
+
+	await SnapshotManager.instance.invalidateControl();
+	if(reason) {
+		show_message({ kind: "error", title: "Snapshot not saved", detail: reason });
+	}
+	else {
 		SnapshotManager.instance.updateMessage("<BR>Current snapshot saved.");
 	}
 }
