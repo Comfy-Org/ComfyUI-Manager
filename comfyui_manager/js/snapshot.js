@@ -1,18 +1,9 @@
-import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js"
 import { ComfyDialog, $el } from "../../scripts/ui.js";
-import { manager_instance, rebootAPI, show_message, loadCss, sanitizeHTML } from  "./common.js";
+import { manager_instance, rebootAPI, show_message, failureReason, NOT_ALLOWED, loadCss, sanitizeHTML } from  "./common.js";
 import { buildGuiFrame } from "./comfyui-gui-builder.js";
 
 loadCss("./snapshot.css");
-
-// The server gives its reason as plain text, and most refusals carry none.
-// For those, and for the error page of a proxy, show the status line.
-async function failureReason(response) {
-	const plain = (response.headers.get('Content-Type') || '').startsWith('text/plain');
-	const text = plain ? await response.text() : '';
-	return sanitizeHTML(text || `HTTP ${response.status} ${response.statusText}`.trim());
-}
 
 async function restore_snapshot(target) {
 	if(SnapshotManager.instance) {
@@ -21,21 +12,20 @@ async function restore_snapshot(target) {
 			const response = await api.fetchApi(`/v2/snapshot/restore?target=${target}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
 
 			if(response.status == 403) {
-				show_message('This action is not allowed with this security level configuration.');
+				show_message(NOT_ALLOWED);
 				return false;
 			}
 
 			if(!response.ok) {
-				show_message(`Restore snapshot failed: ${sanitizeHTML(String(target))} / ${await failureReason(response)}`);
+				show_message({ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: await failureReason(response) }] }] });
 				return false;
 			}
 
-			app.ui.dialog.close();
 			scheduled = true;
 			return true;
 		}
 		catch(exception) {
-			show_message(`Restore snapshot failed: ${sanitizeHTML(String(target))} / ${sanitizeHTML(String(exception))}`);
+			show_message({ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: String(exception) }] }] });
 			return false;
 		}
 		finally {
@@ -53,20 +43,19 @@ async function remove_snapshot(target) {
 			const response = await api.fetchApi(`/v2/snapshot/remove?target=${target}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
 
 			if(response.status == 403) {
-				show_message('This action is not allowed with this security level configuration.');
+				show_message(NOT_ALLOWED);
 				return false;
 			}
 
 			if(!response.ok) {
-				show_message(`Remove snapshot failed: ${sanitizeHTML(String(target))} / ${await failureReason(response)}`);
+				show_message({ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: await failureReason(response) }] }] });
 				return false;
 			}
 
-			app.ui.dialog.close();
 			return true;
 		}
 		catch(exception) {
-			show_message(`Remove snapshot failed: ${sanitizeHTML(String(target))} / ${sanitizeHTML(String(exception))}`);
+			show_message({ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String(exception) }] }] });
 			return false;
 		}
 		finally {
@@ -78,11 +67,10 @@ async function remove_snapshot(target) {
 async function save_current_snapshot() {
 	try {
 		const response = await api.fetchApi('/v2/snapshot/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
-		app.ui.dialog.close();
 		return true;
 	}
 	catch(exception) {
-		show_message(`Backup snapshot failed: ${exception}`);
+		show_message({ kind: "error", title: "Snapshot not saved", detail: String(exception) });
 		return false;
 	}
 	finally {
@@ -319,7 +307,7 @@ export class SnapshotManager extends ComfyDialog {
 			this.element.style.zIndex = 1099;
 		}
 		catch(exception) {
-			app.ui.dialog.show(`Failed to get external model list. / ${exception}`);
+			show_message({ kind: "error", title: "Snapshot list not loaded", detail: String(exception) });
 		}
 	}
 }

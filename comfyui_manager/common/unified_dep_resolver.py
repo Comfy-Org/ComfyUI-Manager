@@ -1,7 +1,7 @@
 """Unified Dependency Resolver for ComfyUI Manager.
 
-Resolves and installs all node-pack dependencies at once using ``uv pip compile``
-followed by ``uv pip install -r``, replacing per-node-pack ``pip install`` calls.
+Resolves and installs all nodepack dependencies at once using ``uv pip compile``
+followed by ``uv pip install -r``, replacing per-nodepack ``pip install`` calls.
 
 Responsibility scope
 --------------------
@@ -48,7 +48,7 @@ class PackageRequirement:
     """Individual package dependency."""
     name: str       # Normalised package name
     spec: str       # Original spec string (e.g. ``torch>=2.0``)
-    source: str     # Absolute path of the source node pack
+    source: str     # Absolute path of the source nodepack
 
 
 @dataclass
@@ -57,7 +57,7 @@ class CollectedDeps:
     requirements: list[PackageRequirement] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)
     sources: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
-    """pkg_name → [(pack_path, pkg_spec), ...] — tracks which node packs request each package."""
+    """pkg_name → [(pack_path, pkg_spec), ...] — tracks which nodepacks request each package."""
     extra_index_urls: list[str] = field(default_factory=list)
 
 
@@ -124,7 +124,7 @@ _CREDENTIAL_PATTERN = re.compile(r'://([^@]+)@')
 
 
 def collect_node_pack_paths(custom_nodes_dirs: list[str]) -> list[str]:
-    """Collect all installed node-pack directory paths.
+    """Collect all installed nodepack directory paths.
 
     Parameters
     ----------
@@ -134,7 +134,7 @@ def collect_node_pack_paths(custom_nodes_dirs: list[str]) -> list[str]:
     Returns
     -------
     list[str]
-        Paths of node-pack directories (immediate subdirectories of each base).
+        Paths of nodepack directories (immediate subdirectories of each base).
     """
     paths: list[str] = []
     for base in custom_nodes_dirs:
@@ -150,7 +150,7 @@ def collect_base_requirements(comfy_path: str) -> list[str]:
     """Read ComfyUI's own base requirements as constraint lines.
 
     Reads ``requirements.txt`` and ``manager_requirements.txt`` from *comfy_path*.
-    These are ComfyUI-level dependencies only — never read from node packs.
+    These are ComfyUI-level dependencies only — never read from nodepacks.
 
     Parameters
     ----------
@@ -177,13 +177,13 @@ def collect_base_requirements(comfy_path: str) -> list[str]:
 class UnifiedDepResolver:
     """Unified dependency resolver.
 
-    Resolves and installs all dependencies of (installed + new) node packs at
+    Resolves and installs all dependencies of (installed + new) nodepacks at
     once using *uv*.
 
     Parameters
     ----------
     node_pack_paths:
-        Absolute paths of node-pack directories to consider.
+        Absolute paths of nodepack directories to consider.
     base_requirements:
         Lines from ComfyUI's own ``requirements.txt`` (used as constraints).
     blacklist:
@@ -270,7 +270,7 @@ class UnifiedDepResolver:
     # ------------------------------------------------------------------
 
     def collect_requirements(self) -> CollectedDeps:
-        """Collect dependencies from all node packs."""
+        """Collect dependencies from all nodepacks."""
         requirements: list[PackageRequirement] = []
         skipped: list[tuple[str, str]] = []
         sources: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -284,7 +284,7 @@ class UnifiedDepResolver:
         )
 
         for pack_path in self.node_pack_paths:
-            # Exclude disabled node packs (directory-based mechanism).
+            # Exclude disabled nodepacks (directory-based mechanism).
             if self._is_disabled_path(pack_path):
                 continue
 
@@ -701,7 +701,7 @@ def attribute_conflicts(
     sources: dict[str, list[tuple[str, str]]],
     conflicts: list[str],
 ) -> dict[str, list[tuple[str, str]]]:
-    """Cross-reference conflict packages with their requesting node packs.
+    """Cross-reference conflict packages with their requesting nodepacks.
 
     Uses word-boundary regex to prevent false-positive prefix matches
     (e.g. ``torch`` does NOT match ``torchvision`` or ``torch_audio``).

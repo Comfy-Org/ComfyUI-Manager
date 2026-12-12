@@ -155,10 +155,14 @@ test.describe('Snapshot Manager', () => {
   }
 
   async function messageDialog(page: import('@playwright/test').Page) {
-    return page.evaluate(async () => {
-      const { app } = await import('/scripts/app.js');
-      const element = app.ui.dialog.element;
-      return { text: element.textContent, markup: element.querySelectorAll('b, i').length };
+    return page.evaluate(() => {
+      const element = document.querySelector('#cm-message-dialog');
+      return {
+        title: element?.querySelector('h2')?.textContent.trim() ?? '',
+        text: element?.querySelector('.cm-message-body')?.textContent ?? '',
+        items: [...(element?.querySelectorAll('li') ?? [])].map((item) => [...item.children].map((part) => part.textContent)),
+        markup: element?.querySelectorAll('.cm-message-body b, .cm-message-body i:not(.mdi)').length ?? 0,
+      };
     });
   }
 
@@ -176,8 +180,8 @@ test.describe('Snapshot Manager', () => {
 
         const name = await clickAction(page, action, status, body, contentType);
 
-        await expect.poll(async () => (await messageDialog(page)).text)
-          .toContain(`${action} snapshot failed: ${name} / ${reason}`);
+        await expect.poll(async () => (await messageDialog(page)).title).toBe(`Snapshot not ${action == 'Restore' ? 'restored' : 'removed'}`);
+        expect((await messageDialog(page)).items).toEqual([[name, reason]]);
         expect((await messageDialog(page)).text).not.toContain('Bad Gateway<');
         expect((await messageDialog(page)).markup).toBe(0);
         // Nothing was scheduled, so there is nothing to restart for.
@@ -190,8 +194,8 @@ test.describe('Snapshot Manager', () => {
   test('a Restore refused by the security level asks for no restart', async ({ page }) => {
     await clickAction(page, 'Restore', 403, '');
 
-    await expect.poll(async () => (await messageDialog(page)).text)
-      .toContain('This action is not allowed with this security level configuration.');
+    await expect.poll(async () => (await messageDialog(page)).title).toBe('Not allowed');
+    expect((await messageDialog(page)).text).toContain('The security level of the Manager does not allow this action.');
     await expect(page.locator('#cm-reboot-button2')).toHaveCount(0);
   });
 
