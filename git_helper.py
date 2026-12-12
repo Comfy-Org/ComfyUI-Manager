@@ -337,7 +337,7 @@ def checkout_custom_node_hash(git_custom_node_infos):
                         repo.git.checkout(item['hash'])
 
             except Exception:
-                print(f"Failed to restore snapshots for the custom node '{path}'")
+                print(f"Failed to restore snapshots for the nodepack '{path}'")
 
     # clone missing
     for k, v in git_custom_node_infos.items():

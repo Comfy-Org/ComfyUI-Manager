@@ -280,7 +280,7 @@ scope, said = cm_cli('show', 'update', app={app})
 help = lambda name: ' '.join(typer.testing.CliRunner().invoke(scope['app'], [name, '--help'], env={{'COLUMNS': '200'}}).output.split())
 lines = lambda: [text in help(name) and chr(92) not in help(name) for name, text in (
     ('show', 'installed|enabled|not-installed'), ('show', 'remote|local|cache'),
-    ('update', 'all|List of custom nodes to update'), ('update', 'remote|local|cache'))]
+    ('update', 'all|List of nodepacks to update'), ('update', 'remote|local|cache'))]
 ''') == [True, True, True, True]
 
 

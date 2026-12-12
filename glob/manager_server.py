@@ -39,7 +39,7 @@ SECURITY_MESSAGE_GENERAL = "ERROR: This installation is not allowed in this secu
 SECURITY_MESSAGE_NORMAL_MINUS_MODEL = "ERROR: Downloading models not in '.safetensors' format is only allowed for models registered in the 'default' channel at this security level. To download this model, set security_level to 'weak' - or to 'normal-' if ComfyUI is listening on a loopback address (--listen 127.0.0.1 or ::1). Both security_level and the listen address are read once at ComfyUI startup, so changing either needs a restart, done with the server down: stop ComfyUI, edit config.ini, then start it again."
 SECURITY_MESSAGE_FLAG_GIT_URL = "ERROR: This action requires BOTH: (1) 'allow_git_url_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1) - currently listening on {listen}. BOTH values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: STOP ComfyUI, change the setting, then start it again. Both are independent of security_level. Reference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
 SECURITY_MESSAGE_FLAG_PIP = "ERROR: This action requires BOTH: (1) 'allow_pip_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1) - currently listening on {listen}. BOTH values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: STOP ComfyUI, change the setting, then start it again. Both are independent of security_level. Reference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
-SECURITY_MESSAGE_BLOCKED_RISK = "ERROR: This node pack is classified as blocked-risk and cannot be installed at any security_level. This is not a configuration problem - contact the administrator if you believe the classification is wrong.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
+SECURITY_MESSAGE_BLOCKED_RISK = "ERROR: This nodepack is classified as blocked-risk and cannot be installed at any security_level. This is not a configuration problem - contact the administrator if you believe the classification is wrong.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
 
 routes = PromptServer.instance.routes
 
@@ -393,7 +393,7 @@ def get_model_dir(data, show_log=False):
                 base_model = resolve_custom_node(data['save_path'])
                 if base_model is None:
                     if show_log:
-                        logging.info(f"[ComfyUI-Manager] The target custom node for model download is not installed: {data['save_path']}")
+                        logging.info(f"[ComfyUI-Manager] The target nodepack for model download is not installed: {data['save_path']}")
                     return None
             else:
                 base_model = os.path.join(models_base, data['save_path'])
@@ -751,7 +751,7 @@ async def task_worker():
 @routes.get("/customnode/getmappings")
 async def fetch_customnode_mappings(request):
     """
-    provide unified (node -> node pack) mapping list
+    provide unified (node -> nodepack) mapping list
     """
     mode = request.rel_url.query.get("mode", "cache")
 
@@ -1599,8 +1599,8 @@ async def _queue_node_install(request, operation):
                 logging.warning(f"[ComfyUI-Manager] {e.reason}")
                 return web.Response(status=404, text=e.reason)
             except LookupError:
-                logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: {cnr_id}")
-                return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: {cnr_id}")
+                logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
+                return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
         return web.Response(status=400, text="Invalid installation request")
@@ -1615,7 +1615,7 @@ async def _queue_node_install(request, operation):
         if git_url is not None:
             risky_level = await get_risky_level(git_url, json_data.get('pip', []))
         else:
-            return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
+            return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
 
     if risky_level == 'high':
         # unknown-URL arm: governed by the dedicated flag predicate
@@ -2218,7 +2218,7 @@ async def _confirm_try_install(sender, custom_node_url, msg):
         PromptServer.instance.send_sync("cm-api-try-install-customnode",
                                         {"sender": sender, "target": target, "msg": msg})
     else:
-        logging.error(f"[ComfyUI Manager API] Failed to try install - Unknown custom node url '{custom_node_url}'")
+        logging.error(f"[ComfyUI Manager API] Failed to try install - Unknown nodepack url '{custom_node_url}'")
 
 
 def confirm_try_install(sender, custom_node_url, msg):
@@ -2300,6 +2300,6 @@ cm_global.register_extension('ComfyUI-Manager',
                              {'version': core.version,
                                  'name': 'ComfyUI Manager',
                                  'nodes': {},
-                                 'description': 'This extension provides the ability to manage custom nodes in ComfyUI.', })
+                                 'description': 'This extension provides the ability to manage nodepacks in ComfyUI.', })
 
 

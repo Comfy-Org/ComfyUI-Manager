@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from js_lift import NODE, JsSource, run_node, slice_braced
+from js_lift import NODE, TEXT_OF_HTML, JsSource, run_node, slice_braced
 from test_workflow_node_scan import in_any_order
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js")))
@@ -37,10 +37,11 @@ def uninstall_selected(start_status):
                 request.id = JSON.parse(options.body).id ?? null;
             }
             requests.push(request);
-            return {status: route === '/manager/queue/start' ? %s : 200, text: async () => ''};
+            return {status: route === '/manager/queue/start' ? %s : 200, statusText: '', headers: new Headers(), text: async () => ''};
         }};
         const customConfirm = async () => true;
         const show_message = (text) => messages.push(text);
+        %s
         const showTerminal = () => {};
         const md5 = (text) => 'md5 of ' + text;
         %s
@@ -53,8 +54,10 @@ def uninstall_selected(start_status):
         console.log(JSON.stringify({requests, success: answer.success, messages}));
     """ % (
         json.dumps(start_status),
+        TEXT_OF_HTML,
         JS.lift_declaration("common.js", "export function sanitizeHTML("),
-        JS.lift_declaration("common.js", "export async function uninstallNodes(nodeList, options = {})"),
+        JS.lift_declaration("common.js", "export async function uninstallNodes(nodeList, options = {})")
+        + JS.lift_declaration("common.js", "export async function failureReason(res)"),
         json.dumps(NODEPACKS),
         slice_braced(JS.text("node-usage-analyzer.js"), "Object.keys(node_packs).forEach((packKey, index) => "),
     )
@@ -83,4 +86,5 @@ def test_a_queue_that_does_not_start_is_reported(status):
     seen = uninstall_selected(start_status=status)
 
     assert seen["success"] is False
-    assert [("HTTP %d" % status) in message for message in seen["messages"]] == [True]
+    assert [(message["kind"], message["title"], message["text"], ("HTTP %d" % status) in message["detail"]) for message in seen["messages"]] == [
+        ("error", "Nodepack not uninstalled", "The queue did not start, so nothing was uninstalled.", True)]
