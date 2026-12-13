@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A nodepack that only the registry lists shows its stars and Last Update
+
+The **Custom Nodes Manager** read the stars and the date of a nodepack only
+from `github-stats.json`, which covers the repositories of
+`custom-node-list.json`. A nodepack that is only in the registry showed `N/A`
+in both columns. A nodepack that `github-stats.json` does not have now shows
+the GitHub stars that the registry reports, and the date its newest version
+was published as **Last Update**. `N/A` stays for a date when the registry has
+no version.
+
+The publisher of a registry nodepack can name any repository, so these stars
+do not rank it: until a column is sorted by a click, the nodepacks that are
+only in the registry stay below the nodepacks of the node list, now with the
+newest first, and their stars do not raise them in a search.
+
 ### The Restart button restarts also when an extension translates its label
 
 The Restart button of the Manager menu restarted ComfyUI only when its label
