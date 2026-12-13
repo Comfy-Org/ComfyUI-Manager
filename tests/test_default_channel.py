@@ -61,7 +61,7 @@ route = lambda path: lambda handler: handler
 
 def server(*names):
     functions = [node for node in ast.parse(SERVER.read_text(encoding='utf-8')).body
-                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in (*names, 'reservation_key')]
     scope = {'core': core, 'manager_util': manager_util, 'os': os, 'logging': logging, 'traceback': traceback, 'asyncio': asyncio,
              'web': web, 'routes': SimpleNamespace(get=route, post=route), 'populate_markdown': lambda node_pack: None}
     exec(compile(ast.Module(functions, []), str(SERVER), 'exec'), scope)

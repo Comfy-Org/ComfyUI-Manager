@@ -212,7 +212,7 @@ def test_the_wait_ends_when_no_report_reaches_the_page(page):
     page.clock.install()
     ask(page, answers(install={"silent": True}))
     confirm(page)
-    shown(page, "Enabling 'Other Pack'.")
+    shown(page, "Scheduling the enable of 'Other Pack'.")
 
     page.clock.fast_forward(59000)
     assert "Nodepack not enabled" not in page.locator("#cm-message-dialog").inner_text()

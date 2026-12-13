@@ -102,6 +102,7 @@ def open_list(page, mode, packs, nodes, registered, mapped=True):
     server = {
         "/customnode/getlist": {"channel": "default", "node_packs": packs},
         "/customnode/getmappings": {REPOSITORY: [[NODE], {"title_aux": TITLE}]} if mapped else {},
+        "/manager/reserved": {"reserved": {}, "last_result": {}, "last_applied_at": None},
     }
     page.evaluate("""async ({module, mode, server, nodes, registered}) => {
         window.server = server;

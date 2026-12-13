@@ -123,6 +123,14 @@ def run_the_queue():
     asyncio.run(worker())
     return results
 
+def start():
+    reserved = core.read_reserved_actions(str(pathlib.Path(core.manager_startup_script_path) / core.RESERVED_ACTIONS_FILE))
+    before = listing()
+    reload()
+    for key, kind, params in reserved:
+        asyncio.run(core.apply_reserved_action(kind, params))
+    return [[key, kind, params] for key, kind, params in reserved], before
+
 def origin_of(name):
     remote = nodes / name / '.git/config'
     return remote.read_text().strip().rsplit(' = ', 1)[-1] if remote.is_file() else None
@@ -137,7 +145,8 @@ status, queued = press_install({'id': 'zz-moved', 'version': '1.0.0', 'selected_
 REGISTRY[-1] = dict(REGISTRY[-1], repository=%(named_later)r)
 reload()
 results = run_the_queue()
-emit({'status': status, 'queued': queued, 'results': results, 'origin': origin_of('zz-moved')})
+reserved, before = start()
+emit({'status': status, 'queued': queued, 'results': results, 'reserved': reserved, 'before': before, 'origin': origin_of('zz-moved')})
 '''
 
 UNKNOWN = '''
@@ -146,7 +155,8 @@ reload()
 status, queued = press_install({'id': None, 'version': 'unknown', 'selected_version': 'unknown', 'channel': 'default',
                                 'mode': 'cache', 'ui_id': 'the row', 'files': [BAR_URL], 'pip': []})
 results = run_the_queue()
-emit({'status': status, 'queued': queued, 'results': results, 'origin': origin_of('ComfyUI-Bar')})
+reserved, before = start()
+emit({'status': status, 'queued': queued, 'results': results, 'reserved': reserved, 'before': before, 'origin': origin_of('ComfyUI-Bar')})
 '''
 
 A_REGISTRY_VERSION = '''
@@ -155,7 +165,8 @@ reload()
 status, queued = press_install({'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': '1.0.1', 'channel': 'default',
                                 'mode': 'cache', 'ui_id': 'the row', 'pip': []})
 results = run_the_queue()
-emit({'status': status, 'queued': queued, 'results': results, 'left': listing(),
+reserved, before = start()
+emit({'status': status, 'queued': queued, 'results': results, 'reserved': reserved, 'before': before, 'left': listing(),
       'installed': the_new_installation(nodes / 'comfyui-foo')})
 '''
 
@@ -172,6 +183,8 @@ def test_the_nightly_a_request_queued_is_cloned_from_the_address_the_request_was
     data = through_the_queue(MOVED % {'checked': ZZ_MOVED_WHEN_CHECKED, 'named_later': ZZ_MOVED_NAMED_LATER,
                                       'operation': operation})
 
+    assert data['before'] == []
+    assert [x[:2] + [x[2]['repo_url']] for x in data['reserved']] == [['zz-moved', operation, ZZ_MOVED_WHEN_CHECKED]]
     assert data['origin'] == ZZ_MOVED_WHEN_CHECKED
     assert (data['status'], data['results']) == (200, {'the row': 'success'})
     assert data['queued'] == [[operation, ['the row', 'zz-moved@nightly', 'default', 'cache', skip_post_install,
@@ -181,6 +194,9 @@ def test_the_nightly_a_request_queued_is_cloned_from_the_address_the_request_was
 def test_an_unknown_install_carries_no_address_and_the_queue_finds_the_one_of_its_entry():
     data = through_the_queue(UNKNOWN)
 
+    assert data['before'] == []
+    assert data['reserved'] == [['ComfyUI-Bar', 'install', {'id': 'ComfyUI-Bar', 'version': 'unknown', 'channel': 'default', 'mode': 'cache', 'repo_url': 'https://github.com/example/ComfyUI-Bar',
+                                                            'skip_post_install': False}]]
     assert data['origin'] == 'https://github.com/example/ComfyUI-Bar'
     assert (data['status'], data['results']) == (200, {'the row': 'success'})
     assert data['queued'] == [['install', ['the row', 'ComfyUI-Bar@unknown', 'default', 'cache', None, None]]]
@@ -189,6 +205,8 @@ def test_an_unknown_install_carries_no_address_and_the_queue_finds_the_one_of_it
 def test_a_registry_version_install_carries_no_address_and_is_installed_from_the_registry():
     data = through_the_queue(A_REGISTRY_VERSION)
 
+    assert data['before'] == []
+    assert data['reserved'] == [['comfyui-foo', 'install', {'id': 'comfyui-foo', 'version': '1.0.1', 'channel': 'default', 'mode': 'cache', 'repo_url': None, 'skip_post_install': False}]]
     assert (data['left'], data['installed']) == (['comfyui-foo'], True)
     assert (data['status'], data['results']) == (200, {'the row': 'success'})
     assert data['queued'] == [['install', ['the row', 'comfyui-foo@1.0.1', 'default', 'cache', None, None]]]

@@ -404,7 +404,7 @@ paths:
   /customnode/install/git_url:
     post:
       summary: Install custom node via Git URL
-      description: Installs a custom node from a Git repository URL
+      description: Checks the install and schedules it for the next start of ComfyUI. The address of a nodepack that is already installed cancels what is scheduled for that nodepack and schedules nothing. Allowed only when `allow_git_url_install` is on and ComfyUI listens on a loopback address.
       security:
         - securityLevel: []
       requestBody:
@@ -417,14 +417,37 @@ paths:
               properties:
                 url:
                   type: string
-                  description: Git repository URL
+                  description: Git repository URL, optionally with `@<commit>`
       responses:
         '200':
-          description: Installation successful or already installed
+          description: What the request changed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed:
+                    type: boolean
+                    description: False when the request scheduled and canceled nothing
+                  scheduled:
+                    type: string
+                    description: The kind of the action it scheduled, `install`
+                  canceled:
+                    type: string
+                    description: The kind of the scheduled action it canceled
         '400':
-          description: Installation failed
+          description: "The reason as text: Content-Type is not application/json, the body is not a JSON object with a `url`, an address with a user or a password is not installed from the page, the address is not a Git URL, or a nodepack is in the way (`Already exists: '<folder>'`)"
         '403':
-          description: Security policy violation
+          description: "`allow_git_url_install` is off or ComfyUI does not listen on a loopback address"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: "`allow_git_url_install`"
           
   /customnode/install/pip:
     post:
@@ -797,11 +820,102 @@ paths:
                   description: Target version
       responses:
         '200':
-          description: Version switch successful
+          description: The switch is scheduled for the next start of ComfyUI (GET /manager/reserved shows it under the key `/comfyui`)
         '400':
           description: Error switching version
         '403':
           description: Security policy violation
+          
+  /manager/reserved:
+    get:
+      summary: Scheduled actions and the report of the last start
+      description: The actions scheduled for the next start of ComfyUI, and what the start that carried out the last ones reported
+      responses:
+        '200':
+          description: The scheduled actions and the last report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reserved:
+                    type: object
+                    description: Per nodepack key, or `/comfyui` for ComfyUI, the scheduled action
+                    additionalProperties:
+                      type: object
+                      properties:
+                        kind:
+                          type: string
+                          enum: [install, reinstall, uninstall, update, fix, enable, disable, update-comfyui, switch-comfyui]
+                        version:
+                          type: [string, "null"]
+                          description: The version it installs, enables or switches to; null for the other kinds
+                  last_result:
+                    type: object
+                    description: Per key, what the last start did with its scheduled action
+                    additionalProperties:
+                      type: object
+                      properties:
+                        kind:
+                          type: string
+                        status:
+                          type: string
+                          enum: [success, skip, error]
+                        msg:
+                          type: string
+                          description: The reason of a failure, or what the action reported
+                        git_url:
+                          type: boolean
+                          description: True for an install by Git URL
+                  last_applied_at:
+                    type: [string, "null"]
+                    description: When the last start carried the actions out (ISO 8601); null when there is no report
+                  last_unreadable:
+                    type: [object, "null"]
+                    description: The scheduled actions that the last start could not read, and so did not carry out but set aside once under the file name given; null when it could read them
+                    properties:
+                      file:
+                        type: string
+                        description: The name the file was set aside under, in the startup-scripts folder
+                      reason:
+                        type: string
+                        description: Why it could not be read
+
+  /manager/reserved/cancel:
+    post:
+      summary: Cancel a scheduled action
+      description: Cancels the action scheduled for a nodepack key, or `/comfyui` for ComfyUI. A scheduled action can be canceled wherever it could be scheduled.
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  description: The key of the scheduled action
+      responses:
+        '200':
+          description: Canceled; the body has the scheduled actions that are left
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reserved:
+                    type: object
+        '400':
+          description: Content-Type is not application/json, or the body is not a JSON object with an `id` that is a string
+        '403':
+          description: Security policy violation
+        '404':
+          description: No action is scheduled for the key
+        '409':
+          description: The action scheduled for the key changed while it was canceled; nothing was canceled
           
   /manager/reboot:
     post:

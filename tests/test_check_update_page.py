@@ -37,10 +37,10 @@ def run(steps, check_answers=(TAKEN,), ends_before_the_answer=None):
         const updateFilter = {value: ShowMode.UPDATE, hasData: false};
         const self = {
             filterList: [updateFilter],
-            restartMap: {},
             element: {querySelector: () => ({})},
             getFilterItem: (value) => value === ShowMode.UPDATE ? updateFilter : undefined,
             loadNodes: async () => {},
+            loadReserved: async () => {},
             showLoading: () => calls.push('loading'),
             hideLoading: () => calls.push('loading ended'),
             showStatus: (text) => calls.push('status: ' + text),
