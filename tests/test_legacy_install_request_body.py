@@ -9,12 +9,12 @@ from aiohttp import web
 from legacy_html_testutil import PACKAGE, load_functions
 
 
-def load():
+def load(clone=None):
     cloned, installed = [], []
 
     async def gitclone_install(url):
         cloned.append(url)
-        return SimpleNamespace(action="install", result=True, target=url, msg="")
+        return clone or SimpleNamespace(action="install", result=True, target=url, msg="")
 
     namespace = {
         "routes": web.RouteTableDef(), "web": web, "logging": logging,
@@ -62,3 +62,26 @@ def test_a_body_without_the_field_is_a_bad_request_and_installs_nothing(route, t
 
     assert post(handlers[route], text) == 400
     assert handlers[2] == [] and handlers[3] == []
+
+
+def answer_to_git_url(clone):
+    git_url, *_ = load(clone)
+
+    async def read_json():
+        return {"url": "https://github.com/someone/a-pack"}
+
+    answer = asyncio.run(git_url(SimpleNamespace(json=read_json)))
+    return answer.status, answer.content_type, answer.text
+
+
+def test_a_git_url_install_that_fails_is_answered_with_its_reason():
+    said = "fatal: repository 'https://github.com/someone/a-pack/' not found"
+    clone = SimpleNamespace(action="install-git", result=False, msg=f"Install(git-clone)[1] error: https://github.com/someone/a-pack / {said}", reason=said)
+
+    assert answer_to_git_url(clone) == (400, "text/plain", said)
+
+
+def test_a_git_url_of_a_nodepack_that_is_installed_is_answered_with_nothing_changed():
+    clone = SimpleNamespace(action="skip", result=True, target="a-pack", msg=None)
+
+    assert answer_to_git_url(clone) == (200, "application/json", '{"changed": false}')

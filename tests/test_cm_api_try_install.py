@@ -201,11 +201,12 @@ def test_a_refused_restart_is_reported(page):
 
 
 @pytest.mark.parametrize("batch, reason", [
-    ({"json": {"failed": ["other-pack"]}}, "The queue refused it. The terminal log has the reason."),
+    ({"json": {"failed": ["other-pack"], "reasons": {"other-pack": {"reason": "security_level"}}}}, "Not allowed at the current security level."),
+    ({"json": {"failed": ["other-pack"], "reasons": {"other-pack": {"text": "Invalid installation request"}}}}, "Invalid installation request"),
     ({"status": 500}, "HTTP 500"),
     ({"json": {"failed": []}, "result": "Cannot resolve install target: 'other-pack@nightly'"},
      "Cannot resolve install target: 'other-pack@nightly'"),
-], ids=["refused by the queue", "an error answer", "failed in the queue"])
+], ids=["refused by the security level", "refused with a reason", "an error answer", "failed in the queue"])
 def test_comfyui_does_not_restart_when_the_pack_was_not_enabled(page, batch, reason):
     ask(page, answers(batch=batch))
     confirm(page)

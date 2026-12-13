@@ -95,7 +95,7 @@ def test_version_switch_is_passed_on_and_answered_with_200():
 def test_batch_queues_the_comfyui_update_of_the_policy(policy, update):
     handlers, queued = server(policy)
     batch = {"batch_id": "b", "update_comfyui": True}
-    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": []}')
+    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": [], "reasons": {}}')
     assert queued == [update]
 
 
@@ -103,7 +103,7 @@ def test_batch_queues_the_comfyui_update_of_the_policy(policy, update):
                          ids=["no update_comfyui", "update_comfyui false"])
 def test_batch_that_asks_for_no_comfyui_update_queues_none(batch):
     handlers, queued = server()
-    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": []}')
+    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": [], "reasons": {}}')
     assert queued == []
 
 

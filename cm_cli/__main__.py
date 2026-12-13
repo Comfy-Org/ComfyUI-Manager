@@ -9,6 +9,7 @@ from typing import Optional
 
 import typer
 import rich
+import git
 from typing_extensions import List, Annotated
 import re
 import importlib
@@ -390,10 +391,13 @@ def update_parallel(nodes):
 
 
 def update_comfyui():
-    res = core.update_path(comfy_path, instant_execution=True)
-    if res == 'fail':
-        print("Updating ComfyUI has failed.")
-    elif res == 'updated':
+    try:
+        res = core.update_path(comfy_path, instant_execution=True)
+    except (ValueError, git.GitCommandError) as e:
+        print(f"Updating ComfyUI has failed: {core.failure_reason(e)}")
+        return
+
+    if res == 'updated':
         print("ComfyUI is updated.")
     else:
         print("ComfyUI is already up to date.")

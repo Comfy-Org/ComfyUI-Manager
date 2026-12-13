@@ -732,7 +732,7 @@ async function onQueueStatus(event) {
 			summary = "ComfyUI is already up to date.";
 		}
 		else if(comfyui_state != null) {
-			failed.unshift({ name: "ComfyUI", reason: comfyui_state == 'fail' ? undefined : comfyui_state });
+			failed.unshift({ name: "ComfyUI", reason: comfyui_state });
 		}
 
 		const updated = success_list.map(pack);
