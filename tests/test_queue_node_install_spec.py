@@ -21,8 +21,8 @@ UNLISTED = "https://github.com/owner/pack"
 
 def load_queue_node_install(found=None, git_url_install_allowed=True):
     source = (GLOB_DIR / "manager_server.py").read_text(encoding="utf-8")
-    node = next(n for n in ast.parse(source).body
-                if isinstance(n, ast.AsyncFunctionDef) and n.name == "_queue_node_install")
+    nodes = [n for n in ast.parse(source).body
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in ("_queue_node_install", "reservation_key")]
 
     queued = []
 
@@ -64,7 +64,7 @@ def load_queue_node_install(found=None, git_url_install_allowed=True):
         "SECURITY_MESSAGE_BLOCKED_RISK": "blocked",
         "SECURITY_MESSAGE_MIDDLE_OR_BELOW": "middle",
     }
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(GLOB_DIR / "manager_server.py"), "exec"), ns)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(GLOB_DIR / "manager_server.py"), "exec"), ns)
     return ns["_queue_node_install"], queued
 
 

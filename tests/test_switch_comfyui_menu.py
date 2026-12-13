@@ -11,7 +11,7 @@ JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve()
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is required to execute the lifted production JS")
 
 
-def switch(version, status, versions_status=200):
+def switch(version, status, versions_status=200, reserved_after=None, readable=True):
     script = """
         const shown = [], requested = [];
         const api = {fetchApi: async (path, options) => {
@@ -24,6 +24,13 @@ def switch(version, status, versions_status=200):
         const switch_comfyui_button = {style: {}};
         const update_policy_combo = {value: 'unchanged'};
         let update_policy_chosen = false;
+        let comfyui_reserved = null;
+        const load_comfyui_reservation = async () => {
+            requested.push({path: '/manager/reserved'});
+            if(!%s) return false;
+            comfyui_reserved = %s;
+            return true;
+        };
         let chosen;
         const showVersionSelectorDialog = (versions, current, onSelect) => { chosen = onSelect(%s); };
         const infoToast = (text) => shown.push('toast: ' + text);
@@ -34,7 +41,7 @@ def switch(version, status, versions_status=200):
         await chosen;
         console.log(JSON.stringify({shown, requested, update_policy: update_policy_combo.value, update_policy_chosen,
                                     button_disabled: switch_comfyui_button.disabled}));
-    """ % (json.dumps(versions_status), json.dumps(status), json.dumps(version),
+    """ % (json.dumps(versions_status), json.dumps(status), json.dumps(readable), json.dumps(reserved_after), json.dumps(version),
            slice_braced(JS.text("comfyui-manager.js"), "async function switchComfyUI()"))
     return run_node(script)
 
@@ -43,14 +50,22 @@ def switch_request(version):
     return {"path": "/comfyui_manager/comfyui_switch_version", "body": {"ver": version}}
 
 
-@pytest.mark.parametrize("version, update_policy", [("nightly", "nightly-comfyui"), ("v0.3.60", "stable-comfyui")])
-def test_a_switch_that_happened_sets_the_update_policy_of_the_version(version, update_policy):
-    did = switch(version, 200)
+@pytest.mark.parametrize("version", ["nightly", "v0.3.60"])
+def test_a_switch_that_is_reserved_says_so_and_leaves_the_update_policy_to_the_start(version):
+    did = switch(version, 200, reserved_after={"kind": "switch-comfyui", "version": version})
 
-    assert did["requested"] == [switch_request(version), {"path": "/manager/policy/update", "body": {"value": update_policy}}]
-    assert did["update_policy"] == update_policy
-    assert did["update_policy_chosen"] is True
-    assert did["shown"] == ["toast: ComfyUI version is switched to " + version]
+    assert did["requested"] == [switch_request(version), {"path": "/manager/reserved"}]
+    assert did["update_policy"] == "unchanged"
+    assert did["update_policy_chosen"] is False
+    assert did["shown"] == [f"toast: The switch of ComfyUI to {version} is scheduled. Restart ComfyUI to carry it out."]
+
+
+def test_a_switch_to_the_version_that_comfyui_is_at_reserves_nothing():
+    did = switch("v0.3.59", 200)
+
+    assert did["requested"] == [switch_request("v0.3.59"), {"path": "/manager/reserved"}]
+    assert did["update_policy"] == "unchanged"
+    assert did["shown"] == ["toast: ComfyUI is already at v0.3.59"]
 
 
 @pytest.mark.parametrize("version", ["nightly", "v0.3.60"])
@@ -74,3 +89,10 @@ def test_without_the_list_of_versions_nothing_is_switched():
     assert did["requested"] == []
     assert did["shown"] == ["alert: Failed to fetch ComfyUI versions."]
     assert did["button_disabled"] is False
+
+
+def test_a_switch_whose_reservation_cannot_be_read_back_claims_no_state():
+    did = switch("v0.3.60", 200, readable=False)
+
+    assert did["requested"] == [switch_request("v0.3.60"), {"path": "/manager/reserved"}]
+    assert did["shown"] == ["toast: The switch of ComfyUI to v0.3.60 was asked, but the scheduled actions could not be read."]

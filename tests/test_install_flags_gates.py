@@ -57,6 +57,7 @@ _HANDLER_NAMES = {
     "install_custom_node_git_url",   # S-A
     "install_custom_node_pip",       # S-B
     "_queue_node_install",           # S-C
+    "git_url_install_allowed",       # the check S-A calls
 }
 
 
@@ -436,8 +437,9 @@ class BindingProofTest(unittest.TestCase):
         """S-A, S-B, S-C all gate via is_dedicated_install_allowed with the
         right flag + args.listen (request-time); S-C keeps the 'middle'
         entry gate and a variable-arg retained is_allowed_security_level path."""
+        self.assertIn("git_url_install_allowed()", ast.unparse(HANDLERS["install_custom_node_git_url"]))
         for name, flag in (
-            ("install_custom_node_git_url", "allow_git_url_install"),
+            ("git_url_install_allowed", "allow_git_url_install"),
             ("install_custom_node_pip", "allow_pip_install"),
             ("_queue_node_install", "allow_git_url_install"),
         ):

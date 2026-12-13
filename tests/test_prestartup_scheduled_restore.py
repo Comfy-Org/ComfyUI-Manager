@@ -13,8 +13,9 @@ SNAPSHOT = '{"comfyui": null, "git_custom_nodes": {}, "cnr_custom_nodes": {}, "f
 
 def start(monkeypatch, tmp_path, has_system_user_api, scheduled=True, exit_code=0):
     statements = [node for node in ast.parse(PRESTARTUP.read_text(encoding="utf-8")).body
-                  if isinstance(node, ast.If) and "'restore-snapshot'" in ast.unparse(node)]
-    assert len(statements) == 1
+                  if isinstance(node, ast.FunctionDef) and node.name in ("run_cm_cli", "cm_cli_output")
+                  or isinstance(node, ast.If) and "'restore-snapshot'" in ast.unparse(node)]
+    assert len(statements) == 3
 
     cli_args = types.ModuleType("comfy.cli_args")
     cli_args.args = types.SimpleNamespace(listen="127.0.0.1")

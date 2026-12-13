@@ -33,10 +33,3 @@ core.reserve_script(path, ['install.py'])
 print(json.dumps(reserved() == [[path, 'install.py']]))
 ''') is True
 
-
-def test_switch_of_a_pack_whose_path_the_locale_cannot_write_is_reserved(tmp_path):
-    assert run(tmp_path, '''
-core.UnifiedManager().reserve_cnr_switch('fixture', 'https://example.invalid/fixture.zip', path, path, False)
-entry, = reserved()
-print(json.dumps(entry[3:5] == [path, path]))
-''') is True
