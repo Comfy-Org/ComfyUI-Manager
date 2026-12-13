@@ -128,7 +128,7 @@ Advisory: PYSEC-2026-2
 
     for k, v in node_blacklist.items():
         if os.path.exists(os.path.join(custom_nodes_path, k)):
-            print(f"[SECURITY ALERT] custom node '{k}' is dangerous.")
+            print(f"[SECURITY ALERT] nodepack '{k}' is dangerous.")
             detected.add(v)
 
     for k, v in pip_blacklist.items():

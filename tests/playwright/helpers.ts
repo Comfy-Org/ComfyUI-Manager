@@ -282,7 +282,7 @@ export function serverSanitizeTag(value: string): string {
 
 /** The RESTART clause both server install-denial constants state.
  *
- *  `js/common.js: INSTALL_DENIAL_MESSAGES` is a hand-written client copy of a
+ *  The hint of `flagRefusal` in `js/common.js` is a hand-written client copy of a
  *  fact the SERVER owns: the install flag and `network_mode` are read once at
  *  ComfyUI startup, so editing config.ini and retrying is denied identically
  *  until the server is restarted. Nothing makes the two texts move together, so

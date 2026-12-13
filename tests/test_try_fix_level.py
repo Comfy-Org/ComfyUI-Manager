@@ -199,11 +199,11 @@ def try_fix(page, send):
     }""", {"module": EXTENSION + "custom-nodes-manager.js",
            "server": {"/v2/customnode/getlist": {"channel": "default", "node_packs": {"comfyui-ollama": PACK}},
                       "/v2/customnode/getmappings": {}}})
-    page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '1 custom nodes'")
+    page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '1 nodepack'")
     page.get_by_role("button", name="Try fix", exact=True).click()
     page.wait_for_function("window.reported && manager.install_context === undefined")
     return page.evaluate("""() => ({
-        box: (document.querySelector('.comfy-modal')?.textContent ?? '').split(/\\s+/).filter(Boolean).join(' '),
+        box: [...document.querySelectorAll('#cm-message-dialog h2, #cm-message-dialog .cm-message-body')].map((part) => part.innerText).join(' ').split(/\\s+/).filter(Boolean).join(' '),
         action: [...document.querySelectorAll('.cn-manager-grid .tg-body button, .cn-manager-grid .tg-body font')]
             .map((element) => element.textContent),
         restart: document.querySelector('.cn-manager-restart').checkVisibility(),
@@ -215,7 +215,7 @@ def test_try_fix_at_the_default_level_is_refused_without_asking_for_a_restart(pa
 
     shown = try_fix(page, send)
 
-    assert shown == {"box": "[Installation Errors] [FAIL] comfyui-ollama",
+    assert shown == {"box": "Nodepack not fixed The queue refused it. The terminal log has the reason. comfyui-ollama",
                      "action": ["IMPORT FAILED ↗", "Try fix", "Switch Ver", "Disable", "Uninstall"], "restart": False}
     assert fixed == []
     assert page.errors == []

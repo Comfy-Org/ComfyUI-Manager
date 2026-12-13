@@ -637,11 +637,8 @@ test.describe('403 denial text', () => {
     await input.press('Enter');
   }
 
-  /** The denial modal is `app.ui.dialog.element` (`show_message` ->
-   *  `app.ui.dialog.show`, common.js:98). Several `.comfy-modal` nodes exist,
-   *  so filter by the denial copy rather than taking `.first()`. */
   function denialDialog(page: import('@playwright/test').Page) {
-    return page.locator('.comfy-modal').filter({ hasText: /config\.ini/ }).first();
+    return page.locator('#cm-message-dialog').filter({ hasText: /config\.ini/ });
   }
 
   const MALFORMED = [
@@ -660,7 +657,7 @@ test.describe('403 denial text', () => {
       // `"str"` and `3` all parse cleanly. `null.reason` would throw inside the
       // render path, while `[].reason` and `{"reason":42}` yield `undefined`
       // and would put the literal string "undefined" in front of the user.
-      // `install_denial_message` guards each of those shapes and falls back to
+      // `flagRefusal` guards each of those shapes and falls back to
       // the calling endpoint's own condition; this row is what holds that
       // guard in place, one variant per malformed shape.
       const errors: string[] = [];

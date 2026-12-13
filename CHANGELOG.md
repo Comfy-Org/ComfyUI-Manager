@@ -17,14 +17,39 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   frame of the Manager menu. It says what happened to ComfyUI and lists the
   nodepacks that were updated and the ones that failed, each a link to its
   repository where the result has one, underlined, with **Close** and
-  **Restart** below. What failed is in the color of an error, and nothing
-  else is.
+  **Restart** below.
 
   The result asks for a restart only when ComfyUI or a nodepack was updated. A
   failed update of ComfyUI with nothing updated asked for one. When a nodepack
   failed and ComfyUI was up to date, the result now says that of ComfyUI too.
   On Comfy Desktop, **Restart** of the result also closes the Manager menu,
   which raised an error in the page.
+
+- Every other message of the legacy UI shows in that dialog too. They were
+  still written into the error box of ComfyUI: red text whether something
+  failed or a nodepack was installed, log lines such as
+  `[Installation Errors]`, and the Restart button inside a sentence after an
+  install by Git URL or of pip packages. The dialog has the look of a node of
+  Nodes 2.0. The title says what happened, such as **Model not installed**,
+  and the icon and its color say whether it failed, needs attention, is done
+  or still runs; a failure or a warning also has a ring of its color, as a
+  node with an error has. What it happened to is a list of rows, each with its
+  reason: the answer of the server, its HTTP status or the exception. Text the
+  Manager did not write, such as a traceback, a path or an address, is in a
+  block of its own with a **Copy** button; for a traceback its last line, the
+  error, shows first. The title and the buttons stay on the screen however
+  long the message is, and only the body scrolls. **Restart** stands out when
+  a restart is needed, **Close** otherwise, and on Comfy Desktop **Restart**
+  closes the message and the Manager menu.
+
+  A failed update of ComfyUI is listed with the nodepacks that were not
+  updated. A model whose download failed no longer shows Refresh Required,
+  and the Model Manager shows **Refresh** only when a model was installed. An
+  import failure for which no error was recorded now says so; it showed
+  nothing. A list of pip packages that the Manager calls invalid is no longer
+  sent to the server: it said so and sent it anyway. The messages say nodepack
+  for what is distributed and installed as one, and custom node for a node in
+  it; on Comfy Desktop **Update All Custom Nodes** is **Update All Nodepacks**.
 
 ### Fixed
 
