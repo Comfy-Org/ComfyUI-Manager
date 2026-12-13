@@ -133,21 +133,21 @@ def test_check_update_asks_for_the_check_and_loads_the_list_when_it_has_ended():
     assert asked == [LOADING, "toast", WAIT, CHECK]
     assert first == ["status: Checking updates (1/2) ..."]
     assert second == ["status: Checking updates (2/2) ..."]
-    assert ended == ["status: Loading custom nodes (cache) ...", LIST, "shown as updatable: git-b versioned-with-update", LOADED]
+    assert ended == ["status: Loading nodepacks (cache) ...", LIST, "shown as updatable: git-b versioned-with-update", LOADED]
     assert data["update_filter"] == ["hash of git-b", "hash of versioned-with-update"]
 
 
 def test_a_check_that_ends_before_the_request_for_it_is_answered_is_not_missed():
     data = run([["load", "Update"]], ends_before_the_answer=result("git-b")[1])
 
-    assert data["steps"] == [[LOADING, "toast", WAIT, CHECK, "status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"] == [[LOADING, "toast", WAIT, CHECK, "status: Loading nodepacks (cache) ...", LIST,
                               "shown as updatable: git-b versioned-with-update", LOADED]]
 
 
 def test_a_check_that_finds_no_update_shows_the_list():
     data = run([["load", "Update"], result()])
 
-    assert data["steps"][1] == ["status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"][1] == ["status: Loading nodepacks (cache) ...", LIST,
                                 "shown as updatable: versioned-with-update", LOADED]
 
 
@@ -160,7 +160,7 @@ def test_a_nodepack_that_left_the_list_during_the_check_is_passed_over():
 def test_the_end_of_a_check_that_does_not_answer_this_page_is_passed_over():
     data = run([["load", "Update"], result("git-a", of="of a third page"), result("git-b")])
 
-    assert data["steps"][1:] == [[], ["status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"][1:] == [[], ["status: Loading nodepacks (cache) ...", LIST,
                                       "shown as updatable: git-b versioned-with-update", LOADED]]
 
 
@@ -168,7 +168,7 @@ def test_a_check_that_is_asked_for_again_waits_for_its_own_end():
     data = run([["load", "Update"], ["load", "Update"], result("git-a"), result("git-b", of="check-2")])
 
     assert data["steps"][1] == [LOADING, "toast", WAIT, CHECK.replace("check-1", "check-2")]
-    assert data["steps"][2:] == [[], ["status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"][2:] == [[], ["status: Loading nodepacks (cache) ...", LIST,
                                       "shown as updatable: git-b versioned-with-update", LOADED]]
 
 
@@ -181,7 +181,7 @@ def test_a_check_that_failed_ends_the_loading_with_an_error():
 def test_the_list_alone_asks_for_no_check():
     data = run([["load", "Normal"]])
 
-    assert data["steps"] == [[LOADING, "status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"] == [[LOADING, "status: Loading nodepacks (cache) ...", LIST,
                               "shown as updatable: versioned-with-update", LOADED]]
 
 
@@ -196,7 +196,7 @@ def test_a_check_that_the_server_does_not_take_ends_the_loading_with_an_error(an
 def test_a_connection_that_came_back_during_the_check_asks_for_the_check_again():
     data = run([["load", "Update"], progress(1), RECONNECTED, result("git-b")])
 
-    assert data["steps"][2:] == [[CHECK], ["status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"][2:] == [[CHECK], ["status: Loading nodepacks (cache) ...", LIST,
                                            "shown as updatable: git-b versioned-with-update", LOADED]]
 
 
@@ -210,7 +210,7 @@ def test_the_late_failure_of_an_earlier_request_does_not_end_the_check_that_was_
     data = run([["load", "Update"], ["load", "Update"], ["answer", {"status": 400, "error": "Bad Request"}],
                 result("git-b", of="check-2")], check_answers=["later", TAKEN])
 
-    assert data["steps"][2:] == [[], ["status: Loading custom nodes (cache) ...", LIST,
+    assert data["steps"][2:] == [[], ["status: Loading nodepacks (cache) ...", LIST,
                                       "shown as updatable: git-b versioned-with-update", LOADED]]
 
 

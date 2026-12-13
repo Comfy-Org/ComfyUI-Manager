@@ -38,6 +38,7 @@ no network I/O. No production code is touched.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -393,6 +394,16 @@ def test_p3_restore_snapshot_denies_high_plus_403(ms, gate, security_level):
     gate(security_level, is_local_mode=True)
     resp = _run(ms.restore_snapshot(FakeRequest()))
     assert resp.status == 403
+
+
+@pytest.mark.parametrize("handler", ["restore_snapshot", "remove_snapshot", "comfyui_switch_version", "restart"])
+def test_a_refusal_by_the_security_level_says_so_in_its_answer(ms, gate, handler):
+    gate("strong", is_local_mode=True)
+    resp = getattr(ms, handler)(FakeRequest())
+    resp = _run(resp) if asyncio.iscoroutine(resp) else resp
+    assert resp.status == 403
+    assert resp.content_type == "application/json"
+    assert json.loads(resp.text) == {"reason": "security_level"}
 
 
 def test_p4_install_model_non_safetensors_denies_high_plus_403(ms, gate, monkeypatch):

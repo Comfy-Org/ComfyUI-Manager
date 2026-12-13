@@ -49,7 +49,7 @@ def get_model_dir(data, show_log=False):
                 if base_model is None:
                     if show_log:
                         logging.info(
-                            f"[ComfyUI-Manager] The target custom node for model download is not installed: {data['save_path']}"
+                            f"[ComfyUI-Manager] The target nodepack for model download is not installed: {data['save_path']}"
                         )
                     return None
             else:

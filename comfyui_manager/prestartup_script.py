@@ -775,7 +775,7 @@ def execute_startup_script():
     def execute_lazy_delete(path):
         # Validate to prevent arbitrary paths from being deleted
         if path not in get_custom_node_paths():
-            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a custom node path, so the deletion has been canceled.")
+            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a nodepack path, so the deletion has been canceled.")
             return
 
         if not os.path.exists(path):

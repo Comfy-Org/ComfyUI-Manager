@@ -324,7 +324,7 @@ def test_help_names_the_values_that_an_argument_and_an_option_take(cm_cli, app):
     def help(name):
         return ' '.join(typer.testing.CliRunner().invoke(app, [name, '--help'], env={'COLUMNS': '200'}).output.split())
 
-    assert 'installed|enabled|not-installed' in help('show') and 'all|List of custom nodes to update' in help('update')
+    assert 'installed|enabled|not-installed' in help('show') and 'all|List of nodepacks to update' in help('update')
     assert 'remote|local|cache' in help('show') and 'remote|local|cache' in help('update')
     assert '\\' not in help('show') + help('update')
 
@@ -339,7 +339,7 @@ def test_report_of_the_resolver_names_a_requirement_with_its_extra(cm_cli, monke
 
     command(cm_cli('_run_unified_resolve', cm_global=Mock()), '_run_unified_resolve')
 
-    assert cm_cli.said()[1:] == ['Resolution failed: no solution for [the pack]', 'Conflicting packages (by node pack):',
+    assert cm_cli.said()[1:] == ['Resolution failed: no solution for [the pack]', 'Conflicting packages (by nodepack):',
                                  'opencv-python-headless:', 'a-pack → opencv-python-headless[ffmpeg]>=4']
 
 

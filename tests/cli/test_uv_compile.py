@@ -182,7 +182,7 @@ class TestInstall:
         assert "Resolution failed" in combined, (
             f"Missing 'Resolution failed'. stdout={r2.stdout[:500]!r}"
         )
-        assert "Conflicting packages (by node pack):" in combined
+        assert "Conflicting packages (by nodepack):" in combined
 
 
 class TestReinstall:
@@ -253,7 +253,7 @@ class TestUvCompileStandalone:
         WI-OO Item 2 (bloat dev:ci-008 B5): split from the previous OR-fallback
         test. This half pins the output-signal contract. The emitted marker
         depends on what's installed in the E2E sandbox at the moment — either
-        'No custom node packs' (empty tree with no resolvable requirements) or
+        'No nodepacks' (empty tree with no resolvable requirements) or
         'Resolved' (non-empty tree with successful resolution). Asserting the
         disjunction here is narrower than the original OR (which also accepted
         rc==0 with completely silent output); this test requires an actual
@@ -263,10 +263,10 @@ class TestUvCompileStandalone:
         combined = r.stdout + r.stderr
         # Precondition: exit success is verified by the sibling test above.
         assert r.returncode == 0, f"Precondition failed: uv-sync rc={r.returncode}"
-        empty_marker = "No custom node packs" in combined
+        empty_marker = "No nodepacks" in combined
         resolved_marker = "Resolved" in combined
         assert empty_marker or resolved_marker, (
-            f"Expected 'No custom node packs' (empty tree) or 'Resolved' "
+            f"Expected 'No nodepacks' (empty tree) or 'Resolved' "
             f"(non-empty tree) marker; output was silent or unrecognized: "
             f"{combined[:500]!r}"
         )
@@ -296,7 +296,7 @@ class TestConflictAttributionDetail:
 
         # Processed attribution must show exact version specs (not raw uv error)
         assert r.returncode != 0
-        assert "Conflicting packages (by node pack):" in combined
+        assert "Conflicting packages (by nodepack):" in combined
         assert "python-slugify==8.0.4" in combined
         assert "text-unidecode==1.2" in combined
         # Both pack names present in attribution block

@@ -89,12 +89,11 @@ for (const kind of ['nodes', 'models']) {
     await expect(message).toContainText('[FAIL] Pack & Friends ' + XSS_PAYLOAD);
     await expect(message).toContainText('[FAIL] ' + XSS_PAYLOAD);
     expect(await message.locator('img').count()).toBe(0);
-    const dialog = await page.evaluate(async () => {
-      const { app } = await import('/scripts/app.js');
-      return { text: app.ui.dialog.element.textContent, images: app.ui.dialog.element.querySelectorAll('img').length };
+    const dialog = await page.evaluate(() => {
+      const element = document.getElementById('cm-message-dialog');
+      return { items: [...element.querySelectorAll('li')].map(item => item.textContent), images: element.querySelectorAll('img').length };
     });
-    expect(dialog.text).toContain('[FAIL] Pack & Friends ' + XSS_PAYLOAD);
-    expect(dialog.text).toContain('[FAIL] ' + XSS_PAYLOAD);
+    expect(dialog.items).toEqual(['Pack & Friends ' + XSS_PAYLOAD, XSS_PAYLOAD]);
     expect(dialog.images).toBe(0);
     await expect(page.locator(`.${prefix}-manager-stop`)).toBeHidden();
     await expect(page.locator(`.${prefix}-btn-loading`)).toHaveCount(0);
@@ -174,7 +173,7 @@ for (const kind of ['nodes', 'models']) {
       await expect(page.locator(`.${prefix}-manager-stop`)).toBeHidden();
       await expect(page.locator(`.${prefix}-btn-loading`)).toHaveCount(0);
       expect(await page.evaluate(() => (window as any).__statuses)).toContain(
-        `Install ${2 - rejectedCount} ${kind === 'nodes' ? 'custom node(s)' : 'models'} successfully`);
+        `Install ${2 - rejectedCount} ${kind === 'nodes' ? 'nodepack(s)' : 'models'} successfully`);
       expect(await page.evaluate(async ({ file, exported }) => {
         const module = await import(`/extensions/comfyui-manager-legacy/${file}.js`);
         const manager = module[exported].instance;
@@ -525,7 +524,7 @@ test('nodes: lookup errors and missing row IDs remain literal text', async ({ pa
     const saved = api.fetchApi;
     const previousManager = common.manager_instance;
     common.setManagerInstance({ datasrc_combo: { value: 'cache' } });
-    api.fetchApi = async () => ({ status: 500, statusText: payload });
+    api.fetchApi = async () => ({ status: 500, statusText: payload, text: async () => '' });
     const results = [];
     try {
       for (const invoke of [
@@ -566,7 +565,7 @@ test('nodes: workflow registry IDs remain inert in the Missing Nodes dialog', as
     } finally {
       app.graph._nodes = nodes;
     }
-    const dialog = app.ui.dialog.element;
+    const dialog = document.getElementById('cm-message-dialog');
     return { text: dialog.textContent, images: dialog.querySelectorAll('img').length };
   }, XSS_PAYLOAD + ' &amp; Registry');
   expect(result.images).toBe(0);

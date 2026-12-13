@@ -1,16 +1,8 @@
-"""[goal265 step4] Out-of-scope GUARD tests + structural frontend-copy
-assertion for the dedicated install flags GOAL.
-
-Two populations in this module (intentionally different RED/GREEN states):
-
-1. GUARD rows (SC-25C, SC-26, SC-27, SC-28) — regression-intent '=' rows:
-   they assert the out-of-scope FREEZE (goal265-spec.md §5) and are expected
-   to PASS both TODAY and AFTER Step 6. A failure at any point means the
-   implementation leaked outside the locked scope.
-
-2. SC-23 frontend arm — Δ row, EXPECTED TO FAIL TODAY (RED): the
-   js/common.js 403 error copy must name the responsible flag after Step 6
-   (spec §1.4, Q2 in scope). Do NOT weaken it to pass against today's code.
+"""[goal265 step4] Out-of-scope GUARD tests for the dedicated install flags
+GOAL (SC-25C, SC-26, SC-27, SC-28) — regression-intent '=' rows: they assert
+the out-of-scope FREEZE (goal265-spec.md §5). A failure at any point means the
+implementation leaked outside the locked scope. The page names the flag the
+server names; tests/test_manager_messages.py drives that.
 
 Placement per spec §4 rows 4-5 ('existing glob suite extension or unit' /
 'structural — copy-string assertion'): authored as a NEW unit/structural
@@ -42,7 +34,6 @@ from _install_flags_testutil import (  # noqa: E402
 GLOB_SERVER_PATH = os.path.join(
     REPO_ROOT, "comfyui_manager", "glob", "manager_server.py")
 CM_CLI_PATH = os.path.join(REPO_ROOT, "cm_cli", "__main__.py")
-COMMON_JS_PATH = os.path.join(REPO_ROOT, "comfyui_manager", "js", "common.js")
 
 FLAG_KEYS = ("allow_git_url_install", "allow_pip_install")
 
@@ -50,19 +41,6 @@ FLAG_KEYS = ("allow_git_url_install", "allow_pip_install")
 def _read(path: str) -> str:
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
-
-
-def _extract_js_function(source: str, name: str) -> str:
-    """Slice an `export async function <name>` block out of common.js
-    (up to the next exported/function declaration or EOF)."""
-    m = re.search(
-        rf"export\s+async\s+function\s+{re.escape(name)}\b.*?"
-        r"(?=\nexport\s|\nfunction\s|\Z)",
-        source,
-        re.DOTALL,
-    )
-    assert m, f"could not locate function {name!r} in js/common.js"
-    return m.group(0)
 
 
 # ---------------------------------------------------------------------------
@@ -216,41 +194,3 @@ def test_sc25c_sc28_security_level_matrix_unchanged_by_flags(
         "GOAL must not alter is_allowed_security_level semantics."
     )
 
-
-# ---------------------------------------------------------------------------
-# SC-23 frontend arm — js/common.js error copy names the flag (Δ — RED today)
-# ---------------------------------------------------------------------------
-
-class TestSc23FrontendCopy:
-    """SC-23 (frontend arm, structural — spec §1.4 / Q2 in scope): on a
-    non-200 install response, the user-visible copy must name the
-    responsible flag, replacing the 'security level' framing.
-    Copy-string assertion on js/common.js — not an executed-browser test
-    (goal265-scenarios.md §6 note). EXPECTED TO FAIL TODAY (RED)."""
-
-    def test_sc23_install_pip_error_copy_names_pip_flag(self):
-        """install_pip error branch (~:213 call site) names
-        allow_pip_install and drops the security-level framing."""
-        block = _extract_js_function(_read(COMMON_JS_PATH), "install_pip")
-        assert "allow_pip_install" in block, (
-            "SC-23: js/common.js install_pip error copy does not name "
-            "allow_pip_install (spec §1.4 frontend copy contract)"
-        )
-        assert "security level" not in block.lower(), (
-            "SC-23: js/common.js install_pip still carries the misleading "
-            "'security level' framing"
-        )
-
-    def test_sc23_install_git_url_error_copy_names_git_flag(self):
-        """install_via_git_url error branch (~:248 call site) names
-        allow_git_url_install and drops the security-level framing."""
-        block = _extract_js_function(
-            _read(COMMON_JS_PATH), "install_via_git_url")
-        assert "allow_git_url_install" in block, (
-            "SC-23: js/common.js install_via_git_url error copy does not "
-            "name allow_git_url_install (spec §1.4 frontend copy contract)"
-        )
-        assert "security level" not in block.lower(), (
-            "SC-23: js/common.js install_via_git_url still carries the "
-            "misleading 'security level' framing"
-        )
