@@ -5,6 +5,7 @@ import inspect
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 import traceback
@@ -382,3 +383,25 @@ def test_a_list_of_a_refused_channel_says_why_and_fails(cm_cli, manager, core, m
         cm_cli('show_list')['show_list']('all')
 
     assert (cm_cli.said(), stop.value.exit_code) == (['ERROR: the reason [of it]'], 1)
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+def test_update_of_comfyui_that_fails_says_why(cm_cli, core, tmp_path):  # noqa: F811
+    cm_cli('update_comfyui', git=core.git, comfy_path=str(tmp_path))['update_comfyui']()
+
+    assert cm_cli.said() == ['Updating ComfyUI has failed: Not a git repository']
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+def test_update_of_comfyui_whose_fetch_fails_says_why(cm_cli, core, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('LC_ALL', 'C')
+    origin, comfyui = tmp_path / 'origin', tmp_path / 'ComfyUI'
+    subprocess.run(['git', 'init', '-q', '-b', 'master', str(origin)], check=True)
+    subprocess.run(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'],
+                   cwd=origin, check=True)
+    subprocess.run(['git', 'clone', '-q', str(origin), str(comfyui)], check=True)
+    subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=comfyui, check=True)
+
+    cm_cli('update_comfyui', git=core.git, comfy_path=str(comfyui))['update_comfyui']()
+
+    assert cm_cli.said() == ["Updating ComfyUI has failed: fatal: 'gone' does not appear to be a git repository"]
