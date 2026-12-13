@@ -288,6 +288,9 @@ RESTORE = SNAPSHOTS % (".snapshot-restore-btn", ".snapshot-restore-btn")
 REMOVE = SNAPSHOTS % (".snapshot-remove-btn", ".snapshot-remove-btn")
 SAVE = SNAPSHOTS % (".snapshot-footer button", ".snapshot-footer button")
 REFUSED = {"status": 400, "text": "Invalid target", "contentType": "text/plain"}
+CLONE_FAILED = "fatal: could not read Username for 'https://example.test': No such device or address"
+CHECK_THE_ADDRESS = "If git asks for a login, check the address: the repository does not exist or is private."
+DOWNLOAD_FAILED = "[Errno 13] Permission denied: '/models/vae_approx/a.pth'"
 
 
 MESSAGES = [
@@ -333,7 +336,12 @@ MESSAGES = [
             "done", "Nodepack installed", ("The nodepack was installed from its Git URL.", URL), restart=True),
     Message("git-url-failed", ("common.js", '{ kind: "error", title: "Nodepack not installed"'), "Install via Git URL, and the server fails",
             f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
-            "error", "Nodepack not installed", ("The terminal log has the reason.", URL, "HTTP 400"), answers={GIT_URL: {"status": 400}}),
+            "error", "Nodepack not installed", (URL, CLONE_FAILED, CHECK_THE_ADDRESS),
+            answers={GIT_URL: {"status": 400, "text": CLONE_FAILED, **PLAIN_TEXT}}),
+    Message("git-url-already", ("common.js", '{ kind: "info", title: "Nodepack already installed"'), "Install via Git URL of a nodepack that is installed",
+            f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');",
+            "info", "Nodepack already installed", ("The nodepack is already installed, so nothing was changed.", URL),
+            answers={GIT_URL: {"json": {"changed": False}}}),
     Message("uninstall-refused", ("common.js", '{ kind: refused ? "warning" : "error", title: "Nodepack not uninstalled"'), "Uninstall, and the server refuses the task",
             UNINSTALL, "error", "Nodepack not uninstalled", ("Some Pack", "no such nodepack"),
             answers={"/manager/queue/uninstall": {"status": 400, "text": "no such nodepack", **PLAIN_TEXT}, **QUEUE_IDLE}),
@@ -388,8 +396,8 @@ MESSAGES = [
     Message("model-failed", ("model-manager.js", "{ kind: outcomeKind(failures.length, total)"), "Install of a model, and the download fails",
             "window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() => api.dispatchEvent(new CustomEvent("
             "'cm-queue-status', {detail: {status: 'done', nodepack_result: {}, model_result: {[requested.find((r) => r.path == "
-            "'/manager/queue/install_model').body.ui_id]: 'download failed'}}})), 50);" + MODEL_LIST,
-            "error", "Model not installed", ("The terminal log has the reason.", "Model A", "download failed"),
+            "'/manager/queue/install_model').body.ui_id]: %r}}})), 50);" % DOWNLOAD_FAILED + MODEL_LIST,
+            "error", "Model not installed", ("Model A", DOWNLOAD_FAILED),
             answers={"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE}),
     Message("usage-refused", ("node-usage-analyzer.js", '{ kind: refused ? "warning" : "error", title: "Model not installed"'),
             "Install of the Node Usage Analyzer (no element calls it), and the server refuses the task",
