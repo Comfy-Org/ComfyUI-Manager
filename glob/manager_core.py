@@ -3446,8 +3446,11 @@ def populate_github_stats(node_packs, json_obj_github):
                 v['last_update'] = json_obj_github[url]['last_update']
                 v['trust'] = json_obj_github[url]['author_account_age_days'] > 600
             else:
-                v['stars'] = -1
-                v['last_update'] = -1
+                # an 'unknown' row is keyed by its repository name, which can be the id of another nodepack in the registry
+                cnr = unified_manager.cnr_map.get(k, {}) if v.get('version') != 'unknown' else {}
+                published = cnr.get('latest_version', {}).get('createdAt')  # e.g. 2026-11-24T23:23:26.498586Z
+                v['stars'] = cnr.get('github_stars', -1)
+                v['last_update'] = published[:19].replace('T', ' ') if published else -1
                 v['trust'] = False
         except:
             logging.error(f"[ComfyUI-Manager] DB item is broken:\n{v}")

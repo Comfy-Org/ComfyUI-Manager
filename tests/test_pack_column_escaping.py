@@ -12,7 +12,8 @@ as ``author`` (which the neighbouring formatter in the same column array already
 escapes):
 
   ``stars`` and ``last_update`` are written by ``populate_github_stats`` in
-  glob/manager_core.py straight off github-stats.json, with no transform.
+  glob/manager_core.py straight off github-stats.json, or off the registry data
+  for a nodepack that file does not have, with no escaping.
   ``populate_markdown`` -- the only server-side escape on this payload -- covers
   ``description``, ``name`` and ``title`` and NOTHING else, and
   ``populate_github_stats`` swallows a broken row with a bare ``except:``, so a

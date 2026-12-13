@@ -758,7 +758,8 @@ export class CustomNodesManager {
 		// by matched count
 		distance += 1 - matchedList.length / searchableColumns.length;
 		// by stars, up to the top of the scale
-		const stars = Math.min(Number(rowItem.stars) || 0, 10000);
+		// not for a registry-only nodepack: its publisher can name any repository
+		const stars = rowItem.install_type === 'cnr' ? 0 : Math.min(Number(rowItem.stars) || 0, 10000);
 		distance += 1 - stars / 10000;
 		// score
 		return 1 / distance;
@@ -989,8 +990,11 @@ export class CustomNodesManager {
 			if (a.version == 'unknown' && b.version != 'unknown') return 1;
 			if (a.version != 'unknown' && b.version == 'unknown') return -1;
 
-			if (a.stars !== b.stars) {
-				return b.stars - a.stars;
+			// the publisher of a registry-only nodepack can name any repository, so its stars do not rank it
+			const a_stars = a.install_type === 'cnr' ? -1 : a.stars;
+			const b_stars = b.install_type === 'cnr' ? -1 : b.stars;
+			if (a_stars !== b_stars) {
+				return b_stars - a_stars;
 			}
 
 			if (a.last_update !== b.last_update) {
