@@ -6,24 +6,32 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
+from _install_flags_testutil import _import_real
 from legacy_html_testutil import PACKAGE, load_functions
 
 
-def load(clone=None):
-    cloned, installed = [], []
+def load(outcome=None, change=None):
+    requested, installed = [], []
+    Plan = _import_real("comfyui_manager.common.reserved_actions").Plan
 
-    async def gitclone_install(url):
-        cloned.append(url)
-        return clone or SimpleNamespace(action="install", result=True, target=url, msg="")
+    async def check_gitclone_install(url):
+        node_id = url.rsplit("/", 1)[-1]
+        return node_id, True, outcome or Plan("install", {"id": node_id, "version": "unknown", "url": url})
+
+    def request(key, asked):
+        requested.append(asked)
+        return {"scheduled": asked.kind} if change is None else change
 
     namespace = {
         "routes": web.RouteTableDef(), "web": web, "logging": logging,
-        "core": SimpleNamespace(gitclone_install=gitclone_install, pip_install=installed.append),
+        "core": SimpleNamespace(check_gitclone_install=check_gitclone_install, pip_install=installed.append),
+        "reserved_actions": SimpleNamespace(Plan=Plan, request=request),
+        "reservation_key": lambda node_id, is_unknown: node_id, "git_utils": _import_real("comfyui_manager.common.git_utils"),
         "manager_security": SimpleNamespace(reject_non_json_post=lambda request: None),
         "_dedicated_install_allowed": lambda flag: True,
     }
     load_functions(PACKAGE / "legacy/manager_server.py", {"install_custom_node_git_url", "install_custom_node_pip"}, namespace)
-    return namespace["install_custom_node_git_url"], namespace["install_custom_node_pip"], cloned, installed
+    return namespace["install_custom_node_git_url"], namespace["install_custom_node_pip"], requested, installed
 
 
 def post(handler, text):
@@ -33,11 +41,11 @@ def post(handler, text):
     return asyncio.run(handler(SimpleNamespace(json=read_json))).status
 
 
-def test_a_git_url_is_installed_from_the_url_field():
-    git_url, _, cloned, _ = load()
+def test_a_git_url_install_is_reserved_from_the_url_field():
+    git_url, _, requested, _ = load()
 
     assert post(git_url, '{"url": "https://github.com/someone/a-pack"}') == 200
-    assert cloned == ["https://github.com/someone/a-pack"]
+    assert [asked.params["url"] for asked in requested] == ["https://github.com/someone/a-pack"]
 
 
 @pytest.mark.parametrize("text, packages", [
@@ -64,8 +72,8 @@ def test_a_body_without_the_field_is_a_bad_request_and_installs_nothing(route, t
     assert handlers[2] == [] and handlers[3] == []
 
 
-def answer_to_git_url(clone):
-    git_url, *_ = load(clone)
+def answer_to_git_url(outcome=None, change=None):
+    git_url, *_ = load(outcome, change)
 
     async def read_json():
         return {"url": "https://github.com/someone/a-pack"}
@@ -74,14 +82,17 @@ def answer_to_git_url(clone):
     return answer.status, answer.content_type, answer.text
 
 
-def test_a_git_url_install_that_fails_is_answered_with_its_reason():
-    said = "fatal: repository 'https://github.com/someone/a-pack/' not found"
-    clone = SimpleNamespace(action="install-git", result=False, msg=f"Install(git-clone)[1] error: https://github.com/someone/a-pack / {said}", reason=said)
+def test_a_git_url_install_that_its_check_refuses_is_answered_with_the_reason():
+    said = "Invalid git url: 'a-pack'"
+    refused = SimpleNamespace(action="install-git", result=False, msg=said, reason=said)
 
-    assert answer_to_git_url(clone) == (400, "text/plain", said)
+    assert answer_to_git_url(refused) == (400, "text/plain", said)
 
 
-def test_a_git_url_of_a_nodepack_that_is_installed_is_answered_with_nothing_changed():
-    clone = SimpleNamespace(action="skip", result=True, target="a-pack", msg=None)
-
-    assert answer_to_git_url(clone) == (200, "application/json", '{"changed": false}')
+@pytest.mark.parametrize("change, answer", [
+    (None, '{"changed": true, "scheduled": "install"}'),
+    ({"canceled": "uninstall"}, '{"changed": true, "canceled": "uninstall"}'),
+    ({}, '{"changed": false}'),
+], ids=["an install scheduled", "a scheduled uninstall canceled", "nothing changed"])
+def test_a_git_url_install_is_answered_with_what_it_changed(change, answer):
+    assert answer_to_git_url(change=change) == (200, "application/json", answer)

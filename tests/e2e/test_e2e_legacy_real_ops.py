@@ -6,7 +6,7 @@ operation via HTTP:
     - wi-020 POST /v2/manager/queue/install_model (tiny TAEF1 model, <5MB)
     - wi-024 POST /v2/manager/queue/update_comfyui (safe via env var)
   Permissive-security fixture (normal- + dedicated install flags):
-    - wi-014 POST /v2/comfyui_manager/comfyui_switch_version (no-op self-switch;
+    - wi-014 POST /v2/comfyui_manager/comfyui_switch_version (reserved, then canceled;
              high+ gate, opened by security_level = normal-)
     - wi-037 POST /v2/customnode/install/git_url (nodepack-test1-do-not-install;
              gated by allow_git_url_install — goal265 / #2962)
@@ -58,8 +58,8 @@ WI-YY.3 (wi-015) real-E2E strategy:
   Its production failure mode is that requirements.txt pins
   UNINSTALLABLE packages (unresolvable versions / removed-from-index
   / etc), so even the normal install flow
-  (`/v2/customnode/install/git_url` → gitclone_install → pip install
-  -r requirements.txt) leaves the pack dir present but dependencies
+  (`/v2/customnode/install/git_url`, then the start clones it and runs
+  pip install -r requirements.txt) leaves the pack dir present but dependencies
   unsatisfied → scan import fails → the exact state this endpoint
   is meant to report on. The pre-seed fixture (git clone, skip pip)
   reproduces the END STATE that the production install path reaches
@@ -118,7 +118,7 @@ TRUSTED_PIP_PKG = "text-unidecode"  # pure-Python, ~8KB, idempotent
 # Broken-pack pre-seed target for wi-015 real E2E.
 # User-suggested: ZHO-ZHO-ZHO/ComfyUI-YoloWorld-EfficientSAM. In
 # production, this pack's requirements.txt pins uninstallable
-# packages, so gitclone_install → pip install -r leaves the pack dir
+# packages, so the clone and its pip install -r leave the pack dir
 # present but deps unsatisfied. Our pre-seed (git clone, skip pip)
 # reproduces that END STATE deterministically — see module docstring
 # §"WI-YY.3 (wi-015) real-E2E strategy".
@@ -167,19 +167,20 @@ def comfyui_legacy():
     _stop_comfyui()
 
 
-def _start_comfyui_permissive() -> int:
+def _start_comfyui_permissive(startup_timeout: int = 120) -> int:
     """Launch via start_comfyui_permissive.sh — patches config.ini to
     `security_level = normal-` plus `allow_git_url_install = true` /
     `allow_pip_install = true` (backup at config.ini.before-permissive)
     then delegates to start_comfyui.sh with ENABLE_LEGACY_UI=1.
     The permissive fixture MUST restore config on teardown.
     """
-    env = {**os.environ, "E2E_ROOT": E2E_ROOT, "PORT": str(PORT)}
+    env = {**os.environ, "E2E_ROOT": E2E_ROOT, "PORT": str(PORT),
+           "TIMEOUT": str(startup_timeout)}
     r = subprocess.run(
         ["bash", os.path.join(SCRIPTS_DIR, "start_comfyui_permissive.sh")],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=startup_timeout + 120,
         env=env,
     )
     if r.returncode != 0:
@@ -222,8 +223,8 @@ def comfyui_permissive():
 def _seed_broken_pack() -> str:
     """Pre-seed the broken pack via git clone --depth 1. Returns the
     absolute path to the cloned directory. pip install is skipped —
-    this reproduces the production end-state where gitclone_install +
-    pip install -r requirements.txt leaves the pack dir in place
+    this reproduces the production end-state where the clone and its
+    pip install -r requirements.txt leave the pack dir in place
     despite pip failing on uninstallable package pins (see module
     docstring §"WI-YY.3 real-E2E strategy"). The ImportError at scan
     time populates cm_global.error_dict (prestartup_script.py:
@@ -293,6 +294,25 @@ def _wait_for_file(target: str, timeout: float, poll_interval: float = 1.0) -> b
             return True
         time.sleep(poll_interval)
     return False
+
+
+def _reserved() -> dict:
+    resp = requests.get(f"{BASE_URL}/v2/manager/reserved", timeout=10)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _cancel_reservations() -> None:
+    try:
+        keys = list(_reserved()["reserved"])
+    except requests.RequestException:
+        return
+    for key in keys:
+        requests.post(
+            f"{BASE_URL}/v2/manager/reserved/cancel",
+            json={"id": key},
+            timeout=10,
+        )
 
 
 class TestUpdateComfyuiQueued:
@@ -425,62 +445,47 @@ class TestInstallModelRealDownload:
 # ---------------------------------------------------------------------------
 
 
-class TestSwitchComfyuiSelfSwitch:
+class TestSwitchComfyuiReserved:
     """Real E2E for wi-014 POST /v2/comfyui_manager/comfyui_switch_version.
 
-    Strategy: GET /v2/comfyui_manager/comfyui_versions to discover the
-    CURRENTLY checked-out version, then POST switch to that same version
-    — a no-op self-switch that exercises the 200 branch of the handler
-    (legacy/manager_server.py:1590-1604) without advancing the test-env
-    ComfyUI git HEAD. core.switch_comfyui is called with the current
-    version; any git checkout/fetch of the already-checked-out ref is
-    idempotent.
+    The switch is reserved for the next start, so the request leaves the
+    ComfyUI git HEAD where it is. The test reserves a switch to `nightly`,
+    which needs no release tag (the default E2E ComfyUI is a shallow clone of
+    master), and cancels it, so that no later start of the same E2E_ROOT
+    carries it out.
     """
 
-    def test_self_switch_returns_200(self, comfyui_permissive):
-        versions_resp = requests.get(
-            f"{BASE_URL}/v2/comfyui_manager/comfyui_versions", timeout=30
-        )
-        assert versions_resp.status_code == 200, (
-            f"comfyui_versions GET should return 200, "
-            f"got {versions_resp.status_code}: {versions_resp.text[:200]}"
-        )
-        current = versions_resp.json().get("current")
-        assert current, (
-            f"comfyui_versions response missing 'current' field: "
-            f"{versions_resp.json()!r}"
-        )
+    def test_switch_to_nightly_is_reserved_and_cancel_removes_it(self, comfyui_permissive):
+        head = subprocess.run(["git", "-C", COMFYUI_PATH, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
 
-        # WI #258: migrated from query-string (params=) to JSON body (json=).
-        # Legacy handler only reads `ver` from the body; client_id/ui_id are
-        # tolerated if present but not required by legacy.
-        switch_resp = requests.post(
-            f"{BASE_URL}/v2/comfyui_manager/comfyui_switch_version",
-            json={"ver": current},
-            timeout=60,
-        )
-        assert switch_resp.status_code == 200, (
-            f"comfyui_switch_version to current={current!r} should return "
-            f"200 at security_level=normal- (high+ allowed), "
-            f"got {switch_resp.status_code}: {switch_resp.text[:300]}"
-        )
+        try:
+            switch_resp = requests.post(
+                f"{BASE_URL}/v2/comfyui_manager/comfyui_switch_version",
+                json={"ver": "nightly"},
+                timeout=60,
+            )
+            assert switch_resp.status_code == 200, (
+                f"comfyui_switch_version to 'nightly' should return 200 at "
+                f"security_level=normal- (high+ allowed), "
+                f"got {switch_resp.status_code}: {switch_resp.text[:300]}"
+            )
+            assert _reserved()["reserved"].get("/comfyui") == {"kind": "switch-comfyui", "version": "nightly"}
+            assert subprocess.run(["git", "-C", COMFYUI_PATH, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout == head
+
+            cancel_resp = requests.post(f"{BASE_URL}/v2/manager/reserved/cancel", json={"id": "/comfyui"}, timeout=10)
+            assert cancel_resp.status_code == 200, cancel_resp.text[:300]
+        finally:
+            _cancel_reservations()
+        assert "/comfyui" not in _reserved()["reserved"]
 
 
 class TestInstallViaGitUrlRealClone:
-    """Real E2E for wi-037 POST /v2/customnode/install/git_url.
-
-    Handler
-    (legacy/manager_server.py:1502-1519) runs core.gitclone_install(url)
-    synchronously; 200 on success + 'After restarting ComfyUI' log;
-    'skip' action on already-installed → also 200.
-
-    Teardown: rm -rf custom_nodes/ComfyUI_examples so re-runs are clean.
-    """
+    """Real E2E for wi-037 POST /v2/customnode/install/git_url."""
 
     def _target_dir(self) -> str:
         return os.path.join(COMFYUI_PATH, "custom_nodes", TRUSTED_GIT_DIRNAME)
 
-    def test_install_via_git_url_clones_repo(self, comfyui_permissive):
+    def test_install_via_git_url_is_reserved_and_the_start_clones_it(self, comfyui_permissive):
         target = self._target_dir()
         # Pre-clean — idempotent test setup.
         if os.path.isdir(target):
@@ -489,6 +494,7 @@ class TestInstallViaGitUrlRealClone:
         assert not os.path.isdir(target), (
             f"Pre-condition: {target} should not exist before install"
         )
+        _cancel_reservations()
 
         try:
             resp = requests.post(
@@ -501,14 +507,32 @@ class TestInstallViaGitUrlRealClone:
                 f"should return 200 with allow_git_url_install=true, got "
                 f"{resp.status_code}: {resp.text[:300]}"
             )
+            reserved = _reserved()["reserved"]
+            assert len(reserved) == 1, reserved
+            (key, action), = reserved.items()
+            assert action["kind"] == "install", (key, action)
+            assert action["version"] in ("unknown", "nightly"), (key, action)
+            assert not os.path.isdir(target), (
+                f"The request cloned {target} instead of reserving the install"
+            )
+
+            _stop_comfyui()
+            _start_comfyui_permissive(startup_timeout=300)
+
             assert os.path.isdir(target), (
-                f"Clone reported success but directory missing at {target}"
+                f"The start did not clone the reserved install into {target}; "
+                f"last_result={_reserved()['last_result']!r}"
             )
             # Verify this looks like a real clone (has .git), not a stub.
             assert os.path.isdir(os.path.join(target, ".git")), (
                 f"{target} exists but has no .git subdir — not a real clone"
             )
+            applied = _reserved()
+            assert applied["reserved"] == {}, "The start left the reservation behind"
+            assert applied["last_result"][key]["kind"] == "install", applied["last_result"]
+            assert applied["last_result"][key]["status"] == "success", applied["last_result"]
         finally:
+            _cancel_reservations()
             if os.path.isdir(target):
                 import shutil
                 shutil.rmtree(target, ignore_errors=True)

@@ -10,6 +10,8 @@ import sys
 import subprocess
 import re
 import shutil
+import tempfile
+import threading
 import configparser
 import platform
 from datetime import datetime
@@ -40,12 +42,13 @@ from ..common import cnr_utils
 from ..common import manager_util
 from ..common import manager_security
 from ..common import git_utils
+from ..common.git_compat import open_repo
 from ..common import workflow_deps
-from ..common.git_compat import environment_with_credentials
 from ..common import manager_downloader
 from ..common.node_package import InstalledNodePackage, InvalidInstallation, is_link
 from ..common.enums import NetworkMode, SecurityLevel, DBMode
 from ..common import context
+from ..common.reserved_actions import Plan
 
 
 def print(*objects, sep=" ", end="\n", file=None, style=None):
@@ -125,6 +128,7 @@ def extract_base_custom_nodes_dir(x:str):
 
 REINSTALL_HOLDING_PLACE = '.reinstall'
 REINSTALL_ARCHIVE = '.archived'
+TRASH = '.trash'
 
 
 def check_invalid_nodes():
@@ -222,6 +226,7 @@ class ManagedResult:
         self.target = None
         self.postinstall = lambda: True
         self.ver = None
+        self.kept = []
 
     def append(self, item):
         self.items.append(item)
@@ -246,6 +251,11 @@ class ManagedResult:
 
     def with_ver(self, ver):
         self.ver = ver
+        return self
+
+    def keeping(self, folders):
+        """The folders of the nodepack that the request found as it asks."""
+        self.kept = list(folders)
         return self
 
 
@@ -580,8 +590,6 @@ class UnifiedManager:
         1. true if node_id@<specified_version> is enabled
         2. true if node_id@<any> is enabled and version_spec==None
         3. false otherwise
-
-        remark: latest version_spec is not allowed. Must be resolved before call.
         """
         if version_spec == "cnr":
             return self.get_cnr_active_version(node_id) not in [None, 'nightly']
@@ -599,8 +607,6 @@ class UnifiedManager:
         2. node_id@nightly is disabled if version_spec is @nightly
         4. node_id@<specified_version> is disabled if version_spec is not None
         5. not exists (active node_id) if version_spec is None
-
-        remark: latest version_spec is not allowed. Must be resolved before call.
         """
         if version_spec == "unknown":
             return node_id in self.unknown_inactive_nodes
@@ -674,11 +680,11 @@ class UnifiedManager:
         import folder_paths
 
         self.custom_node_map_cache = {}
-        self.cnr_inactive_nodes = {}      # node_id -> node_version -> fullpath
-        self.nightly_inactive_nodes = {}  # node_id -> fullpath
+        self.cnr_inactive_nodes = NormalizedKeyDict()      # node_id -> node_version -> fullpath
+        self.nightly_inactive_nodes = NormalizedKeyDict()  # node_id -> fullpath
         self.unknown_inactive_nodes = {}  # node_id -> repo url * fullpath
         self.unknown_active_nodes = {}    # node_id -> repo url * fullpath
-        self.active_nodes = {}            # node_id -> node_version * fullpath
+        self.active_nodes = NormalizedKeyDict()            # node_id -> node_version * fullpath
         self.invalid_installations = {}
 
         if get_config()['network_mode'] != 'public' or manager_util.is_manager_pip_package():
@@ -708,7 +714,7 @@ class UnifiedManager:
             if os.path.exists(disabled_dir):
                 for x in os.listdir(disabled_dir):
                     fullpath = os.path.join(disabled_dir, x)
-                    if os.path.isdir(fullpath) and x not in (REINSTALL_HOLDING_PLACE, REINSTALL_ARCHIVE):
+                    if os.path.isdir(fullpath) and x not in (REINSTALL_HOLDING_PLACE, REINSTALL_ARCHIVE, TRASH):
                         self.update_cache_at_path(fullpath)
 
     @staticmethod
@@ -796,87 +802,81 @@ class UnifiedManager:
         except Exception:
             return version.parse("0.0.0")
 
-    def execute_install_script(self, url, repo_path, instant_execution=False, lazy_mode=False, no_deps=False, fixed=None):
+    def execute_install_script(self, url, repo_path, no_deps=False, fixed=None):
+        if leave_install_script_to_the_start(repo_path):
+            return True
+
         install_script_path = os.path.join(repo_path, "install.py")
         requirements_path = os.path.join(repo_path, "requirements.txt")
 
         res = True
-        if lazy_mode:
-            install_cmd = ["#LAZY-INSTALL-SCRIPT", sys.executable]
-            return try_install_script(url, repo_path, install_cmd)
-        else:
-            if os.path.exists(requirements_path) and not no_deps:
-                print("Install: pip packages")
-                pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), context.comfy_path, context.manager_files_path)
-                lines = manager_util.robust_readlines(requirements_path)
-                # a fix is held back by what the same fix has done, and not by an install or another fix of the session
-                done = self.processed_install if fixed is None else fixed
-                for line in lines:
-                    install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
-                    package_name = ' '.join(install_args)
-                    names_a_path = any(os.path.exists(os.path.join(repo_path, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args)
-                    if names_a_path:
-                        package_name = f'{repo_path}: {package_name}'
-                    if install_args and package_name not in done:
-                        install_cmd = manager_util.make_pip_cmd(["install", *install_args]) if fixed is None else manager_util.fix_cmd(install_args)
-                        res = res and try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
-                        if res:
-                            self.processed_install.add(package_name)
-                            done.add(package_name)
+        if os.path.exists(requirements_path) and not no_deps:
+            print("Install: pip packages")
+            pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), context.comfy_path, context.manager_files_path)
+            lines = manager_util.robust_readlines(requirements_path)
+            # a fix is held back by what the same fix has done, and not by an install or another fix of the session
+            done = self.processed_install if fixed is None else fixed
+            for line in lines:
+                install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+                package_name = ' '.join(install_args)
+                names_a_path = any(os.path.exists(os.path.join(repo_path, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args)
+                if names_a_path:
+                    package_name = f'{repo_path}: {package_name}'
+                if install_args and package_name not in done:
+                    install_cmd = manager_util.make_pip_cmd(["install", *install_args]) if fixed is None else manager_util.fix_cmd(install_args)
+                    res = res and try_install_script(url, repo_path, install_cmd)
+                    if res:
+                        self.processed_install.add(package_name)
+                        done.add(package_name)
 
-                pip_fixer.fix_broken()
+            pip_fixer.fix_broken()
 
-            if os.path.exists(install_script_path) and install_script_path not in self.processed_install:
-                print("Install: install script")
-                install_cmd = [sys.executable, "install.py"]
-                res = res and try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
-                if res:
-                    self.processed_install.add(install_script_path)
+        if os.path.exists(install_script_path) and install_script_path not in self.processed_install:
+            print("Install: install script")
+            install_cmd = [sys.executable, "install.py"]
+            res = res and try_install_script(url, repo_path, install_cmd)
+            if res:
+                self.processed_install.add(install_script_path)
 
         return res
 
-    def reserve_cnr_switch(self, target, zip_url, from_path, to_path, no_deps, status=''):
-        script_path = os.path.join(context.manager_startup_script_path, "install-scripts.txt")
-        with open(script_path, "a", encoding="utf-8") as file:
-            obj = [target, "#LAZY-CNR-SWITCH-SCRIPT", zip_url, from_path, to_path, no_deps, get_default_custom_nodes_path(), sys.executable, status]
-            file.write(f"{obj}\n")
+    def enabled_folders(self, node_id, version_spec):
+        return [nodes[node_id][1] for nodes in ([self.unknown_active_nodes] if version_spec == 'unknown' else [self.active_nodes] if version_spec is not None
+                                                else [self.active_nodes, self.unknown_active_nodes]) if node_id in nodes]
 
-        print(f"Installation reserved: {target}")
+    def check_fix(self, node_id, version_spec):
+        info = self.unknown_active_nodes.get(node_id) if version_spec == 'unknown' else self.active_nodes.get(node_id)
+        if info is None or not os.path.exists(info[1]):
+            return ManagedResult('fix').fail(f'not found: {node_id}@{version_spec}')
+        return Plan('fix', {'id': node_id, 'version': version_spec}, info[1])
 
-        return True
-
-    def unified_fix(self, node_id, version_spec, instant_execution=False, no_deps=False, fixed=None):
+    def unified_fix(self, node_id, version_spec, no_deps=False, fixed=None):
         """
         fix dependencies
 
         `fixed`: the requirement lines that this fix has done, for a fix of several packs to share
         """
+        plan = self.check_fix(node_id, version_spec)
+        if not isinstance(plan, Plan):
+            return plan
+        cancel_lazy_delete(plan.found)
 
-        result = ManagedResult('fix')
-
-        if version_spec == 'unknown':
-            info = self.unknown_active_nodes.get(node_id)
-        else:
-            info = self.active_nodes.get(node_id)
-
-        if info is None or not os.path.exists(info[1]):
-            return result.fail(f'not found: {node_id}@{version_spec}')
-
-        res = self.execute_install_script(node_id, info[1], instant_execution=instant_execution, no_deps=no_deps, fixed=set() if fixed is None else fixed)
+        res = self.execute_install_script(node_id, plan.found, no_deps=no_deps, fixed=set() if fixed is None else fixed)
         if not res:
-            return result.fail(f"Failed to execute install script: {node_id}@{version_spec}")
+            return ManagedResult('fix').fail(f"Failed to execute install script: {node_id}@{version_spec}")
 
-        return result
+        return ManagedResult('fix')
 
     def _get_cnr_install_info(self, node_id, version_spec):
-        node_info = cnr_utils.install_node(node_id, version_spec)
+        # the registry answers only to its own spelling of an id
+        node_info = cnr_utils.install_node(self.cnr_map[node_id]['id'] if node_id in self.cnr_map else node_id, version_spec)
         if (node_info is not None and node_info.status == 'NodeVersionStatusFlagged'
                 and not manager_funcs.is_flagged_install_allowed(node_id)):
             logging.error(manager_security.FLAGGED_NODEPACK_INSTALL_GUIDANCE)
             raise PermissionError(manager_security.FLAGGED_NODEPACK_INSTALL_ERROR)
         return node_info
 
-    def cnr_switch_version(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
+    def cnr_switch_version(self, node_id, version_spec=None, no_deps=False, return_postinstall=False):
         result = ManagedResult('switch-cnr')
 
         try:
@@ -886,48 +886,23 @@ class UnifiedManager:
         if node_info is None or not node_info.download_url:
             return result.fail(f'not available node: {node_id}@{version_spec}')
 
-        return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
+        return self._cnr_switch_version(node_id, node_info, no_deps, return_postinstall)
 
-    def _cnr_switch_version(self, node_id, node_info, instant_execution=False, no_deps=False, return_postinstall=False):
-        """Execute a switch using the checked CNR response."""
+    def _cnr_switch_version(self, node_id, node_info, no_deps=False, return_postinstall=False):
         if self.active_nodes[node_id][0] == node_info.version:
+            cancel_lazy_delete(self.active_nodes[node_id][1])
             return ManagedResult('skip').with_msg("Up to date")
 
-        if instant_execution:
-            return self._cnr_switch_version_instant(node_id, node_info, no_deps, return_postinstall)
-        return self._cnr_switch_version_lazy(node_id, node_info, no_deps, return_postinstall)
-
-    def _cnr_switch_version_lazy(self, node_id, node_info, no_deps=False, return_postinstall=False):
-        """Reserve a switch using the validated install response."""
         result = ManagedResult('switch-cnr')
         version_spec = node_info.version
-        zip_url = node_info.download_url
-        from_path = self.active_nodes[node_id][1]
-        target = node_id
-        to_path = os.path.join(get_default_custom_nodes_path(), target)
 
-        def postinstall():
-            return self.reserve_cnr_switch(target, zip_url, from_path, to_path, no_deps, node_info.status)
-
-        if return_postinstall:
-            return result.with_postinstall(postinstall)
-        else:
-            if not postinstall():
-                return result.fail(f"Failed to execute install script: {node_id}@{version_spec}")
-
-        return result
-
-    def _cnr_switch_version_instant(self, node_id, node_info, no_deps=False, return_postinstall=False):
-        """Apply a switch using the validated install response."""
-        result = ManagedResult('switch-cnr')
-        version_spec = node_info.version
+        install_path = self.active_nodes[node_id][1]
+        cancel_lazy_delete(install_path)
 
         # 1. download
         archive_name = f"CNR_temp_{str(uuid.uuid4())}.zip"  # should be unpredictable name - security precaution
         download_path = os.path.join(get_default_custom_nodes_path(), archive_name)
         manager_downloader.basic_download_url(node_info.download_url, get_default_custom_nodes_path(), archive_name)
-
-        install_path = self.active_nodes[node_id][1]
         try:
             extracted = manager_util.switch_package_files(download_path, install_path)
         finally:
@@ -946,7 +921,7 @@ class UnifiedManager:
         result.target = version_spec
 
         def postinstall():
-            res = self.execute_install_script(f"{node_id}@{version_spec}", install_path, instant_execution=True, no_deps=no_deps)
+            res = self.execute_install_script(f"{node_id}@{version_spec}", install_path, no_deps=no_deps)
             return res
 
         if return_postinstall:
@@ -960,18 +935,69 @@ class UnifiedManager:
     def disable_for_replacement(self, node_id, to_path):
         """
         Disable the enabled version of node_id, for another version that goes to to_path.
-        Fails with nothing changed when anything but the folder of the enabled version is at to_path.
+        Fails with nothing changed when anything but the folder of the enabled version is at to_path,
+        and raises with nothing changed when the deletion put off at to_path cannot be taken back.
         """
-        result = ManagedResult('disable')
+        refusal = self.replacement_refusal(node_id, to_path)
+        if refusal is not None:
+            return refusal
+
+        cancel_lazy_delete(to_path)
+        enabled = self.active_nodes.get(node_id)
+        if enabled is not None and os.path.exists(enabled[1]):
+            return self.unified_disable(node_id, False)
+
+        return ManagedResult('disable')
+
+    def replacement_refusal(self, node_id, to_path):
         enabled = self.active_nodes.get(node_id)
         on_disk = enabled is not None and os.path.exists(enabled[1])
         if os.path.lexists(to_path) and not (on_disk and os.path.samestat(os.lstat(enabled[1]), os.lstat(to_path))):
-            return result.fail(f'Destination already exists: {to_path}')
-
+            return ManagedResult('disable').fail(f'Destination already exists: {to_path}')
         if on_disk:
-            return self.unified_disable(node_id, False)
+            outcome = self.check_disable(node_id, False)
+            if not outcome.result:
+                return outcome
+        return None
 
-        return result
+    def check_enable(self, node_id, version_spec=None):
+        if 'comfyui-manager' in node_id.lower():
+            return ManagedResult('enable').fail(f"ignored: enabling '{node_id}'")
+
+        if version_spec is None:
+            version_spec = self.resolve_unspecified_version(node_id, guess_mode='inactive')
+            if version_spec is None and not self.is_enabled(node_id):
+                return ManagedResult('enable').fail(f'Specified inactive node not exists: {node_id}')
+
+        if self.is_enabled(node_id, version_spec):
+            return ManagedResult('skip').with_msg('Already enabled').keeping(self.enabled_folders(node_id, version_spec))
+
+        if not self.is_disabled(node_id, version_spec):
+            return ManagedResult('skip').with_msg('Not installed')
+
+        if version_spec == 'unknown':
+            from_path = self.unknown_inactive_nodes[node_id][1]
+        elif version_spec == 'nightly':
+            from_path = self.nightly_inactive_nodes[node_id]
+        else:
+            cnr_info = self.cnr_inactive_nodes[node_id]
+            if version_spec == "cnr":
+                version_spec = next(iter(cnr_info))
+            from_path = cnr_info[version_spec]
+
+        if not os.path.exists(from_path):
+            return ManagedResult('enable').fail(f'Specified inactive node path not exists: {from_path}')
+
+        to_path = os.path.join(extract_base_custom_nodes_dir(from_path), node_id)
+        if version_spec == 'unknown':
+            if os.path.lexists(to_path):
+                return ManagedResult('enable').fail(f'Destination already exists: {to_path}')
+        else:
+            refusal = self.replacement_refusal(node_id, to_path)
+            if refusal is not None:
+                return refusal
+
+        return Plan('enable', {'id': node_id, 'version': version_spec}, (version_spec, from_path, to_path))
 
     def unified_enable(self, node_id: str, version_spec=None):
         """
@@ -979,74 +1005,24 @@ class UnifiedManager:
         1. CNR latest in disk
         2. nightly
         3. unknown
-
-        remark: latest version_spec is not allowed. Must be resolved before call.
         """
-
-        result = ManagedResult('enable')
-
-        if 'comfyui-manager' in node_id.lower():
-            return result.fail(f"ignored: enabling '{node_id}'")
-
-        if version_spec is None:
-            version_spec = self.resolve_unspecified_version(node_id, guess_mode='inactive')
-            if version_spec is None and not self.is_enabled(node_id):
-                return result.fail(f'Specified inactive node not exists: {node_id}')
-
-        if self.is_enabled(node_id, version_spec):
-            return ManagedResult('skip').with_msg('Already enabled')
-
-        if not self.is_disabled(node_id, version_spec):
-            return ManagedResult('skip').with_msg('Not installed')
-
-        from_path = None
-        to_path = None
-
+        plan = self.check_enable(node_id, version_spec)
+        if not isinstance(plan, Plan):
+            take_back_put_off_deletion(plan)
+            return plan
+        version_spec, from_path, to_path = plan.found
         if version_spec == 'unknown':
-            repo_and_path = self.unknown_inactive_nodes.get(node_id)
-            if repo_and_path is None:
-                return result.fail(f'Specified inactive node not exists: {node_id}@unknown')
-            from_path = repo_and_path[1]
-
-            base_path = extract_base_custom_nodes_dir(from_path)
-            to_path = os.path.join(base_path, node_id)
-        elif version_spec == 'nightly':
-            from_path = self.nightly_inactive_nodes.get(node_id)
-            if from_path is None:
-                return result.fail(f'Specified inactive node not exists: {node_id}@nightly')
-            base_path = extract_base_custom_nodes_dir(from_path)
-            to_path = os.path.join(base_path, node_id)
-        elif version_spec is not None:
-            cnr_info = self.cnr_inactive_nodes.get(node_id)
-
-            if cnr_info is None or len(cnr_info) == 0:
-                return result.fail(f'Specified inactive cnr node not exists: {node_id}')
-
-            if version_spec == "cnr":
-                version_spec = next(iter(cnr_info))
-
-            if version_spec not in cnr_info:
-                return result.fail(f'Specified inactive node not exists: {node_id}@{version_spec}')
-
-            from_path = cnr_info[version_spec]
-            base_path = extract_base_custom_nodes_dir(from_path)
-            to_path = os.path.join(base_path, node_id)
-
-        if from_path is None or not os.path.exists(from_path):
-            return result.fail(f'Specified inactive node path not exists: {from_path}')
-
-        if version_spec == 'unknown':
-            if os.path.lexists(to_path):
-                return result.fail(f'Destination already exists: {to_path}')
+            cancel_lazy_delete(to_path)
         else:
             res = self.disable_for_replacement(node_id, to_path)
             if not res.result:
                 return res
 
         # move from disk
-        shutil.move(from_path, to_path)
+        os.rename(from_path, to_path)
 
         # update cache
+        result = ManagedResult('enable')
         if version_spec == 'unknown':
             self.unknown_active_nodes[node_id] = self.unknown_inactive_nodes[node_id][0], to_path
             del self.unknown_inactive_nodes[node_id]
@@ -1060,128 +1036,136 @@ class UnifiedManager:
         self.active_nodes[node_id] = version_spec, to_path
         return result.with_target(to_path)
 
-    def unified_disable(self, node_id: str, is_unknown):
-        result = ManagedResult('disable')
-
+    def check_disable(self, node_id, is_unknown):
         if 'comfyui-manager' in node_id.lower():
-            return result.fail(f"ignored: disabling '{node_id}'")
+            return ManagedResult('disable').fail(f"ignored: disabling '{node_id}'")
 
-        if is_unknown:
-            version_spec = 'unknown'
-        else:
-            version_spec = None
-
+        version_spec = 'unknown' if is_unknown else None
         if not self.is_enabled(node_id, version_spec):
             if not self.is_disabled(node_id, version_spec):
                 return ManagedResult('skip').with_msg('Not installed')
-            else:
-                return ManagedResult('skip').with_msg('Already disabled')
+            return ManagedResult('skip').with_msg('Already disabled').keeping(
+                self.unknown_folders_of(node_id) if is_unknown else self.registry_folders_of(node_id))
 
-        if is_unknown:
-            repo_and_path = self.unknown_active_nodes.get(node_id)
-
-            if repo_and_path is None or not os.path.exists(repo_and_path[1]):
-                return result.fail(f'Specified active node not exists: {node_id}')
-
-            base_path = extract_base_custom_nodes_dir(repo_and_path[1])
-            to_path = os.path.join(base_path, '.disabled', node_id)
-            if os.path.lexists(to_path):
-                return result.fail(f'Destination already exists: {to_path}')
-
-            shutil.move(repo_and_path[1], to_path)
-            result.append((repo_and_path[1], to_path))
-
-            self.unknown_inactive_nodes[node_id] = repo_and_path[0], to_path
-            del self.unknown_active_nodes[node_id]
-            self.move_invalid_installation(repo_and_path[1], to_path, False)
-
-            return result
-
-        ver_and_path = self.active_nodes.get(node_id)
-
-        if ver_and_path is None or not os.path.exists(ver_and_path[1]):
-            return result.fail(f'Specified active node not exists: {node_id}')
-
-        base_path = extract_base_custom_nodes_dir(ver_and_path[1])
+        active = self.unknown_active_nodes.get(node_id) if is_unknown else self.active_nodes.get(node_id)
+        if active is None or not os.path.exists(active[1]):
+            return ManagedResult('disable').fail(f'Specified active node not exists: {node_id}')
 
         # NOTE: A disabled node may have multiple versions, so preserve it using the `@ suffix`.
-        to_path = os.path.join(base_path, '.disabled', f"{node_id}@{ver_and_path[0].replace('.', '_')}")
+        name = node_id if is_unknown else f"{node_id}@{active[0].replace('.', '_')}"
+        to_path = os.path.join(extract_base_custom_nodes_dir(active[1]), '.disabled', name)
         if os.path.lexists(to_path):
-            return result.fail(f'Destination already exists: {to_path}')
+            return ManagedResult('disable').fail(f'Destination already exists: {to_path}')
 
-        shutil.move(ver_and_path[1], to_path)
-        result.append((ver_and_path[1], to_path))
+        return Plan('disable', {'id': node_id, 'is_unknown': is_unknown}, to_path)
 
-        if ver_and_path[0] == 'nightly':
+    def unified_disable(self, node_id: str, is_unknown, version_spec=None):
+        named_version_is_disabled_beside_an_enabled_one = version_spec is not None and not self.is_enabled(node_id, version_spec) \
+            and self.is_disabled(node_id, version_spec) and self.is_enabled(node_id, 'unknown' if is_unknown else None)
+        if named_version_is_disabled_beside_an_enabled_one:
+            cancel_lazy_delete(self.unknown_inactive_nodes[node_id][1] if version_spec == 'unknown'
+                               else self.nightly_inactive_nodes[node_id] if version_spec == 'nightly'
+                               else self.cnr_inactive_nodes[node_id][version_spec])
+            return ManagedResult('skip').with_msg('Already disabled')
+
+        plan = self.check_disable(node_id, is_unknown)
+        if not isinstance(plan, Plan):
+            take_back_put_off_deletion(plan)
+            return plan
+        to_path = plan.found
+
+        nodes = self.unknown_active_nodes if is_unknown else self.active_nodes
+        ver_or_url, from_path = nodes[node_id]
+        cancel_lazy_delete(to_path)
+        os.makedirs(os.path.dirname(to_path), exist_ok=True)
+        os.rename(from_path, to_path)
+        del nodes[node_id]
+
+        if is_unknown:
+            self.unknown_inactive_nodes[node_id] = ver_or_url, to_path
+            self.move_invalid_installation(from_path, to_path, False)
+        elif ver_or_url == 'nightly':
             self.nightly_inactive_nodes[node_id] = to_path
         else:
-            self.add_to_cnr_inactive_nodes(node_id, ver_and_path[0], to_path)
+            self.add_to_cnr_inactive_nodes(node_id, ver_or_url, to_path)
 
-        del self.active_nodes[node_id]
-
+        result = ManagedResult('disable')
+        result.append((from_path, to_path))
         return result
+
+    def check_uninstall(self, node_id, is_unknown):
+        if 'comfyui-manager' in node_id.lower():
+            return ManagedResult('uninstall').fail(f"ignored: uninstalling '{node_id}'")
+
+        if is_unknown:
+            if not any(os.path.exists(x) for x in self.unknown_folders_of(node_id)):
+                return ManagedResult('skip')
+        elif not any(os.path.exists(x) for x in self.registry_folders_of(node_id)) and not (
+                self.has_no_valid_installation(node_id) and any(os.path.exists(x.fullpath) for x in self.invalid_installations_of(node_id))):
+            return ManagedResult('skip').with_msg('Not installed')
+
+        return Plan('uninstall', {'id': node_id, 'is_unknown': is_unknown})
 
     def unified_uninstall(self, node_id: str, is_unknown: bool):
         """
         Remove whole installed custom nodes including inactive nodes
         """
+        plan = self.check_uninstall(node_id, is_unknown)
+        if not isinstance(plan, Plan):
+            return plan
+
         result = ManagedResult('uninstall')
 
-        if 'comfyui-manager' in node_id.lower():
-            return result.fail(f"ignored: uninstalling '{node_id}'")
+        deletions_put_off = []
 
         if is_unknown:
-            # remove from actives
-            repo_and_path = self.unknown_active_nodes.get(node_id)
+            for nodes in (self.unknown_active_nodes, self.unknown_inactive_nodes):
+                repo_and_path = nodes.get(node_id)
+                if repo_and_path is not None and os.path.exists(repo_and_path[1]):
+                    if try_rmtree(node_id, repo_and_path[1]):
+                        result.append(repo_and_path[1])
+                        del nodes[node_id]
+                        self.invalid_installations.pop(repo_and_path[1], None)
+                    else:
+                        deletions_put_off.append(repo_and_path[1])
 
-            is_removed = False
-
-            if repo_and_path is not None and os.path.exists(repo_and_path[1]):
-                rmtree(repo_and_path[1])
-                result.append(repo_and_path[1])
-                del self.unknown_active_nodes[node_id]
-                self.invalid_installations.pop(repo_and_path[1], None)
-
-                is_removed = True
-
-            # remove from inactives
-            repo_and_path = self.unknown_inactive_nodes.get(node_id)
-
-            if repo_and_path is not None and os.path.exists(repo_and_path[1]):
-                rmtree(repo_and_path[1])
-                result.append(repo_and_path[1])
-                del self.unknown_inactive_nodes[node_id]
-                self.invalid_installations.pop(repo_and_path[1], None)
-
-                is_removed = True
-
-            if is_removed:
-                return result
-            else:
-                return ManagedResult('skip')
+            if deletions_put_off:
+                return result.fail(f"Removal has not completed. Scheduled for deletion upon restart: {', '.join(deletions_put_off)}")
+            return result
 
         # remove from actives
         ver_and_path = self.active_nodes.get(node_id)
 
         if ver_and_path is not None and os.path.exists(ver_and_path[1]):
-            try_rmtree(node_id, ver_and_path[1])
-            result.items.append(ver_and_path)
-            del self.active_nodes[node_id]
+            if try_rmtree(node_id, ver_and_path[1]):
+                result.items.append(ver_and_path)
+                del self.active_nodes[node_id]
+            else:
+                deletions_put_off.append(ver_and_path[1])
 
         # remove from nightly inactives
         fullpath = self.nightly_inactive_nodes.get(node_id)
         if fullpath is not None and os.path.exists(fullpath):
-            try_rmtree(node_id, fullpath)
-            result.items.append(('nightly', fullpath))
-            del self.nightly_inactive_nodes[node_id]
+            if try_rmtree(node_id, fullpath):
+                result.items.append(('nightly', fullpath))
+                del self.nightly_inactive_nodes[node_id]
+            else:
+                deletions_put_off.append(fullpath)
 
         # remove from cnr inactives
         ver_map = self.cnr_inactive_nodes.get(node_id)
         if ver_map is not None:
-            for key, fullpath in ver_map.items():
-                try_rmtree(node_id, fullpath)
-                result.items.append((key, fullpath))
-            del self.cnr_inactive_nodes[node_id]
+            for key, fullpath in list(ver_map.items()):
+                if try_rmtree(node_id, fullpath):
+                    result.items.append((key, fullpath))
+                    del ver_map[key]
+                else:
+                    deletions_put_off.append(fullpath)
+            if not ver_map:
+                del self.cnr_inactive_nodes[node_id]
+
+        if deletions_put_off:
+            return result.fail(f"Removal has not completed. Scheduled for deletion upon restart: {', '.join(deletions_put_off)}")
 
         if len(result.items) == 0 and self.has_no_valid_installation(node_id):
             for installation in self.invalid_installations_of(node_id):
@@ -1190,12 +1174,9 @@ class UnifiedManager:
                     result.append(('unknown', installation.fullpath))
                 self.forget_folders([installation.fullpath])
 
-        if len(result.items) == 0:
-            return ManagedResult('skip').with_msg('Not installed')
-
         return result
 
-    def cnr_install(self, node_id: str, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
+    def cnr_install(self, node_id: str, version_spec=None, no_deps=False, return_postinstall=False):
         result = ManagedResult('install-cnr')
 
         if 'comfyui-manager' in node_id.lower():
@@ -1208,13 +1189,13 @@ class UnifiedManager:
         if node_info is None or not node_info.download_url:
             return result.fail(f'not available node: {node_id}@{version_spec}')
 
-        result = self._cnr_install(node_id, node_info, instant_execution, no_deps, return_postinstall)
+        result = self._cnr_install(node_id, node_info, no_deps, return_postinstall)
         # Keep the requested version in the public result.
         if result.target is not None:
             result.target = version_spec
         return result
 
-    def _cnr_install(self, node_id, node_info, instant_execution=False, no_deps=False, return_postinstall=False, clean_up=None):
+    def _cnr_install(self, node_id, node_info, no_deps=False, return_postinstall=False, clean_up=None):
         """Install using the checked CNR response."""
         clean_up = clean_up or try_rmtree
         result = ManagedResult('install-cnr')
@@ -1231,6 +1212,7 @@ class UnifiedManager:
         install_path = os.path.join(get_default_custom_nodes_path(), node_id)
         if os.path.exists(install_path):
             return result.fail(f'Install path already exists: {install_path}')
+        cancel_lazy_delete(install_path)
 
         try:
             manager_downloader.download_url(node_info.download_url, get_default_custom_nodes_path(), archive_name)
@@ -1270,7 +1252,7 @@ class UnifiedManager:
         result.target = version_spec
 
         def postinstall():
-            return self.execute_install_script(node_id, install_path, instant_execution=instant_execution, no_deps=no_deps)
+            return self.execute_install_script(node_id, install_path, no_deps=no_deps)
 
         if return_postinstall:
             return result.with_postinstall(postinstall)
@@ -1280,7 +1262,7 @@ class UnifiedManager:
 
         return result
 
-    def repo_install(self, url: str, repo_path: str, instant_execution=False, no_deps=False, return_postinstall=False):
+    def repo_install(self, url: str, repo_path: str, no_deps=False, return_postinstall=False):
         result = ManagedResult('install-git')
         result.append(url)
 
@@ -1297,22 +1279,18 @@ class UnifiedManager:
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
             print(f"Download: git clone '{clone_url}'")
+            cancel_lazy_delete(repo_path)
 
-            if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, context.git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
-                if res != 0:
-                    return result.fail(f"Failed to clone repo: {clone_url}")
-            else:
-                clone_progress = GitProgress()
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
-                repo.git.clear_cache()
-                repo.close()
+            clone_progress = GitProgress()
+            repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
+            repo.git.clear_cache()
+            repo.close()
 
             # an install script that ran in this folder was of the pack that was there before the clone
             self.processed_install.discard(os.path.join(repo_path, 'install.py'))
 
             def postinstall():
-                return self.execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
+                return self.execute_install_script(url, repo_path, no_deps=no_deps)
 
             if return_postinstall:
                 return result.with_postinstall(postinstall)
@@ -1328,7 +1306,7 @@ class UnifiedManager:
         print("Installation was successful.")
         return result
 
-    def repo_update(self, repo_path, instant_execution=False, no_deps=False, return_postinstall=False):
+    def repo_update(self, repo_path, no_deps=False, return_postinstall=False):
         result = ManagedResult('update-git')
 
         if not os.path.exists(os.path.join(repo_path, '.git')):
@@ -1337,7 +1315,7 @@ class UnifiedManager:
         # version check
         with git.Repo(repo_path) as repo:
             if repo.head.is_detached:
-                if not switch_to_default_branch(repo):
+                if not switch_to_default_branch(repo, get_remote_name(repo)):
                     return result.fail(f"Failed to switch to default branch: {repo_path}")
 
             current_branch = repo.active_branch
@@ -1384,7 +1362,7 @@ class UnifiedManager:
                     url = "unknown repo"
 
                 def postinstall():
-                    return self.execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
+                    return self.execute_install_script(url, repo_path, no_deps=no_deps)
 
                 if return_postinstall:
                     return result.with_postinstall(postinstall)
@@ -1396,9 +1374,7 @@ class UnifiedManager:
             else:
                 return ManagedResult('skip').with_msg('Up to date')
 
-    def unified_update(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
-        orig_print(f"\x1b[2K\rUpdating: {node_id}", end='')
-
+    def check_update(self, node_id, version_spec=None):
         if version_spec is None:
             version_spec = self.resolve_unspecified_version(node_id, guess_mode='active')
 
@@ -1411,38 +1387,50 @@ class UnifiedManager:
             paths = ', '.join(invalid)
             return ManagedResult('update').fail(f"Cannot update '{node_id}': this nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder ({paths}) and installs the nodepack again.").with_target(version_spec).with_ver('unknown')
 
-        if version_spec is None:
+        of_the_kind = active is not None and (version_spec == 'unknown' or (active[0] == 'nightly') == (version_spec == 'nightly'))
+        if version_spec is None or not of_the_kind or not os.path.exists(active[1]):
             return ManagedResult('update').fail(f'Update not available: {node_id}@{version_spec}').with_ver(version_spec)
 
-        if version_spec == 'nightly':
-            return self.repo_update(self.active_nodes[node_id][1], instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall).with_target('nightly').with_ver('nightly')
-        elif version_spec == 'unknown':
-            return self.repo_update(self.unknown_active_nodes[node_id][1], instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall).with_target('unknown').with_ver('unknown')
-        else:
-            return self.cnr_switch_version(node_id, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall).with_ver('cnr')
+        params = {'id': node_id, 'version': version_spec}
+        if version_spec in ('nightly', 'unknown'):
+            return Plan('update', params, active[1])
 
-    async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, instant_execution=False, no_deps=False, return_postinstall=False, repo_url=None):
-        """
-        priority if version_spec == None
-        1. CNR latest
-        2. unknown
+        try:
+            node_info = self._get_cnr_install_info(node_id, None)
+        except PermissionError as exc:
+            return ManagedResult('switch-cnr').fail(str(exc)).with_ver('cnr')
+        if node_info is None or not node_info.download_url:
+            return ManagedResult('switch-cnr').fail(f'not available node: {node_id}@None').with_ver('cnr')
+        if active[0] == node_info.version:
+            return ManagedResult('skip').with_msg("Up to date").with_ver('cnr').keeping([active[1]])
+        return Plan('update', params, node_info)
 
-        remark: latest version_spec is not allowed. Must be resolved before call.
-        """
+    def unified_update(self, node_id, version_spec=None, no_deps=False, return_postinstall=False):
+        orig_print(f"\x1b[2K\rUpdating: {node_id}", end='')
 
+        if version_spec is None:
+            version_spec = self.resolve_unspecified_version(node_id, guess_mode='active')
+        plan = self.check_update(node_id, version_spec)
+        if not isinstance(plan, Plan):
+            take_back_put_off_deletion(plan)
+            return plan
+
+        version_spec = plan.params['version']
+        if version_spec in ('nightly', 'unknown'):
+            cancel_lazy_delete(plan.found)
+            return self.repo_update(plan.found, no_deps=no_deps, return_postinstall=return_postinstall).with_target(version_spec).with_ver(version_spec)
+        return self._cnr_switch_version(node_id, plan.found, no_deps, return_postinstall).with_ver('cnr')
+
+    async def check_install(self, node_id, version_spec, channel=None, mode=None, repo_url=None, skip_post_install=False):
         if 'comfyui-manager' in node_id.lower():
             return ManagedResult('skip').fail(f"ignored: installing '{node_id}'")
 
         if version_spec is None:
-            if node_id in self.cnr_map:
-                self.forget_gone_disabled_versions_if_one_is_left(node_id)
             if self.is_enabled(node_id):
-                return ManagedResult('skip')
-            elif self.is_disabled(node_id):
-                return self.unified_enable(node_id)
-
-            else:
-                version_spec = self.resolve_unspecified_version(node_id)
+                return ManagedResult('skip').keeping(self.enabled_folders(node_id, None))
+            if self.is_disabled(node_id):
+                return self.check_enable(node_id)
+            version_spec = self.resolve_unspecified_version(node_id)
 
         if repo_url is None and version_spec in ('unknown', 'nightly'):
             try:
@@ -1453,35 +1441,85 @@ class UnifiedManager:
                 return ManagedResult('install').fail(str(exc))
 
         if self.is_enabled(node_id, version_spec):
-            return ManagedResult('skip').with_target(f"{node_id}@{version_spec}")
+            return ManagedResult('skip').with_target(f"{node_id}@{version_spec}").keeping(self.enabled_folders(node_id, version_spec))
 
-        elif self.is_disabled(node_id, version_spec):
-            return self.unified_enable(node_id, version_spec)
+        if self.is_disabled(node_id, version_spec):
+            return self.check_enable(node_id, version_spec)
 
-        elif version_spec in ('unknown', 'nightly'):
-            return self._install_git(node_id, version_spec, repo_url, instant_execution, no_deps, return_postinstall)
+        params = {'id': node_id, 'version': version_spec, 'channel': channel, 'mode': mode, 'repo_url': repo_url, 'skip_post_install': skip_post_install}
+        if version_spec in ('unknown', 'nightly'):
+            to_path = self._git_install_path(node_id, version_spec, repo_url)
+            if version_spec == 'nightly' and self.is_enabled(node_id, 'cnr'):
+                refusal = self.replacement_refusal(node_id, to_path)
+                if refusal is not None:
+                    return refusal
+            elif os.path.lexists(to_path):
+                return ManagedResult('install-git').fail(f'Install path already exists: {to_path}')
+            return Plan('install', params, to_path)
 
-        # Check before changing the existing pack, then reuse this response.
         try:
             node_info = self._get_cnr_install_info(node_id, version_spec)
         except PermissionError as exc:
             return ManagedResult('install-cnr').fail(str(exc))
         if node_info is None or not node_info.download_url:
             return ManagedResult('install-cnr').fail(f'not available node: {node_id}@{version_spec}')
+        version_spec = node_info.version
+
+        if self.is_enabled(node_id, version_spec):
+            return ManagedResult('skip').with_msg("Up to date").keeping(self.enabled_folders(node_id, version_spec))
 
         if self.is_disabled(node_id, version_spec):
-            # enable and return if specified version is disabled
-            return self.unified_enable(node_id, version_spec)
+            return self.check_enable(node_id, version_spec)
 
+        if self.is_disabled(node_id, 'cnr'):
+            outcome = self.check_enable(node_id, 'cnr')
+            if not outcome.result:
+                return outcome
+        elif self.is_enabled(node_id, 'cnr'):
+            if not os.path.exists(self.active_nodes[node_id][1]):
+                return ManagedResult('install').fail(f'Specified active node not exists: {node_id}')
+        else:
+            install_path = os.path.join(get_default_custom_nodes_path(), node_id)
+            if self.is_enabled(node_id, 'nightly'):
+                refusal = self.replacement_refusal(node_id, install_path)
+                if refusal is not None:
+                    return refusal
+            elif os.path.exists(install_path):
+                return ManagedResult('install-cnr').fail(f'Install path already exists: {install_path}')
+
+        return Plan('install', {**params, 'version': version_spec}, node_info)
+
+    async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, no_deps=False, return_postinstall=False, repo_url=None):
+        """
+        priority if version_spec == None
+        1. CNR latest
+        2. unknown
+        """
+        if version_spec is None and node_id in self.cnr_map:
+            self.forget_gone_disabled_versions_if_one_is_left(node_id)
+
+        plan = await self.check_install(node_id, version_spec, channel, mode, repo_url)
+        if not isinstance(plan, Plan):
+            take_back_put_off_deletion(plan)
+            return plan
+
+        if plan.kind == 'enable':
+            return self.unified_enable(node_id, plan.params['version'])
+
+        version_spec = plan.params['version']
+        if version_spec in ('unknown', 'nightly'):
+            return self._install_git(node_id, version_spec, plan.params['repo_url'], no_deps, return_postinstall)
+
+        node_info = plan.found
         if self.is_disabled(node_id, "cnr"):
             # enable and switch version if cnr is disabled (not specified version)
             res = self.unified_enable(node_id, "cnr")
             if not res.result:
                 return res
-            return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
+            return self._cnr_switch_version(node_id, node_info, no_deps, return_postinstall)
 
         if self.is_enabled(node_id, "cnr"):
-            return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
+            return self._cnr_switch_version(node_id, node_info, no_deps, return_postinstall)
 
         if self.is_enabled(node_id, 'nightly'):
             # disable nightly nodes
@@ -1489,7 +1527,7 @@ class UnifiedManager:
             if not res.result:
                 return res
 
-        res = self._cnr_install(node_id, node_info, instant_execution, no_deps, return_postinstall)
+        res = self._cnr_install(node_id, node_info, no_deps, return_postinstall)
         if res.result:
             self.active_nodes[node_id] = version_spec, res.to_path
 
@@ -1520,7 +1558,7 @@ class UnifiedManager:
 
         return to_path
 
-    def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False):
+    def _install_git(self, node_id, version_spec, repo_url, no_deps=False, return_postinstall=False):
         to_path = self._git_install_path(node_id, version_spec, repo_url)
 
         replaced_version = None
@@ -1532,7 +1570,7 @@ class UnifiedManager:
                 if not res.result:
                     return res
 
-        res = self.repo_install(repo_url, to_path, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall)
+        res = self.repo_install(repo_url, to_path, no_deps=no_deps, return_postinstall=return_postinstall)
         if res.result:
             if version_spec == 'unknown':
                 self.unknown_active_nodes[node_id] = repo_url, to_path
@@ -1546,10 +1584,11 @@ class UnifiedManager:
 
         return res.with_target(version_spec)
 
-    async def reinstall_by_id(self, node_id, version_spec, channel=None, mode=None, instant_execution=False, no_deps=False, repo_url=None):
+    async def check_reinstall(self, node_id, version_spec, channel=None, mode=None, repo_url=None):
         if 'comfyui-manager' in node_id.lower():
             return ManagedResult('skip').fail(f"ignored: installing '{node_id}'")
 
+        params = {'id': node_id, 'version': version_spec, 'channel': channel, 'mode': mode, 'repo_url': repo_url}
         if version_spec in ('unknown', 'nightly'):
             if repo_url is None:
                 try:
@@ -1558,14 +1597,26 @@ class UnifiedManager:
                     return ManagedResult('fail').fail(exc.reason)
                 except LookupError as exc:
                     return ManagedResult('install').fail(str(exc))
-            install_path = self._git_install_path(node_id, version_spec, repo_url)
+            return Plan('reinstall', {**params, 'repo_url': repo_url}, self._git_install_path(node_id, version_spec, repo_url))
+
+        try:
+            node_info = self._get_cnr_install_info(node_id, version_spec)
+        except PermissionError as exc:
+            return ManagedResult('install-cnr').fail(str(exc))
+        if node_info is None or not node_info.download_url:
+            return ManagedResult('install-cnr').fail(f'not available node: {node_id}@{version_spec}')
+        return Plan('reinstall', {**params, 'version': node_info.version}, node_info)
+
+    async def reinstall_by_id(self, node_id, version_spec, channel=None, mode=None, no_deps=False, repo_url=None):
+        plan = await self.check_reinstall(node_id, version_spec, channel, mode, repo_url)
+        if not isinstance(plan, Plan):
+            return plan
+
+        if version_spec in ('unknown', 'nightly'):
+            repo_url = plan.params['repo_url']
+            install_path = plan.found
         else:
-            try:
-                node_info = self._get_cnr_install_info(node_id, version_spec)
-            except PermissionError as exc:
-                return ManagedResult('install-cnr').fail(str(exc))
-            if node_info is None or not node_info.download_url:
-                return ManagedResult('install-cnr').fail(f'not available node: {node_id}@{version_spec}')
+            node_info = plan.found
             install_path = os.path.join(get_default_custom_nodes_path(), node_id)
 
         installations = self.invalid_installations_of(node_id)
@@ -1594,9 +1645,9 @@ class UnifiedManager:
                 self.processed_install.discard(os.path.join(folder, 'install.py'))
 
             if version_spec in ('unknown', 'nightly'):
-                result = self._install_git(node_id, version_spec, repo_url, instant_execution, no_deps)
+                result = self._install_git(node_id, version_spec, repo_url, no_deps)
             else:
-                result = self._cnr_install(node_id, node_info, instant_execution, no_deps, clean_up=cleared_by_the_reinstall)
+                result = self._cnr_install(node_id, node_info, no_deps, clean_up=cleared_by_the_reinstall)
                 if result.result:
                     self.active_nodes[node_id] = node_info.version, result.to_path
         except Exception as exc:
@@ -1605,6 +1656,7 @@ class UnifiedManager:
         if result.result:
             for folder, place in held:
                 delete_now(place)
+                forget_lazy_delete(folder)
                 prune_place(place)
             for folder, place in archived:
                 logging.warning(f"[ComfyUI-Manager] '{folder}' was in the way of the reinstall of '{node_id}' and was moved to "
@@ -1872,7 +1924,6 @@ WRITTEN_CONFIG_KEYS = (
     'model_download_by_agent',
     'downgrade_blacklist',
     'security_level',
-    'always_lazy_install',
     'network_mode',
     'db_mode',
     'allow_git_url_install',
@@ -1913,7 +1964,6 @@ def read_config():
                     'windows_selector_event_loop_policy': get_bool('windows_selector_event_loop_policy', False),
                     'model_download_by_agent': get_bool('model_download_by_agent', False),
                     'downgrade_blacklist': default_conf.get('downgrade_blacklist', '').lower(),
-                    'always_lazy_install': get_bool('always_lazy_install', False),
                     'network_mode': default_conf.get('network_mode', NetworkMode.PUBLIC.value).lower(),
                     'security_level': default_conf.get('security_level', SecurityLevel.NORMAL.value).lower(),
                     'db_mode': default_conf.get('db_mode', DBMode.CACHE.value).lower(),
@@ -1942,7 +1992,6 @@ def read_config():
             'windows_selector_event_loop_policy': False,
             'model_download_by_agent': False,
             'downgrade_blacklist': '',
-            'always_lazy_install': False,
             'network_mode': NetworkMode.PUBLIC.value,
             'security_level': SecurityLevel.NORMAL.value,
             'db_mode': DBMode.CACHE.value,
@@ -1983,9 +2032,13 @@ def get_remote_name(repo):
     return None
 
 
-def switch_to_default_branch(repo):
-    remote_name = get_remote_name(repo)
+def comfyui_remote_name(repo):
+    master = next((head for head in repo.heads if head.name == 'master'), None)
+    tracking_branch = master.tracking_branch() if master is not None else None
+    return tracking_branch.remote_name if tracking_branch is not None else get_remote_name(repo)
 
+
+def switch_to_default_branch(repo, remote_name):
     try:
         if remote_name is None:
             return False
@@ -2020,82 +2073,156 @@ def switch_to_default_branch(repo):
     return False
 
 
+install_scripts_lock = threading.Lock()
+
+
 def reserve_script(repo_path, install_cmds):
     if not os.path.exists(context.manager_startup_script_path):
         os.makedirs(context.manager_startup_script_path)
 
     script_path = os.path.join(context.manager_startup_script_path, "install-scripts.txt")
-    with open(script_path, "a", encoding="utf-8") as file:
+    with install_scripts_lock, open(script_path, "a", encoding="utf-8") as file:
         obj = [repo_path] + install_cmds
         file.write(f"{obj}\n")
 
 
+def is_lazy_delete_of(line, fullpath):
+    try:
+        _, kind, path = manager_util.parse_install_script_line(line)[:3]  # a line that the apply left names its action after these
+        return kind == "#LAZY-DELETE-NODEPACK" and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(fullpath))
+    except (SyntaxError, ValueError, TypeError, UnicodeDecodeError, RecursionError, MemoryError):
+        return False
+
+
+def cancel_lazy_delete(fullpath):
+    script_path = os.path.join(context.manager_startup_script_path, "install-scripts.txt")
+    try:
+        with install_scripts_lock:
+            with open(script_path, 'rb') as file:
+                lines = file.readlines()
+
+            kept = [line for line in lines if not is_lazy_delete_of(line, fullpath)]
+            if len(kept) < len(lines):
+                fd, temp_path = tempfile.mkstemp(dir=context.manager_startup_script_path, prefix='install-scripts.txt.')
+                try:
+                    with os.fdopen(fd, 'wb') as file:
+                        file.writelines(kept)
+                    shutil.copymode(script_path, temp_path)
+                    os.replace(temp_path, script_path)
+                except OSError:
+                    os.remove(temp_path)
+                    raise
+    except FileNotFoundError:
+        pass
+
+
+def take_back_put_off_deletion(outcome):
+    """An explicit request that found the nodepack as it asks keeps it: take back the deletion put off for the folders it keeps."""
+    for folder in outcome.kept:
+        cancel_lazy_delete(folder)
+
+
+def put_off_deletions():
+    """The folders whose deletion is put off to the start, in the form of os.path.normcase(os.path.abspath(folder))."""
+    try:
+        with open(os.path.join(context.manager_startup_script_path, "install-scripts.txt"), 'rb') as file:
+            lines = file.readlines()
+    except FileNotFoundError:
+        return set()
+    folders = set()
+    for line in lines:
+        try:
+            _, kind, path = manager_util.parse_install_script_line(line)[:3]
+        except (SyntaxError, ValueError, TypeError, UnicodeDecodeError, RecursionError, MemoryError):
+            continue
+        if kind == "#LAZY-DELETE-NODEPACK":
+            folders.add(os.path.normcase(os.path.abspath(path)))
+    return folders
+
+
+def forget_lazy_delete(fullpath):
+    try:
+        cancel_lazy_delete(fullpath)
+    except OSError as e:
+        logging.warning(f"[ComfyUI-Manager] A deletion of '{fullpath}' that was put off to the restart could not be taken back, so it may still be scheduled: {e}")
+
+
 def try_rmtree(title, fullpath):
+    if not os.path.lexists(fullpath):
+        forget_lazy_delete(fullpath)
+        return True
+
     # Tier 1: retry with delay for transient Windows file locks
     for attempt in range(3):
         try:
             manager_util.force_rmtree(fullpath)
-            return
+            forget_lazy_delete(fullpath)
+            return True
         except OSError:
             if attempt < 2:
                 time.sleep(1)
 
     # Tier 2: rename into .disabled/.trash/ so scanner ignores it
-    trash_dir = os.path.join(os.path.dirname(fullpath), '.disabled', '.trash')
-    os.makedirs(trash_dir, exist_ok=True)
+    trash_dir = os.path.join(extract_base_custom_nodes_dir(fullpath), '.disabled', TRASH)
     trash = os.path.join(trash_dir, os.path.basename(fullpath) + f'_{uuid.uuid4().hex[:8]}')
     try:
+        os.makedirs(trash_dir, exist_ok=True)
         os.rename(fullpath, trash)
-        shutil.rmtree(trash, ignore_errors=True)
-        if not os.path.exists(trash):
-            return
-        # Rename succeeded but delete failed — schedule trash path for lazy delete
-        logging.warning(f"[ComfyUI-Manager] Renamed '{fullpath}' to '{trash}' but could not delete; scheduled for restart.")
-        reserve_script(title, ["#LAZY-DELETE-NODEPACK", trash])
-        return
     except OSError:
-        pass
+        # Tier 3: lazy delete on restart (ComfyUI GUI fallback)
+        logging.warning(f"[ComfyUI-Manager] An error occurred while deleting '{fullpath}', so it has been scheduled for deletion upon restart.")
+        forget_lazy_delete(fullpath)
+        reserve_script(title, ["#LAZY-DELETE-NODEPACK", fullpath])
+        return False
 
-    # Tier 3: lazy delete on restart (ComfyUI GUI fallback)
-    logging.warning(f"[ComfyUI-Manager] An error occurred while deleting '{fullpath}', so it has been scheduled for deletion upon restart.")
-    reserve_script(title, ["#LAZY-DELETE-NODEPACK", fullpath])
+    # the nodepack has left its folder; what is left is the trash
+    forget_lazy_delete(fullpath)
+    shutil.rmtree(trash, ignore_errors=True)
+    if os.path.exists(trash):
+        try:
+            reserve_script(title, ["#LAZY-DELETE-NODEPACK", trash])
+            logging.warning(f"[ComfyUI-Manager] Renamed '{fullpath}' to '{trash}' but could not delete; scheduled for restart.")
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] Renamed '{fullpath}' to '{trash}' but could not delete it, nor schedule its deletion: {e}")
+    return True
 
 
-def try_install_script(url, repo_path, install_cmd, instant_execution=False):
-    if not instant_execution and (
-            (len(install_cmd) > 0 and install_cmd[0].startswith('#')) or platform.system() == "Windows" or get_config()['always_lazy_install']
-    ):
-        reserve_script(repo_path, install_cmd)
+def leave_install_script_to_the_start(repo_path):
+    if not manager_util.use_unified_resolver:
+        return False
+    reserve_script(repo_path, ["#LAZY-INSTALL-SCRIPT", sys.executable])
+    return True
+
+
+def try_install_script(url, repo_path, install_cmd):
+    requirement = manager_util.pip_install_requirement(install_cmd)
+    if requirement is not None and is_blacklisted(requirement):
+        print(f"[ComfyUI-Manager] skip black listed pip installation: '{requirement}'")
         return True
+
+    if manager_util.is_reinstall(install_cmd):
+        code = manager_util.reinstall(install_cmd, lambda cmd: manager_funcs.run_script(cmd, cwd=repo_path))
     else:
-        requirement = manager_util.pip_install_requirement(install_cmd)
-        if requirement is not None and is_blacklisted(requirement):
-            print(f"[ComfyUI-Manager] skip black listed pip installation: '{requirement}'")
-            return True
+        print(f"\n## ComfyUI-Manager: EXECUTE => {install_cmd}")
+        code = manager_funcs.run_script(install_cmd, cwd=repo_path)
 
-        if manager_util.is_reinstall(install_cmd):
-            code = manager_util.reinstall(install_cmd, lambda cmd: manager_funcs.run_script(cmd, cwd=repo_path))
-        else:
-            print(f"\n## ComfyUI-Manager: EXECUTE => {install_cmd}")
-            code = manager_funcs.run_script(install_cmd, cwd=repo_path)
+    if platform.system() != "Windows":
+        try:
+            if not os.environ.get('__COMFYUI_DESKTOP_VERSION__') and comfy_ui_commit_datetime.date() < comfy_ui_required_commit_datetime.date():
+                print("\n\n###################################################################")
+                print(f"[WARN] ComfyUI-Manager: Your ComfyUI version ({comfy_ui_revision})[{comfy_ui_commit_datetime.date()}] is too old. Please update to the latest version.")
+                print("[WARN] The extension installation feature may not work properly in the current installed ComfyUI version on Windows environment.")
+                print("###################################################################\n\n")
+        except Exception:
+            pass
 
-        if platform.system() != "Windows":
-            try:
-                if not os.environ.get('__COMFYUI_DESKTOP_VERSION__') and comfy_ui_commit_datetime.date() < comfy_ui_required_commit_datetime.date():
-                    print("\n\n###################################################################")
-                    print(f"[WARN] ComfyUI-Manager: Your ComfyUI version ({comfy_ui_revision})[{comfy_ui_commit_datetime.date()}] is too old. Please update to the latest version.")
-                    print("[WARN] The extension installation feature may not work properly in the current installed ComfyUI version on Windows environment.")
-                    print("###################################################################\n\n")
-            except Exception:
-                pass
+    if code != 0:
+        if url is None:
+            url = os.path.dirname(repo_path)
+        print(f"install script failed: {url}")
+        return False
 
-        if code != 0:
-            if url is None:
-                url = os.path.dirname(repo_path)
-            print(f"install script failed: {url}")
-            return False
-
-        return True
+    return True
 
 
 # use subprocess to avoid file system lock by git (Windows)
@@ -2147,30 +2274,32 @@ def __win_check_git_pull(path):
         raise ValueError(f"Failed to pull: {path}")
 
 
-def execute_install_script(url, repo_path, lazy_mode=False, instant_execution=False, no_deps=False):
-    # import ipdb; ipdb.set_trace()
-    install_script_path = os.path.join(repo_path, "install.py")
-    requirements_path = os.path.join(repo_path, "requirements.txt")
+def comfyui_requirements_to_install():
+    requirements_path = os.path.join(context.comfy_path, "requirements.txt")
+    if not os.path.exists(requirements_path):
+        return []
 
-    if lazy_mode:
-        install_cmd = ["#LAZY-INSTALL-SCRIPT",  sys.executable]
-        try_install_script(url, repo_path, install_cmd)
-    else:
-        if os.path.exists(requirements_path) and not no_deps:
-            print("Install: pip packages")
-            pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), context.comfy_path, context.manager_files_path)
-            for line in manager_util.read_requirements_lines(requirements_path):
-                install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
-                if install_args:
-                    try_install_script(url, repo_path, manager_util.make_pip_cmd(["install", *install_args]), instant_execution=instant_execution)
-            pip_fixer.fix_broken()
+    installed = manager_util.get_installed_packages(renew=True)
+    requirements = [manager_util.pip_install_args(line, cm_global.pip_overrides) for line in manager_util.read_requirements_lines(requirements_path)]
+    return [x for x in requirements if x and not manager_util.is_requirement_met(x, installed)]
 
-        if os.path.exists(install_script_path):
-            print("Install: install script")
-            install_cmd = [sys.executable, "install.py"]
-            try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
 
-    return True
+def install_comfyui_requirements(requirements):
+    if not requirements:
+        return []
+
+    print("Install: pip packages")
+    failed = []
+    pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), context.comfy_path, context.manager_files_path)
+    for install_args in requirements:
+        try:
+            installed = try_install_script("ComfyUI", context.comfy_path, manager_util.make_pip_cmd(["install", *install_args]))
+        except subprocess.CalledProcessError:
+            installed = False
+        if not installed:
+            failed.append(' '.join(install_args))
+    pip_fixer.fix_broken()
+    return failed
 
 
 def install_manager_requirements(repo_path):
@@ -2327,94 +2456,68 @@ def failure_reason(error, clone_progress=None, urls=()):
     return re.sub(r"(https?://)[^\s/]*@", r"\1", reason, flags=re.IGNORECASE)
 
 
-async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=False):
+def same_repository(url, other):
+    def plain(url):
+        return git_utils.normalize_url(git_utils.url_without_credentials(url).removesuffix('/')).removesuffix('.git')
+
+    return plain(url) == plain(other)
+
+
+async def check_gitclone_install(asked_url):
+    """
+    Check an install by the git url and plan it.
+    Returns the nodepack id, whether it is a nodepack that the registry does not list, and the outcome.
+    """
     await unified_manager.reload('cache')
     await unified_manager.get_custom_nodes('default', 'cache')
 
-    given_url, url = url, git_utils.url_without_credentials(url)
-
-    print(f"{msg_prefix}Install: {url}")
-
+    url = asked_url
     result = ManagedResult('install-git')
 
     if not is_valid_url(url):
-        return result.fail(f"Invalid git url: '{url}'")
+        return None, False, result.fail(f"Invalid git url: '{url}'")
 
     if url.endswith("/"):
         url = url[:-1]
-    clone_progress = None
-    try:
-        cnr = unified_manager.get_cnr_by_repo(url)
-        if cnr:
-            cnr_id = cnr['id']
-            return await unified_manager.install_by_id(cnr_id, version_spec='nightly', channel='default', mode='cache', instant_execution=instant_execution, no_deps=no_deps, repo_url=url)
-        else:
-            new_url, commit_id = git_utils.extract_url_and_commit_id(url)
-            if commit_id != "":
-                url = new_url
-            repo_name = unknown_node_id(url)
 
-            # NOTE: Keep original name as possible if unknown node
-            # node_dir = f"{repo_name}@unknown"
-            node_dir = repo_name
+    cnr = unified_manager.get_cnr_by_repo(url)
+    if cnr:
+        return cnr['id'], False, await unified_manager.check_install(cnr['id'], 'nightly', 'default', 'cache', repo_url=url)
 
-            repo_path = os.path.join(get_default_custom_nodes_path(), node_dir)
+    new_url, commit_id = git_utils.extract_url_and_commit_id(url)
+    if commit_id != "":
+        url = new_url
+    node_id = unknown_node_id(url)
 
-            if os.path.exists(repo_path):
-                return result.fail(f"Already exists: '{repo_path}'")
+    # NOTE: Keep original name as possible if unknown node
+    # node_dir = f"{node_id}@unknown"
+    node_dir = node_id
 
-            for custom_nodes_dir in get_custom_nodes_paths():
-                disabled_repo_path1 = os.path.join(custom_nodes_dir, '.disabled', node_dir)
-                disabled_repo_path2 = os.path.join(custom_nodes_dir, repo_name+'.disabled')  # old style
+    repo_path = os.path.join(get_default_custom_nodes_path(), node_dir)
 
-                if os.path.exists(disabled_repo_path1):
-                    return result.fail(f"Already exists (disabled): '{disabled_repo_path1}'")
+    installed = unified_manager.unknown_active_nodes.get(node_id)
+    if commit_id == '' and installed is not None and installed[0] is not None and same_repository(installed[0], url):
+        return node_id, True, ManagedResult('skip').keeping(unified_manager.enabled_folders(node_id, 'unknown'))
 
-                if os.path.exists(disabled_repo_path2):
-                    return result.fail(f"Already exists (disabled): '{disabled_repo_path2}'")
+    if os.path.exists(repo_path):
+        return node_id, True, result.fail(f"Already exists: '{repo_path}'")
 
-            # an earlier install of the URL can have cloned it into a folder of another name
-            installed = unified_manager.unknown_folders_of(repo_name)
-            if installed:
-                return result.fail(f"Already exists: '{installed[0]}'")
+    for custom_nodes_dir in get_custom_nodes_paths():
+        disabled_repo_path1 = os.path.join(custom_nodes_dir, '.disabled', node_dir)
+        disabled_repo_path2 = os.path.join(custom_nodes_dir, node_id+'.disabled')  # old style
 
-            print(f"CLONE into '{repo_path}'")
+        if os.path.exists(disabled_repo_path1):
+            return node_id, True, result.fail(f"Already exists (disabled): '{disabled_repo_path1}'")
 
-            # Clone the repository from the remote URL
-            clone_url = git_utils.get_url_for_clone(url)
-            credentials = git_utils.credentials_of(given_url)
+        if os.path.exists(disabled_repo_path2):
+            return node_id, True, result.fail(f"Already exists (disabled): '{disabled_repo_path2}'")
 
-            cloned = False
-            try:
-                if not instant_execution and platform.system() == 'Windows':
-                    res = manager_funcs.run_script([sys.executable, context.git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else []), cwd=get_default_custom_nodes_path(), env=environment_with_credentials(credentials))
-                    if res != 0:
-                        return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
-                else:
-                    clone_progress = GitProgress()
-                    repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=environment_with_credentials(credentials))
-                    try:
-                        if commit_id != "":
-                            repo.git.checkout(commit_id)
-                            repo.git.submodule('update', '--init', '--recursive')
+    # an earlier install of the URL can have cloned it into a folder of another name
+    installed = unified_manager.unknown_folders_of(node_id)
+    if installed:
+        return node_id, True, result.fail(f"Already exists: '{installed[0]}'")
 
-                        repo.git.clear_cache()
-                    finally:
-                        repo.close()
-                cloned = True
-            finally:
-                if not cloned and os.path.exists(repo_path):
-                    try_rmtree(url, repo_path)
-
-            execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
-            print("Installation was successful.")
-            return result.with_target(repo_path)
-
-    except Exception as e:
-        traceback.print_exc()
-        print(f"Install(git-clone) error[1]: {url} / {e}", file=sys.stderr)
-        reason = failure_reason(e, clone_progress)
-        return result.fail(f"Install(git-clone)[1] error: {url} / {reason}", reason)
+    return node_id, True, Plan('install', {'id': node_id, 'version': 'unknown', 'url': asked_url}, (url, commit_id, repo_path))
 
 
 def undo_pull(repo, commit):
@@ -2441,7 +2544,7 @@ def git_pull(path):
             repo.git.stash()
 
         if repo.head.is_detached:
-            if not switch_to_default_branch(repo):
+            if not switch_to_default_branch(repo, get_remote_name(repo)):
                 raise ValueError(f"Failed to switch to default branch while pulling: {path}")
 
         current_branch = repo.active_branch
@@ -2515,36 +2618,9 @@ async def get_data_by_mode(mode, filename, channel_url=None):
     return json_obj
 
 
-def gitclone_fix(files, instant_execution=False, no_deps=False):
-    print(f"Try fixing: {files}")
-    for url in files:
-        if not is_valid_url(url):
-            print(f"Invalid git url: '{url}'")
-            return False
-
-        if url.endswith("/"):
-            url = url[:-1]
-        try:
-            repo_name = os.path.splitext(os.path.basename(url))[0]
-            repo_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-
-            if os.path.exists(repo_path+'.disabled'):
-                repo_path = repo_path+'.disabled'
-
-            if not execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps):
-                return False
-
-        except Exception as e:
-            print(f"Fix(git-clone) error: {url} / {e}", file=sys.stderr)
-            return False
-
-    print(f"Attempt to fixing '{files}' is done.")
-    return True
-
-
 def pip_install(packages):
     install_cmd = ['#FORCE'] + manager_util.make_pip_cmd(["install", '-U']) + packages
-    try_install_script('pip install via manager', '..', install_cmd)
+    reserve_script('..', install_cmd)
 
 
 def rmtree(path):
@@ -2557,6 +2633,7 @@ def rmtree(path):
             if platform.system() == "Windows":
                 manager_funcs.run_script(['attrib', '-R', path + '\\*', '/S'])
             shutil.rmtree(path)
+            forget_lazy_delete(path)
 
             return True
 
@@ -2613,129 +2690,136 @@ def gitclone_uninstall(files):
     return True
 
 
-def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefix="", no_deps=False):
-    import os
-
-    print(f"{msg_prefix}Update: {files}")
-    for url in files:
-        if url.endswith("/"):
-            url = url[:-1]
-        try:
-            for custom_nodes_dir in get_default_custom_nodes_path():
-                repo_name = os.path.splitext(os.path.basename(url))[0].replace(".git", "")
-                repo_path = os.path.join(custom_nodes_dir, repo_name)
-
-                if os.path.exists(repo_path+'.disabled'):
-                    repo_path = repo_path+'.disabled'
-
-                elif os.path.exists(os.path.join(get_default_custom_nodes_path(), "disabled", repo_name)):
-                    repo_path = os.path.join(get_default_custom_nodes_path(), "disabled", repo_name)
-
-                if not os.path.exists(repo_path):
-                    continue
-
-                git_pull(repo_path)
-
-                if not skip_script:
-                    if instant_execution:
-                        if not execute_install_script(url, repo_path, lazy_mode=False, instant_execution=True, no_deps=no_deps):
-                            return False
-                    else:
-                        if not execute_install_script(url, repo_path, lazy_mode=True, no_deps=no_deps):
-                            return False
-
-                break  # for safety
-
-        except Exception as e:
-            print(f"Update(git-clone) error: {url} / {e}", file=sys.stderr)
-            return False
-
-    if not skip_script:
-        print("Update was successful.")
-    return True
-
-
 def update_to_stable_comfyui(repo_path):
     repo = git.Repo(repo_path)
-    try:
-        repo.git.checkout(repo.heads.master)
-    except Exception:
-        logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
-        for branch in repo.branches:
-            logging.error('\t'+branch.name)
-        raise ValueError("Failed to checkout the 'master' branch")
+    fetch_remote(repo_path, repo.remote(name=comfyui_remote_name(repo)))
 
-    versions, current_tag, latest_tag = get_comfyui_versions(repo)
-
-    if latest_tag is None:
+    releases = [(parse_semver(tag.name), tag) for tag in repo.tags if parse_semver(tag.name)]
+    if not releases:
         raise ValueError("No version tag of ComfyUI was found")
 
-    tag_ref = next(t for t in repo.tags if t.name == latest_tag)
-
+    tag_ref = max(releases, key=lambda release: release[0])[1]
     if repo.head.commit == tag_ref.commit:
-        return "skip", None
-    else:
-        logging.info(f"[ComfyUI-Manager] Updating ComfyUI: {current_tag} -> {latest_tag}")
-        repo.git.checkout(tag_ref.name)
-        execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False)
-        return 'updated', latest_tag
-            
+        return "skip", tag_ref.name
 
-def update_path(repo_path, instant_execution=False, no_deps=False):
+    logging.info(f"[ComfyUI-Manager] Updating ComfyUI to {tag_ref.name}")
+    repo.git.checkout(tag_ref.name)
+    return 'updated', tag_ref.name
+
+
+def check_update_comfyui(stable):
+    if not os.path.exists(os.path.join(context.comfy_path, '.git')):
+        return ManagedResult('update-comfyui').fail(f"ComfyUI is not a git repository: {context.comfy_path}")
+    with open_repo(context.comfy_path) as repo:
+        if not repo.list_remotes():
+            return ManagedResult('update-comfyui').fail("ComfyUI has no remote to update from")
+    return Plan('update-comfyui', {'stable': stable})
+
+
+def check_switch_comfyui(version):
+    if not os.path.exists(os.path.join(context.comfy_path, '.git')):
+        return ManagedResult('switch-comfyui').fail(f"ComfyUI is not a git repository: {context.comfy_path}")
+    with open_repo(context.comfy_path) as repo:
+        if version == 'nightly':
+            if not repo.list_remotes():
+                return ManagedResult('switch-comfyui').fail("ComfyUI has no remote to switch from")
+        else:
+            tag = next((tag for tag in repo.list_tags() if tag.name == version), None)
+            if tag is None:
+                return ManagedResult('switch-comfyui').fail(f"Unknown ComfyUI version: {version}")
+            if repo.head_commit_equals(tag.commit) and get_config()['update_policy'] == 'stable-comfyui':
+                return ManagedResult('skip').with_msg(f"ComfyUI is already at {version}")
+        # the commit ComfyUI is at when the switch is asked, so that the start knows whether ComfyUI moved since
+        return Plan('switch-comfyui', {'version': version, 'from': repo.head_commit_hexsha})
+
+
+def update_comfyui(stable):
+    plan = check_update_comfyui(stable)
+    if not isinstance(plan, Plan):
+        return plan
+
+    try:
+        if stable:
+            res, version = update_to_stable_comfyui(context.comfy_path)
+        else:
+            res, version = update_path(context.comfy_path), 'nightly'
+    except (ValueError, git.GitCommandError) as e:
+        reason = failure_reason(e)
+        return ManagedResult('update-comfyui').fail(f"Updating ComfyUI has failed: {reason}", reason)
+
+    requirements = comfyui_requirements_to_install()
+    if res != 'updated' and not requirements:
+        return ManagedResult('skip').with_msg("ComfyUI is already up to date.")
+
+    failed = install_comfyui_requirements(requirements)
+    if res == 'updated':
+        install_manager_requirements(context.comfy_path)
+    if failed:
+        done = f"ComfyUI is updated to {version}" if res == 'updated' else "ComfyUI is already up to date"
+        return ManagedResult('update-comfyui').fail(f"{done}, but these of its requirements could not be installed: {', '.join(failed)}")
+    return ManagedResult('update-comfyui').with_msg(version)
+
+
+def fetch_remote(repo_path, remote):
+    try:
+        remote.fetch()
+        return
+    except git.GitCommandError as e:
+        if 'detected dubious' not in str(e):
+            raise
+
+    print(f"[ComfyUI-Manager] Try fixing 'dubious repository' error on '{repo_path}' repository")
+    safedir_path = repo_path.replace('\\', '/')
+    subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', safedir_path])
+    try:
+        remote.fetch()
+    except git.GitCommandError:
+        print(f"\n[ComfyUI-Manager] Failed to fixing repository setup. Please execute this command on cmd: \n"
+              f"-----------------------------------------------------------------------------------------\n"
+              f'git config --global --add safe.directory "{safedir_path}"\n'
+              f"-----------------------------------------------------------------------------------------\n")
+        raise
+
+
+def update_path(repo_path):
     if not os.path.exists(os.path.join(repo_path, '.git')):
         raise ValueError('Not a git repository')
 
-    # version check
     repo = git.Repo(repo_path)
 
-    is_switched = False
-    if repo.head.is_detached:
-        if not switch_to_default_branch(repo):
-            raise ValueError('Failed to switch to the default branch')
-        else:
-            is_switched = True
-
-    current_branch = repo.active_branch
-    branch_name = current_branch.name
-
-    if current_branch.tracking_branch() is None:
-        print(f"[ComfyUI-Manager] There is no tracking branch ({current_branch})")
-        remote_name = get_remote_name(repo)
+    was_detached = repo.head.is_detached
+    if was_detached or repo.active_branch.tracking_branch() is None:
+        if not was_detached:
+            print(f"[ComfyUI-Manager] There is no tracking branch ({repo.active_branch})")
+        remote_name = comfyui_remote_name(repo)
     else:
-        remote_name = current_branch.tracking_branch().remote_name
-    remote = repo.remote(name=remote_name)
+        remote_name = repo.active_branch.tracking_branch().remote_name
 
-    try:
-        remote.fetch()
-    except Exception as e:
-        if 'detected dubious' in str(e):
-            print(f"[ComfyUI-Manager] Try fixing 'dubious repository' error on '{repo_path}' repository")
-            safedir_path = repo_path.replace('\\', '/')
-            subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', safedir_path])
-            try:
-                remote.fetch()
-            except Exception:
-                print(f"\n[ComfyUI-Manager] Failed to fixing repository setup. Please execute this command on cmd: \n"
-                      f"-----------------------------------------------------------------------------------------\n"
-                      f'git config --global --add safe.directory "{safedir_path}"\n'
-                      f"-----------------------------------------------------------------------------------------\n")
-                raise
+    if remote_name is None:
+        raise ValueError('No remote to update from')
+    fetch_remote(repo_path, repo.remote(name=remote_name))
 
     commit_hash = repo.head.commit.hexsha
+    if was_detached and not switch_to_default_branch(repo, remote_name):
+        raise ValueError('Failed to switch to the default branch')
 
-    if f'{remote_name}/{branch_name}' in repo.refs:
-        remote_commit_hash = repo.refs[f'{remote_name}/{branch_name}'].object.hexsha
-    else:
-        raise ValueError(f"No branch '{branch_name}' on the remote '{remote_name}'")
+    try:
+        current_branch = repo.active_branch
+        remote_branch = str(current_branch.tracking_branch() or f'{remote_name}/{current_branch.name}')
+        if remote_branch not in repo.refs:
+            raise ValueError(f"No branch '{remote_branch}' to update from")
 
-    if commit_hash != remote_commit_hash:
-        git_pull(repo_path)
-        execute_install_script("ComfyUI", repo_path, instant_execution=instant_execution, no_deps=no_deps)
-        return "updated"
-    elif is_switched:
-        return "updated"
-    else:
+        if repo.head.commit.hexsha != repo.refs[remote_branch].object.hexsha:
+            git_pull(repo_path)
+    except Exception:
+        if was_detached:
+            repo.git.checkout('--detach', commit_hash)
+        raise
+
+    if repo.head.commit.hexsha == commit_hash:
         return "skipped"
+
+    return "updated"
 
 
 def lookup_customnode_by_url(data, target):
@@ -3306,7 +3390,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
             for x in todo_checkout:
                 try:
-                    ps = unified_manager.cnr_switch_version(x[0], x[1], instant_execution=True, no_deps=True, return_postinstall=False)
+                    ps = unified_manager.cnr_switch_version(x[0], x[1], no_deps=True, return_postinstall=False)
                 except Exception as e:
                     ps = ManagedResult('switch-cnr').fail(str(e))
                 if ps.action == 'switch-cnr' and ps.result:
@@ -3324,7 +3408,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                     continue
 
                 try:
-                    ps = await unified_manager.install_by_id(k, version_spec=v, instant_execution=True, return_postinstall=True)
+                    ps = await unified_manager.install_by_id(k, version_spec=v, return_postinstall=True)
                 except Exception as e:
                     ps = ManagedResult('install-cnr').fail(str(e))
                 if not ps.result:
@@ -3446,7 +3530,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                     # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', x, instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', x, no_deps=False, return_postinstall=True)
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -3539,7 +3623,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             repo_name = repo_name[:-4]
 
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(repo_url, to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(repo_url, to_path, no_deps=False, return_postinstall=True)
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)
@@ -3570,6 +3654,11 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
     return not failed and not pips_not_installed
 
 
+def parse_semver(tag_name):
+    match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', tag_name)
+    return tuple(int(x) for x in match.groups()) if match else None
+
+
 def get_comfyui_versions(repo=None):
     repo = repo or git.Repo(context.comfy_path)
 
@@ -3577,12 +3666,8 @@ def get_comfyui_versions(repo=None):
     try:
         remote_name = get_remote_name(repo)
         repo.remotes[remote_name].fetch()
-    except Exception:
-        logging.error("[ComfyUI-Manager] Failed to fetch ComfyUI")
-
-    def parse_semver(tag_name):
-        match = re.match(r'^v(\d+)\.(\d+)\.(\d+)$', tag_name)
-        return tuple(int(x) for x in match.groups()) if match else None
+    except Exception as e:
+        logging.error(f"[ComfyUI-Manager] Failed to fetch ComfyUI: {e}")
 
     def normalize_describe(tag_name):
         if not tag_name:
@@ -3654,18 +3739,56 @@ def get_comfyui_versions(repo=None):
     return versions, current_tag, latest_tag
 
 
-def switch_comfyui(tag):
+def is_comfyui_downgrade(tag):
+    if tag == 'nightly':
+        return False
+
+    with git.Repo(context.comfy_path) as repo:
+        try:
+            described = repo.git.describe('--tags')
+        except Exception:
+            described = ''
+
+    release, _, commits_after_release = described.partition('-')
+    current = parse_semver(release)
+    target = parse_semver(tag)
+    if current is None or target is None:
+        return True
+
+    return target <= current if commits_after_release else target < current
+
+
+def switch_comfyui(version, scheduled_from):
+    """
+    Switch ComfyUI to version, as scheduled when ComfyUI was at the commit scheduled_from.
+    A switch that would now move ComfyUI to an older version is carried out only when ComfyUI did not move since.
+    """
+    plan = check_switch_comfyui(version)
+    if not isinstance(plan, Plan):
+        return plan
+
+    if plan.params['from'] != scheduled_from and is_comfyui_downgrade(version):
+        return ManagedResult('switch-comfyui').fail(
+            f"ComfyUI moved since the switch to {version} was scheduled, and the switch would now move it to an older version. Schedule it again.")
+
     repo = git.Repo(context.comfy_path)
 
-    if tag == 'nightly':
+    if version == 'nightly':
+        remote_name = comfyui_remote_name(repo)
+        fetch_remote(context.comfy_path, repo.remote(name=remote_name))
         repo.git.checkout('master')
-        tracking_branch = repo.active_branch.tracking_branch()
-        remote_name = tracking_branch.remote_name
         repo.remotes[remote_name].pull()
         print("[ComfyUI-Manager] ComfyUI version is switched to the latest 'master' version")
     else:
-        repo.git.checkout(tag)
-        print(f"[ComfyUI-Manager] ComfyUI version is switched to '{tag}'")
+        repo.git.checkout(version)
+        print(f"[ComfyUI-Manager] ComfyUI version is switched to '{version}'")
+
+    failed = install_comfyui_requirements(comfyui_requirements_to_install())
+    get_config()['update_policy'] = 'nightly-comfyui' if version == 'nightly' else 'stable-comfyui'
+    write_config()
+    if failed:
+        return ManagedResult('switch-comfyui').fail(f"ComfyUI is switched to {version}, but these of its requirements could not be installed: {', '.join(failed)}")
+    return ManagedResult('switch-comfyui').with_msg(version)
 
 
 def resolve_giturl_from_path(fullpath):

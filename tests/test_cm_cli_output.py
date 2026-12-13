@@ -106,6 +106,7 @@ def test_fix_all_has_a_line_for_each_nodepack_it_counts(cm_cli, manager, core, g
     assert cm_cli.said() == ['1/2 [ FIXING ]: git-pack [unknown]', '2/2 [ SKIPPED ]: old-pack@unknown => Disabled']
 
 
+@pytest.mark.parametrize('core', ['glob'], indirect=True)
 def test_url_that_is_not_installed_says_why(cm_cli, core, git_pack, monkeypatch):  # noqa: F811
     monkeypatch.setattr(core, 'gitclone_install', AsyncMock(return_value=core.ManagedResult('install-git').fail('cannot clone [the reason]')))
 
@@ -114,6 +115,7 @@ def test_url_that_is_not_installed_says_why(cm_cli, core, git_pack, monkeypatch)
     assert cm_cli.said() == ['cannot clone [the reason]', "ERROR: An error occurred while installing 'https://example.invalid/git-pack'."]
 
 
+@pytest.mark.parametrize('core', ['glob'], indirect=True)
 def test_url_with_a_user_and_a_password_is_named_without_them(cm_cli, core, monkeypatch):  # noqa: F811
     install_node = cm_cli('install_node')['install_node']
 

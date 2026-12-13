@@ -30,13 +30,3 @@ def test_install_script_of_a_pack_whose_path_the_locale_cannot_write_is_reserved
     path = str(tmp_path / PACK)
 
     assert reserved(tmp_path, core, f"core.reserve_script({path!r}, ['install.py'])") == [[path, 'install.py']]
-
-
-@pytest.mark.parametrize('core', ['glob', 'legacy'])
-def test_switch_of_a_pack_whose_path_the_locale_cannot_write_is_reserved(tmp_path, core):
-    path = str(tmp_path / PACK)
-    call = f"core.UnifiedManager().reserve_cnr_switch('fixture', 'https://example.invalid/fixture.zip', {path!r}, {path!r}, False)"
-
-    entry, = reserved(tmp_path, core, call)
-
-    assert entry[3:5] == [path, path]

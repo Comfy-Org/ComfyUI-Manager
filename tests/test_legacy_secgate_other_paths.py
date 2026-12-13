@@ -373,9 +373,10 @@ def test_the_queued_unknown_install_carries_no_address(ms, gate, lists):
         200, [("install", ("u", "ComfyUI-Bar@unknown", "default", "cache", None, None))])
 
 
-def test_the_queued_enable_is_the_row_and_the_nodepack_alone(ms, gate, lists, monkeypatch):
+def test_the_queued_enable_is_the_row_and_the_nodepack_alone(ms, gate, lists, monkeypatch, tmp_path):
     gate("normal", is_local_mode=True)
-    monkeypatch.setattr(ms.core.unified_manager, "cnr_inactive_nodes", {"comfyui-bar": {"1.0.1": "a folder"}})
+    (tmp_path / ".disabled/comfyui-bar@1_0_1").mkdir(parents=True)
+    monkeypatch.setattr(ms.core.unified_manager, "cnr_inactive_nodes", {"comfyui-bar": {"1.0.1": str(tmp_path / ".disabled/comfyui-bar@1_0_1")}})
     assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="1.0.1", skip_post_install=True) == (
         200, [("enable", ("u", "comfyui-bar"))])
 
