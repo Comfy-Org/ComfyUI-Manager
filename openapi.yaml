@@ -129,7 +129,87 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/ManagerPackInstalled'
           description: Map of currently installed node packages by name
-      required: [history, running_queue, pending_queue, installed_packs]
+        reserved_packs:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The actions reserved for the next start, keyed as the reserved map of ReservedActionsResponse
+      required: [history, running_queue, pending_queue, installed_packs, reserved_packs]
+    ReservedActionKind:
+      type: string
+      enum: [install, reinstall, uninstall, update, fix, enable, disable, update-comfyui, switch-comfyui]
+      description: The kind of a reserved action; update-comfyui and switch-comfyui are actions on ComfyUI itself
+    ReservedAction:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReservedActionKind'
+        version:
+          type: [string, "null"]
+          description: The version that an install, a reinstall, an enable or a switch of ComfyUI puts in place, null for the other kinds
+      required: [kind, version]
+    ReservedActionResult:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReservedActionKind'
+        status:
+          $ref: '#/components/schemas/ReservedActionStatus'
+        msg:
+          type: string
+          description: What the action reported, for an error or a skip; empty when it reported nothing
+        git_url:
+          type: boolean
+          description: True for an install from a Git URL
+      required: [kind, status, msg]
+    ReservedActionStatus:
+      type: string
+      enum: [success, skip, error]
+      description: How a reserved action ended
+    ReservedActionsResponse:
+      type: object
+      properties:
+        reserved:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The reserved actions by nodepack. A registry or nightly nodepack is keyed by its registry id in lower case, an unknown nodepack by its folder name as written. The update or the version switch of ComfyUI is keyed by `/comfyui`.
+        last_result:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedActionResult'
+          description: What the last start reported for each action it carried out, empty when there was none
+        last_applied_at:
+          type: [string, "null"]
+          description: When the last start carried out the reserved actions (ISO 8601, UTC), null when none did
+        last_unreadable:
+          type: [object, "null"]
+          description: The scheduled actions that the last start could not read, and so did not carry out but set aside once under the file name given; null when it could read them
+          properties:
+            file:
+              type: string
+              description: The name the file was set aside under, in the startup-scripts folder
+            reason:
+              type: string
+              description: Why it could not be read
+          required: [file, reason]
+      required: [reserved, last_result, last_applied_at, last_unreadable]
+    ReservedCancelRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          description: The key whose reservation is canceled, as the reserved map gives it (a registry id in lower case, the folder name of an unknown nodepack as written, or `/comfyui`)
+      required: [id]
+    ReservedCancelResponse:
+      type: object
+      properties:
+        reserved:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The reserved actions after the cancel
+      required: [reserved]
     # WebSocket Message Models
     ManagerMessageName:
       type: string
@@ -350,6 +430,10 @@ components:
         node_ver:
           type: [string, 'null']
           description: Current version of the node package
+        keep_scheduled:
+          type: boolean
+          description: Leave an action already scheduled for the nodepack as it is, instead of replacing it with this update
+          default: false
       required: [node_name]
     UpdateComfyUIParams:
       type: object
@@ -1108,6 +1192,88 @@ paths:
         '500':
           description: Internal Server Error.
 
+  /v2/manager/reserved:
+    get:
+      summary: Get the reserved nodepack actions
+      description: Nodepack tasks are not carried out at once. Each one reserves an action for its nodepack, which the next start of ComfyUI carries out. Returns the reserved actions, and what the last start reported and when.
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservedActionsResponse'
+  /v2/manager/reserved/cancel:
+    post:
+      summary: Cancel the reserved action of a nodepack
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservedCancelRequest'
+      responses:
+        '200':
+          description: The reservation is canceled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservedCancelResponse'
+        '400':
+          description: Content-Type is not application/json, or the body is not a JSON object with an `id` that is a string
+        '403':
+          description: Security policy violation
+        '404':
+          description: The nodepack has no reserved action
+        '409':
+          description: The action scheduled for the key changed while it was canceled; nothing was canceled
+  /v2/customnode/install/git_url:
+    post:
+      summary: Install a nodepack by its Git URL (legacy UI only)
+      description: Served by the legacy server (`--enable-manager-legacy-ui`). Checks the install and schedules it for the next start; an address that is already installed cancels what is scheduled for its nodepack and schedules nothing. Allowed only when `allow_git_url_install` is on and ComfyUI listens on a loopback address or `network_mode` is `personal_cloud`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  description: The Git URL, optionally with `@<commit>`
+              required: [url]
+      responses:
+        '200':
+          description: What the request changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changed:
+                    type: boolean
+                    description: False when the request scheduled and canceled nothing
+                  scheduled:
+                    type: string
+                    description: The kind of the action it scheduled, `install`
+                  canceled:
+                    type: string
+                    description: The kind of the scheduled action it canceled
+                required: [changed]
+        '400':
+          description: "The reason as text: Content-Type is not application/json, the body is not a JSON object with a `url`, an address with a user or a password is not installed from the page, the address is not a Git URL, or a nodepack is in the way (`Already exists: '<folder>'`)"
+        '403':
+          description: "`allow_git_url_install` is off, or ComfyUI listens on another address than a loopback one and `network_mode` is not `personal_cloud`"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reason:
+                    type: string
+                    description: "`allow_git_url_install`"
   /v2/manager/queue/reset:
     post:
       summary: Reset queue
@@ -1139,7 +1305,7 @@ paths:
   /v2/manager/queue/update_comfyui:
     post:
       summary: Update ComfyUI
-      description: Queues an update operation for ComfyUI itself. Parameters are read from the query string. The request has no body and needs the Content-Type `application/json`.
+      description: Queues the update of ComfyUI itself; the task reserves it for the next start. Parameters are read from the query string. The request has no body and needs the Content-Type `application/json`.
       parameters:
         - $ref: '#/components/parameters/clientIdRequiredParam'
         - $ref: '#/components/parameters/uiIdRequiredParam'
@@ -1326,7 +1492,7 @@ paths:
   /v2/comfyui_manager/comfyui_switch_version:
     post:
       summary: Switch ComfyUI version
-      description: Switches to a specified ComfyUI version. Gated at `high+` security level; returns 403 under the default `normal` profile. Parameters are read from a JSON request body (migrated from query string in v4.2 — see CHANGELOG Migration notes).
+      description: Reserves the switch of ComfyUI to a specified version for the next start. Gated at `high+` security level; returns 403 under the default `normal` profile. Parameters are read from a JSON request body (migrated from query string in v4.2 — see CHANGELOG Migration notes).
       security:
         - securityLevel: []
       requestBody:
@@ -1337,9 +1503,9 @@ paths:
               $ref: '#/components/schemas/ComfyUISwitchVersionParams'
       responses:
         '200':
-          description: Version switch queued successfully
+          description: Version switch reserved, or queued to be reserved
         '400':
-          description: Invalid JSON body, missing required fields, or error switching version
+          description: Invalid JSON body, missing required fields, or a version that the ComfyUI repository does not have
         '403':
           description: Security level below `high+` — request rejected
   # Configuration Endpoints (v2)

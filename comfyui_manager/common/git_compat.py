@@ -216,7 +216,7 @@ if not USE_PYGIT2:
 if USE_PYGIT2:
     class GitCommandError(Exception):
         """Stand-in for git.GitCommandError when using pygit2 backend."""
-        pass
+        stderr = ''  # no git ran, so no output of git; the message is the reason
 else:
     from git import GitCommandError  # noqa: F401
 
@@ -1118,9 +1118,6 @@ def clone_repo(url, dest, progress=None, credentials=None):
     submodules: the clone does not keep them.
     """
     if USE_PYGIT2:
-        if credentials is None and 'CM_GIT_ORIGIN' in os.environ:
-            # in the helper script: git reads by itself what `environment_with_credentials` gave this process
-            credentials = os.environ['CM_GIT_ORIGIN'], os.environ['CM_GIT_USER'], os.environ.get('CM_GIT_PASSWORD')
         # The proxy= kwarg requires pygit2>=1.18; omit it when no proxy is
         # configured so proxy-less installs keep working on older pygit2.
         # (A configured proxy still needs >=1.18 — see requirements.txt.)

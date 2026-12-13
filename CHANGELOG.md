@@ -9,6 +9,238 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
+- Nodepack actions that a UI asks for are scheduled, and the next start of
+  ComfyUI carries them out. An install, reinstall, uninstall, update, version
+  switch, fix, enable or disable, including Update All and Install via Git URL
+  of the legacy UI, no longer changes anything in `custom_nodes` while ComfyUI
+  runs. The server checks the action as far as it can without doing it, the
+  request and the carrying out run the same check of each kind, and a request
+  that is refused is answered as before. The update of a git nodepack is
+  scheduled without a fetch, so it is never answered as up to date, and the
+  start reports `Up to date` when there is nothing new. The security level and
+  the `allow_git_url_install` setting that a request needs are checked when its
+  action is scheduled, not again when the start carries it out. The action is scheduled for its nodepack in
+  `startup-scripts/reserved-actions.json`, which only its owner can read. A
+  later action on the same nodepack replaces the scheduled one, and one that
+  finds the nodepack already as it asks, such as an uninstall of a nodepack
+  whose install is scheduled, cancels it. Such a request through the queue
+  says so: the status of its task has `Its scheduled <kind> was canceled.`, the
+  legacy `batch-done` event has `canceled`, and the legacy page shows the
+  nodepacks under **Scheduled action canceled** after the batch. A request that schedules nothing,
+  such as an install of a nodepack that is installed, or that only cancels a
+  scheduled action, asks for no restart, and the queue of either server
+  answers `skip` for it, where it answered `success`. An install of a version
+  that is disabled is scheduled as its enable, and Update All leaves a
+  nodepack that has a scheduled action as it is, also one scheduled while
+  Update All runs. The next start carries the
+  actions out in order with `cm-cli apply-reserved`, in every custom nodes
+  folder of ComfyUI, before the dependency resolver, checks each action again,
+  goes on after an action that failed, writes what each did to
+  `reserved-actions-result.json`, and restarts once more. An action that the
+  start did not reach because an earlier step failed is reported as failed
+  with the reason of that step. When the start cannot carry the scheduled
+  actions out, for example because `cm-cli` does not start or the report of
+  an earlier start cannot be removed, they stay scheduled and the start does
+  not restart. A file of scheduled actions that cannot be read, such as one
+  with an unknown version, is not tried again at every start: the start sets
+  it aside once as `reserved-actions.unreadable.json`, carries nothing out,
+  and its first page says that the scheduled actions could not be read and
+  why (`last_unreadable` of `GET /v2/manager/reserved`); while ComfyUI runs,
+  the server neither schedules nor cancels anything over such a file. When the resolver is on, the start runs the install scripts of what it
+  installed, reinstalled, updated or fixed after the resolver, and installs
+  their requirements by pip when the resolver fails or `uv` is missing. When
+  such a script or requirement fails, the start reports the action as failed
+  (`install.py failed at the start; the terminal log has the reason.`), where
+  it reported a success; a reinstall cannot put the previous installation back
+  for it, and a fix does not force the reinstall of the requirements.
+  `GET /v2/manager/reserved` lists the scheduled actions, by the registry id in
+  lower case or by the folder name of an unknown nodepack, and what the last
+  start reported for each action: its kind, its status and, for one that
+  failed, its reason, with `git_url: true` for an install by Git URL.
+  `POST /v2/manager/reserved/cancel` cancels one, and answers 404 with
+  `No action is scheduled for '<key>'` when there is none. A scheduled action
+  can be canceled wherever it could be scheduled, and the cancel answers 409
+  with `The action scheduled for '<key>' changed while it was canceled. Look at
+  it again.` when another request replaced it meanwhile. The websocket state
+  has `reserved_packs`, and the feature flag
+  `extension.manager.supports_reserved_actions` tells the frontend.
+
+  The legacy Custom Nodes Manager shows the scheduled action on its row, such
+  as `Install scheduled` or `Switch to 1.2.0 scheduled`, with a Cancel button
+  in place of `Restart Required`, and offers Restart, with the line `The
+  actions are scheduled. Restart ComfyUI to carry them out, then refresh the
+  browser.`, while any action is scheduled, also after the page is reloaded.
+  A scheduled action of a nodepack that has no row in the list, such as the
+  install by Git URL of a repository that the list does not have, is shown
+  under that line with the name of the nodepack, its label and `Cancel`.
+  After the actions of a batch its status line says how many were scheduled,
+  such as `3 actions scheduled`, where it said `Install 3 nodepack(s)
+  successfully`, also when the list draws a row again afterwards, until a
+  Cancel goes through; then it counts the rows again, and a Cancel that fails
+  leaves it as it was. The rows that were selected for a batch stay selected,
+  so the selection bar offers `Selected 2 scheduled` with a **Cancel** that
+  cancels the ones the batch scheduled; it follows an action that is scheduled
+  while its row is selected. A cancel that the server refuses
+  shows **Scheduled action not canceled** with the title of the nodepack and
+  the reason. A scheduled action that failed is shown once in the browser
+  after the restart, and by a later page when the first one went away before
+  it was shown, in the dialog **Scheduled action failed**: each row is
+  the title of the nodepack where the nodepack list has it, else its key, or
+  ComfyUI, with `The scheduled <action> failed:` and the reason: for a clone
+  the message of git, without the user and the password of an address, for
+  the update of ComfyUI why it was not updated, and for an action that ended
+  in an error the line that says why. When an install by Git URL failed, the
+  dialog has the hint `If git asks for a login, check the address: the
+  repository does not exist or is private.` Its Enable button, which names no
+  version, enables the installed nodepack: for a nodepack that was no longer
+  disabled it failed with `not available node: <id>@None`. Model downloads,
+  pip installs and snapshots are done as before.
+
+  **Install via Git URL** of the legacy UI checks the address and schedules
+  the install. The server answers at once what the request can know: an
+  address that is not one, or a nodepack that is in the way, with 400 and the
+  reason; a nodepack that is already installed with 200 `{"changed": false}`,
+  or with `{"changed": true, "canceled": <kind>}` when the request canceled the
+  scheduled action of it, which holds for a nodepack that the registry does
+  not list when the address is the one it was cloned from, while another
+  repository in its folder is refused with `Already exists:`; and an install
+  it scheduled with
+  `{"changed": true, "scheduled": <kind>}`. The dialog says **Install
+  scheduled** (`The nodepack is installed from its Git URL when ComfyUI starts
+  again.`), or **Nodepack already installed**, which also says when the
+  request canceled a scheduled action, such as `Its scheduled uninstall was
+  canceled.` A clone that fails is reported after the restart, with the hint
+  about a login. An address with a user or a password is refused with `An
+  address with a user or a password is not installed from the page: let a
+  credential helper of git give the login for its host, or install it with
+  cm-cli.`, and nothing is scheduled; the messages name the address without
+  the user and the password. `cm-cli install` installs such an address at
+  once as before.
+
+  The update and the version switch of ComfyUI are scheduled too, under the key
+  `/comfyui` with the kinds `update-comfyui` and `switch-comfyui`. They are
+  scheduled without a fetch, so an update is never answered as up to date, and
+  the start reports `ComfyUI is already up to date.` when there is nothing
+  new and the requirements of ComfyUI are installed. A release update no
+  longer needs a local `master` branch, where it failed with
+  `Failed to checkout 'master' branch`. The update task answers `success`
+  instead of `success-stable-<tag>`, `success-nightly` or `skip`, and the
+  switch route answers 200 when it schedules the switch. A later update or
+  switch replaces the scheduled one. A switch to the release ComfyUI is at is
+  scheduled while the update policy is not `stable-comfyui`, and sets it;
+  under that policy it cancels the scheduled one. The next start carries it out after the nodepack actions and
+  installs the requirements of ComfyUI at once, as `cm-cli update comfyui`
+  does, also when the resolver is on, so a version that ComfyUI pins replaces a
+  newer one that is installed. A switch installed none of them before, and
+  neither did an update asked through the new UI's server with the resolver
+  on. After an update the start installs the Manager's requirements, and it
+  reports the version reached. A requirement that fails does not stop the
+  others; the update or switch, and `cm-cli update comfyui`, then say which
+  failed (`... but these of its requirements could not be installed:
+  <lines>`), where the start stopped at that line or the server reported an
+  update. An update that finds ComfyUI already at its target installs the
+  requirements that are not installed, so asking for the update again tries a
+  requirement that could not be installed again; while it still cannot be, the
+  update reports `ComfyUI is already up to date, but these of its requirements
+  could not be installed: <lines>`. An update or a switch starts pip only for a
+  requirement that the installed packages do not meet. Updates and switches of ComfyUI fetch from the remote that its
+  `master` branch tracks, and from the first remote otherwise, where the
+  update to the newest release fetched the first remote only; a nightly update
+  of a ComfyUI that is at a release checks out the default branch of that
+  remote too, where it took the default branch of the first remote. An update or a
+  switch whose fetch fails fails with the message of git and leaves ComfyUI as
+  it is; an update to the newest release whose fetch failed was carried out
+  with the releases already in the repository. An update of a ComfyUI whose
+  repository has no remote is refused with `ComfyUI has no remote to update
+  from` when it is asked, and a switch to nightly with `ComfyUI has no remote
+  to switch from`, as the release refused it. A switch to nightly installs the
+  requirements of the default branch that are not installed also when ComfyUI
+  is already at its remote head. A nightly update that fails after it moved ComfyUI from a
+  release to its default branch puts ComfyUI back at that release, and a
+  ComfyUI on a branch stays on it. A switch sets `update_policy` when the start
+  carries it out. A switch that was scheduled is not carried out when ComfyUI
+  moved since it was scheduled and the switch would now move it to an older
+  version; it has to be scheduled again. In the legacy menu, Update ComfyUI and Switch ComfyUI read
+  `Cancel ComfyUI update` and `Cancel switch to <version>` while their action
+  is scheduled, also after a reload, and Update All leaves a scheduled action
+  of ComfyUI as it is. The result of Update All lists ComfyUI and the
+  nodepacks whose update it scheduled under **Update scheduled**, lists
+  ComfyUI under **Not updated** with the reason when its update was refused,
+  or when the scheduled actions could not be read, and offers **Restart**
+  while anything is scheduled.
+
+  `cm-cli` carries its commands out at once. `cm-cli update` scheduled the
+  version switch of a registry nodepack for the next start and now switches it
+  at once, and on Windows `cm-cli update` of a nightly or unknown nodepack,
+  `cm-cli fix` and `cm-cli install <git url>` run their scripts at once as
+  well. An update of a version or a kind (registry or nightly) that is not
+  enabled, or of a nodepack whose folder is gone, answers
+  `Update not available` instead of failing with a `KeyError` or a missing
+  file, a version switch of a nodepack whose folder is gone answers
+  `Specified active node not exists`, a git install into a folder that exists
+  answers `Install path already exists`, an uninstall of disabled versions
+  whose folders are gone answers `Not installed` instead of putting their
+  deletion off, and a registry nodepack is found, also by the registry,
+  whatever the letter case of its id. `cm-cli update comfyui` of a ComfyUI
+  whose remote cannot be fetched reports `Updating ComfyUI has failed:` with
+  the message of git and changes nothing; it said `ComfyUI is updated.` and
+  moved ComfyUI to the remote branch it had fetched before when that was ahead
+  or when ComfyUI was on no branch, and `ComfyUI is already up to date.`
+  otherwise. An update of a ComfyUI on no branch moves it to its default
+  branch only after the fetch, installs the requirements whenever the
+  checked-out commit changes, also when that branch was level with its remote,
+  where none were installed, and says it is up to date when the commit stays.
+  A nightly update of a `master` that is ahead of its remote says it is up to
+  date and installs only the requirements that are not installed, where it
+  installed every requirement again.
+  `cm-cli clear` also clears the scheduled actions, and a running ComfyUI
+  takes the cleared state. The server leaves no install script or requirement
+  to the next start apart from a pip install that the user asks for, so
+  `always_lazy_install` is no longer read; a `config.ini` that still has it
+  loads as before.
+
+  An uninstall that cannot delete a folder, as `cm-cli` and the start carry it
+  out, no longer reports the nodepack as removed (#3301), also for a nodepack
+  that no list knows, where it raised and left part of the folder. It fails
+  with `Removal has not completed. Scheduled for deletion upon restart:` and
+  the folders, the Manager keeps each version whose deletion was put off as
+  installed, and the start deletes it; a start that carries out a scheduled
+  uninstall deletes it right after and then reports the uninstall as done, and
+  as failed with that message only while the folder stays. The start now deletes a disabled version
+  whose deletion was put off and a folder that an uninstall moved to the trash,
+  which it refused as `not a nodepack path`, and the trash of a disabled
+  version is `custom_nodes/.disabled/.trash`, not
+  `custom_nodes/.disabled/.disabled/.trash`. An install, reinstall, version
+  switch, enable or disable that `cm-cli` or the start carries out into a
+  folder whose deletion was put off, and a deletion of that folder, cancel the
+  put-off deletion, so the start no longer deletes what has been put there
+  since. An install that finds the nodepack installed, an enable that finds it
+  enabled, a disable that finds it disabled, a version switch that finds the
+  version in place, an update and a fix cancel the put-off deletion of the
+  folders they keep, and only of those: an action on an unknown nodepack does
+  not cancel that of a registry nodepack with the same id, nor the reverse.
+  The same holds for such a request through the queue of either server or
+  Install via Git URL: an install that finds the nodepack installed, an enable
+  that finds it enabled, a disable that finds it disabled and an update that
+  finds it up to date cancel the put-off deletion when they are asked. Update
+  All cancels none: it leaves out a nodepack whose deletion is put off, and
+  its update of a nodepack that is up to date leaves the put-off deletion as
+  it is. A
+  switch between the registry version and the nightly of a nodepack cancels
+  the put-off deletion of the folder its new version goes to before it
+  disables the version that is there. When the put-off deletion cannot be
+  canceled because `install-scripts.txt` cannot be written, such an action
+  fails before it changes anything; an uninstall goes on and logs a warning. A
+  deletion that fails again keeps its put-off line, also at the start, which
+  dropped the line and left the half-deleted folder to be loaded by every later
+  start; the start keeps one line for the folder and does not restart for it.
+  An uninstall of a nodepack whose folder is a symbolic link removes the link
+  and leaves what it points to, where it moved the link to the trash and every
+  start failed to delete it; the start deletes a put-off link the same way.
+  When the start cannot rewrite `install-scripts.txt`, it logs why, leaves the
+  file as it was and goes on, and does not restart for it, since a restart
+  would carry out the same list again.
+
 - **Update All** of the legacy UI shows its result in a dialog of its own. The
   result was written into the error box of ComfyUI: red text, with the
   Restart button in the middle of a sentence. The stylesheet of ComfyUI takes
@@ -83,6 +315,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The log says why a fetch of ComfyUI failed. `Failed to fetch ComfyUI`, which
+  the list of its versions logs, gave no reason.
+
+- The start writes out what it printed before it restarts ComfyUI. With
+  `PYTHONUNBUFFERED=1`, the lines that what the start ran wrote to stderr,
+  such as the reason a snapshot restore or a scheduled action failed, were lost
+  at the restart.
+
+- The first disable of a git clone on Windows, when `custom_nodes\.disabled`
+  did not exist yet, left two copies of the nodepack: the move fell back to a
+  copy and a delete, which stopped at git's read-only files. A disable and an
+  enable now move the folder by a rename into a parent that exists, and fail
+  without a copy when they cannot.
+
 - The Restart button of the Manager menu of the legacy UI restarts also when
   an extension translates its label. It restarted ComfyUI only when its label
   read `Restart`. When an extension translated the label, a click asked the
@@ -109,8 +355,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   list had been loaded before the install by URL, an install of the nodepack
   from it cloned the repository a second time. A repository that an earlier
   install by URL cloned into the shorter folder stays there and is still
-  recognised as installed: an install of its URL again is refused with
-  `Already exists:` and that folder, as before.
+  recognised as installed: an install of its URL again is answered as already
+  installed and changes nothing.
 - Uninstall deletes a registry or nightly nodepack on Windows. Uninstalling
   one that is a git clone could not delete the files under
   `.git\objects\pack`, which git makes read-only: the folder was moved to

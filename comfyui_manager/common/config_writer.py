@@ -44,6 +44,8 @@ def write_config_merged(config_path, cached, written_config_keys):
     """Merge changed owned keys onto the latest settings on disk.
 
     Preserve parsed keys and values, not INI comments or formatting."""
+    # a linked config.ini stays a link: the file it points to is the one replaced
+    config_path = os.path.realpath(config_path)
     config = configparser.ConfigParser(strict=False, interpolation=None)
     try:
         loaded = config.read(config_path)

@@ -8,7 +8,7 @@ import {
 	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
 	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
-	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind, refusedMessage
+	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind, refusedMessage, COMFYUI_KEY
 } from  "./common.js";
 
 // Registry titles, names and descriptions are server-escaped; other fields are raw.
@@ -51,6 +51,8 @@ const pageHtml = `
 	<div class="cn-manager-grid"></div>
 	<div class="cn-manager-selection"></div>
 	<div class="cn-manager-message"></div>
+	<div class="cn-manager-reserved"></div>
+	<div class="cn-manager-reserved-unlisted"></div>
 	<div class="cn-manager-footer">
 		<button class="cn-manager-restart cm-ui-button">Restart</button>
 		<button class="cn-manager-stop cm-ui-button">Stop</button>
@@ -70,6 +72,16 @@ const ShowMode = {
 	FAVORITES: "Favorites",
 	IN_WORKFLOW: "In Workflow",
 };
+
+const RESERVED_MESSAGE = "The actions are scheduled. Restart ComfyUI to carry them out, then refresh the browser.";
+
+function reservedLabel(rowItem) {
+	const { kind, version } = rowItem.reserved;
+	if ((kind === "install" || kind === "enable") && version && version !== "unknown" && rowItem.state === "enabled") {
+		return `Switch to ${version} scheduled`;
+	}
+	return `${kind.charAt(0).toUpperCase()}${kind.slice(1)} scheduled`;
+}
 
 export class CustomNodesManager {
 	static instance = null;
@@ -93,7 +105,7 @@ export class CustomNodesManager {
 
 		this.filter = '';
 		this.keywords = '';
-		this.restartMap = {};
+		this.reserved = {};
 
 		this.init();
 
@@ -372,6 +384,11 @@ export class CustomNodesManager {
 			"switch": {
 				label: "Switch Ver",
 				mode: "switch"
+			},
+
+			"cancel": {
+				label: "Cancel",
+				mode: "cancel"
 			}
 		}
 
@@ -383,6 +400,7 @@ export class CustomNodesManager {
 			"not-installed": ["install"],
 			'unknown': ["try-install"],
 			"invalid-installation": ["reinstall"],
+			"scheduled": ["cancel"],
 		}
 
 		if (!installGroups.updatable) {
@@ -463,7 +481,10 @@ export class CustomNodesManager {
 					const btn = this.getButton(e.target);
 					if (btn) {
 						const nodes = this.selectedMap[btn.group];
-						if (nodes) {
+						if (nodes && btn.mode == "cancel") {
+							this.cancelRows(nodes);
+						}
+						else if (nodes) {
 							this.installNodes(nodes, btn);
 						}
 					}
@@ -477,6 +498,14 @@ export class CustomNodesManager {
 					hidePopover();
 				    this.close()
 				    manager_instance.show();
+				}
+			},
+
+			".cn-manager-reserved-unlisted": {
+				click: (e) => {
+					if (e.target.getAttribute("mode") == "cancel") {
+						this.cancelReservations([[e.target.dataset.key, e.target.dataset.key]]);
+					}
 				}
 			},
 
@@ -551,13 +580,6 @@ export class CustomNodesManager {
 
 		this.flyover = this.createFlyover(container);
 		
-		let prevViewRowsLength = -1;
-		grid.bind('onUpdated', (e, d) => {
-			const viewRows = grid.viewRows;
-            prevViewRowsLength = viewRows.length;
-            this.showStatus(`${prevViewRowsLength.toLocaleString()} ${prevViewRowsLength == 1 ? "nodepack" : "nodepacks"}`);
-		});
-
 		grid.bind('onSelectChanged', (e, changes) => {
 			this.renderSelected();
 		});
@@ -580,7 +602,10 @@ export class CustomNodesManager {
 				const item = this.grid.getRowItemBy("hash", d.rowItem.hash);
 
 				const { target, label, mode} = btn;
-				if((mode === "install" || mode === "switch" || mode == "enable") && item.originalData.version != 'unknown') {
+				if(mode === "cancel") {
+					this.cancelRows([item.hash]);
+				}
+				else if((mode === "install" || mode === "switch" || mode == "enable") && item.originalData.version != 'unknown') {
 					// install after select version via dialog if item is cnr node
 					this.installNodeWithVersion(d.rowItem, btn, mode == 'enable');
 				} else {
@@ -895,8 +920,9 @@ export class CustomNodesManager {
 			sortable: false,
 			align: 'center',
 			formatter: (action, rowItem, columnItem) => {
-				if (rowItem.restart) {
-					return `<font color="red">Restart Required</span>`;
+				if (rowItem.reserved) {
+					return `<div class="cn-install-buttons"><span class="cn-reserved">${sanitizeHTML(reservedLabel(rowItem))}</span>`
+						+ `<button class="cn-btn-cancel cm-ui-button" group="reserved" mode="cancel">Cancel</button></div>`;
 				}
 				const buttons = this.getActionButtons(action, rowItem);
 				return `<div class="cn-install-buttons">${buttons}</div>`;
@@ -999,13 +1025,24 @@ export class CustomNodesManager {
 			columns: columns
 		});
 
+		this.showRowCount();
 		this.grid.render();
 	}
 
 	updateGrid() {
 		if (this.grid) {
+			this.showRowCount();
 			this.grid.update();
 		}
+	}
+
+	showRowCount() {
+		this.grid.onNextUpdated(() => this.writeRowCount());
+	}
+
+	writeRowCount() {
+		const count = this.grid.viewRows.length;
+		this.showStatus(count === 1 ? "1 nodepack" : `${count.toLocaleString()} nodepacks`);
 	}
 
 	addHighlight(rowItem) {
@@ -1516,8 +1553,8 @@ export class CustomNodesManager {
 		const selectedMap = Object.create(null);
 		selectedList.forEach(item => {
 			let type = item.action;
-			if (item.restart) {
-				type = "Restart Required";
+			if (item.reserved) {
+				type = "scheduled";
 			}
 			if (selectedMap[type]) {
 				selectedMap[type].push(item.hash);
@@ -1818,21 +1855,7 @@ export class CustomNodesManager {
 		if (self.element?.style.display === 'none') return
 
 		if(event.detail.status == 'in_progress' && event.detail.ui_target == 'nodepack_manager') {
-			const hash = event.detail.target;
-
-			if(event.detail.restart_required) {
-				self.restartMap[hash] = true;
-			}
-
-			const item = self.grid.getRowItemBy("hash", hash);
-
-			if (!item) {
-				return;
-			}
-
-			item.restart = self.restartMap[hash];
-			self.grid.updateCell(item, "action");
-			self.grid.setRowSelected(item, false);
+			await self.showReserved();
 		}
 		else if(event.detail.status == 'batch-done' && event.detail.batch_id == self.batch_id) {
 			self.hideStop();
@@ -1865,10 +1888,7 @@ export class CustomNodesManager {
 		this.hideStop();
 		this.install_context = undefined;
 
-		if(context.targets.some(item => item.restart)) {
-			this.showRestart();
-			this.showMessage(`To apply the installed/updated/disabled/enabled nodepack, please restart ComfyUI. And refresh browser.`, "red");
-		}
+		await this.showReserved();
 	}
 
 	async onQueueCompleted(info) {
@@ -1881,7 +1901,7 @@ export class CustomNodesManager {
 			return;
 		}
 
-		const { target, label, mode } = self.install_context.btn;
+		const { target, mode } = self.install_context.btn;
 		target.classList.remove("cn-btn-loading");
 
 		let errorMsg = "";
@@ -1902,20 +1922,29 @@ export class CustomNodesManager {
 			self.grid.updateCell(item, "action");
 		}
 
+		// a task that found the nodepack as it asks canceled what was scheduled for it
+		const canceled = Object.entries(info.canceled ?? {}).map(([hash, kind]) => {
+			const item = self.install_context.targets.find((target) => target.hash == hash);
+			return { name: item ? textOfHTML(item.title) : hash, reason: `Its scheduled ${kind} was canceled.` };
+		});
+
 		if (errorMsg) {
 			self.showError(errorMsg);
-			show_message({ kind: outcomeKind(failures.length, Object.keys(result).length), title: notDoneTitle(mode, failures.length), lists: [{ items: failures }] });
+			show_message({ kind: outcomeKind(failures.length, Object.keys(result).length), title: notDoneTitle(mode, failures.length),
+				lists: [{ items: failures }, ...(canceled.length ? [{ items: canceled }] : [])] });
 		} else {
-			self.showStatus(`${label} ${Object.keys(result).length} nodepack(s) successfully`);
-		}
-
-		if(info.restart_required) {
-			self.showRestart();
-			self.showMessage(`To apply the installed/updated/disabled/enabled nodepack, please restart ComfyUI. And refresh browser.`, "red");
+			const scheduled = Object.values(result).filter((v) => v == 'success');
+			self.showStatus(scheduled.length == 1 ? "1 action scheduled" : `${scheduled.length} actions scheduled`);
+			if (canceled.length) {
+				show_message({ kind: "info", title: canceled.length > 1 ? "Scheduled actions canceled" : "Scheduled action canceled",
+					text: "The nodepack is already as asked.", lists: [{ items: canceled }] });
+			}
 		}
 
 		infoToast(`[ComfyUI-Manager] All nodepack tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		self.install_context = undefined;
+
+		await self.showReserved();
 	}
 
 	// ===========================================================================================
@@ -2281,10 +2310,6 @@ export class CustomNodesManager {
 		for(let k in node_packs) {
 			let nodeItem = node_packs[k];
 
-			if (this.restartMap[nodeItem.hash]) {
-				nodeItem.restart = true;
-			}
-
 			if(nodeItem['update-state'] == "true") {
 				nodeItem.action = 'updatable';
 			}
@@ -2356,7 +2381,8 @@ export class CustomNodesManager {
 		this.renderGrid();
 
 		this.hideLoading();
-		
+
+		await this.showReserved();
 	}
 
 	// ===========================================================================================
@@ -2438,6 +2464,79 @@ export class CustomNodesManager {
 	showRestart() {
 		this.element.querySelector(".cn-manager-restart").style.display = "block";
 		setNeedRestart(true);
+	}
+
+	anyReserved() {
+		return Object.keys(this.reserved).length > 0;
+	}
+
+	reservationKey(item) {
+		return item.version === "unknown" ? item.key : item.key.toLowerCase();
+	}
+
+	async showReserved() {
+		const { data } = await fetchData('/v2/manager/reserved', { cache: "no-store" });
+		if (!data) {
+			return;
+		}
+
+		// a nodepack can be named like a member of every object, such as constructor
+		this.reserved = Object.assign(Object.create(null), data.reserved);
+		for (const item of Object.values(this.custom_nodes ?? {})) {
+			const action = this.reserved[this.reservationKey(item)];
+			if (item.reserved?.kind !== action?.kind || item.reserved?.version !== action?.version) {
+				item.reserved = action;
+				const row = this.grid.getRowItemBy("hash", item.hash);
+				if (row) {
+					row.reserved = action;
+					this.grid.updateCell(row, "action");
+				}
+			}
+		}
+
+		const listed = new Set(Object.values(this.custom_nodes ?? {}).map((item) => this.reservationKey(item)));
+		this.element.querySelector(".cn-manager-reserved-unlisted").innerHTML = Object.entries(this.reserved)
+			.filter(([key]) => key != COMFYUI_KEY && !listed.has(key))
+			.map(([key, action]) => `<div class="cn-selected-buttons"><span>${sanitizeHTML(key)}</span><span class="cn-reserved">${sanitizeHTML(reservedLabel({ reserved: action }))}</span>`
+				+ `<button class="cn-btn-cancel cm-ui-button" mode="cancel" data-key="${sanitizeHTML(key)}">Cancel</button></div>`)
+			.join("");
+
+		const restart = this.anyReserved();
+		if (restart) {
+			this.showRestart();
+		}
+		else {
+			this.element.querySelector(".cn-manager-restart").style.display = "none";
+		}
+		this.element.querySelector(".cn-manager-reserved").textContent = restart ? RESERVED_MESSAGE : "";
+		this.renderSelected();
+	}
+
+	async cancelRows(hashes) {
+		await this.cancelReservations(hashes.map((hash) => {
+			const item = this.grid.getRowItemBy("hash", hash);
+			const key = this.reservationKey(item);
+			return [key, textOfHTML(item.title ?? '') || key];
+		}));
+	}
+
+	async cancelReservations(scheduled) {
+		let canceled = true;
+		for (const [id, title] of scheduled) {
+			const { status, error, detail } = await fetchData('/v2/manager/reserved/cancel', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ id })
+			});
+			if (status != 200 && status != 404) {
+				canceled = false;
+				show_message({ kind: "error", title: "Scheduled action not canceled", lists: [{ items: [{ name: title, reason: detail || error.message }] }] });
+			}
+		}
+		await this.showReserved();
+		if (canceled) {
+			this.writeRowCount();
+		}
 	}
 
 	showStop() {

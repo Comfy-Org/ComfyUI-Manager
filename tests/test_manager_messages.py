@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
-from test_update_all_result import ERROR_COLOR, EXTENSION, JS, REBOOT, ROWS, TOKENS, UPDATED, finish, open_menu, page  # noqa: F401 -- fixture
+from test_update_all_result import CANCEL, ERROR_COLOR, EXTENSION, JS, REBOOT, RESERVED, ROWS, TOKENS, UPDATED, finish, open_menu, page  # noqa: F401 -- fixture
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -82,7 +82,7 @@ def open_custom_nodes_manager(page, packs=PACKS):
 
 
 @pytest.mark.parametrize("install, title, body", [
-    (lambda page: install_by_git_url(page, URL), "Nodepack installed", (GIT_URL, {"url": URL})),
+    (lambda page: install_by_git_url(page, URL), "Install scheduled", (GIT_URL, {"url": URL})),
     (lambda page: install_pip(page, "verify-package"), "Pip packages scheduled", (PIP, {"packages": "verify-package"})),
 ], ids=["git-url", "pip"])
 def test_an_install_that_needs_a_restart_asks_for_it_beside_its_buttons(page, install, title, body):
@@ -111,7 +111,7 @@ def test_restart_of_an_install_on_comfy_desktop_closes_the_message_and_the_menu(
     open_menu(page, electron=True)
     install_by_git_url(page, URL)
 
-    box = message(page, "Nodepack installed")
+    box = message(page, "Install scheduled")
     box.get_by_role("button", name=re.compile("^restart$", re.IGNORECASE)).click()
     page.wait_for_function("window.restarts == 1")
     assert page.evaluate("errors") == []
@@ -120,7 +120,7 @@ def test_restart_of_an_install_on_comfy_desktop_closes_the_message_and_the_menu(
 
 
 @pytest.mark.parametrize("install, typed, title", [
-    (install_by_git_url, "https://example.test/someone/<b>pack</b>\"'", "Nodepack installed"),
+    (install_by_git_url, "https://example.test/someone/<b>pack</b>\"'", "Install scheduled"),
     (install_pip, "<b>pack</b> & \"x\" 'y'", "Invalid package list"),
 ], ids=["git-url", "pip"])
 def test_what_was_typed_shows_apart_as_typed(page, install, typed, title):
@@ -246,7 +246,27 @@ def test_a_failed_install_by_git_url_shows_the_status_of_an_answer_without_a_rea
     box = message(page, "Nodepack not installed")
     assert box.locator(".cm-message-body > p:not(.cm-message-hint)").all_inner_texts() == []
     assert items_of(box) == [[URL, "HTTP 502"]]
-    assert box.locator(".cm-message-hint").inner_text() == CHECK_THE_ADDRESS
+    assert box.locator(".cm-message-hint").count() == 0
+
+
+def test_the_messages_of_an_install_by_git_url_name_the_address_without_its_user_and_password(page):
+    refused = "An address with a user or a password is not installed from the page: let a credential helper of git give the login for its host, or install it with cm-cli."
+    open_menu(page)
+    answer(page, GIT_URL, refused, 400, "text/plain")
+    page.evaluate("""() => {
+        window.shownTexts = [];
+        new MutationObserver(() => {
+            const box = document.querySelector('#cm-message-dialog');
+            if(box) shownTexts.push(box.innerText);
+        }).observe(document.body, {childList: true, subtree: true, characterData: true});
+    }""")
+    install_by_git_url(page, "https://someone:pass-1@example.test/someone/pack")
+
+    box = message(page, "Nodepack not installed")
+    assert items_of(box) == [[URL, refused]]
+    assert requested(page, GIT_URL) == [{"url": "https://someone:pass-1@example.test/someone/pack"}]
+    assert [text for text in page.evaluate("shownTexts") if "pass-1" in text or "someone:" in text] == []
+    assert any("Checking the address before the install is scheduled." in text and URL in text for text in page.evaluate("shownTexts"))
 
 
 @pytest.mark.parametrize("result", ["HTTP Error 404: Not Found", "The terminal log has the reason."], ids=["its-error", "an-error-that-says-nothing"])
@@ -370,6 +390,7 @@ MODEL = {"id": "model-x", "name": "Model X", "type": "checkpoint", "base": "SD1.
 FAILED = {"json": {"failed": ["comfyui-broken"], "reasons": {"comfyui-broken": BY_LEVEL}}}
 CLONE_FAILED = "fatal: could not read Username for 'https://example.test': No such device or address"
 CHECK_THE_ADDRESS = "If git asks for a login, check the address: the repository does not exist or is private."
+ALREADY_THERE = "Already exists: '/ComfyUI/custom_nodes/pack'"
 DOWNLOAD_FAILED = "HTTP Error 404: Not Found"
 
 
@@ -430,6 +451,16 @@ def disable_broken_pack_and_report(result):
     return drive
 
 
+def disable_broken_pack_that_finds_it_disabled_and_cancels(kind):
+    def drive(page):
+        disable_broken_pack(page)
+        batch = last_batch(page)
+        ui_id = batch["disable"][0]["ui_id"]
+        report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": 0,
+                            "nodepack_result": {ui_id: "skip"}, "model_result": {}, "canceled": {ui_id: kind}})
+    return drive
+
+
 def install_model(page):
     answer(page, "/v2/externalmodel/getlist", {"models": [dict(MODEL)]})
     page.get_by_role("button", name="Model Manager", exact=True).click()
@@ -468,24 +499,65 @@ def install_missing(page):
     page.get_by_role("button", name="Install Missing Custom Nodes", exact=True).click()
 
 
+def reserved(actions, last_result=None):
+    return {"reserved": actions, "last_result": last_result or {}, "last_applied_at": "2026-12-10T10:00:00+00:00" if last_result else None}
+
+
+def toggle_menu(page):
+    page.evaluate("window.extension.commands.find((command) => command.id == 'Comfy.Manager.Menu.ToggleVisibility').function()")
+
+
+def cancel_comfyui_update(page):
+    answer(page, RESERVED, reserved({"/comfyui": {"kind": "update-comfyui", "version": None}}))
+    toggle_menu(page)
+    toggle_menu(page)
+    page.get_by_role("button", name="Cancel ComfyUI update", exact=True).click()
+
+
+def cancel_reserved_row(page):
+    answer(page, RESERVED, reserved({"comfyui-broken": {"kind": "update", "version": None}}))
+    click_in_custom_nodes_manager(".cn-manager-grid .cn-btn-cancel")(page)
+
+
+def load_after_a_start_that_failed(page):
+    answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": PACKS})
+    answer(page, RESERVED, reserved({}, {"comfyui-broken": {"kind": "update", "status": "error", "msg": "Not updatable branch: local-work"},
+                                         "/comfyui": {"kind": "update-comfyui", "status": "error", "msg": "ComfyUI has no remote to update from"},
+                                         "pack": {"kind": "install", "status": "error", "msg": CLONE_FAILED, "git_url": True},
+                                         "comfyui-fine": {"kind": "install", "status": "success"}}))
+    page.evaluate("""async () => {
+        document.body.append(Object.assign(document.createElement('div'), {className: 'comfy-menu'}));
+        await window.extension.setup();
+    }""")
+
+
 IMPORT_FAIL_INFO = {"/v2/customnode/import_fail_info": {"json": {"msg": "Traceback (most recent call last):\nImportError: no module named gguf"}}}
 ENABLE = "an extension asks for a disabled nodepack; Confirm"
 REFUSED = {"status": 400, "json": "Invalid target", **PLAIN_TEXT}
 NOT_ALLOWED = ("The security level of the Manager does not allow this action.", "security_level in config.ini")
 MESSAGES = [
-    Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), f"{ENABLE}; while the queue enables it",
-            ask_for(OFF_PACK), "progress", "Enabling nodepack", ("Enabling 'Off Pack'. ComfyUI restarts when it is done.",)),
+    Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), f"{ENABLE}; while the queue schedules the enable",
+            ask_for(OFF_PACK), "progress", "Enabling nodepack", ("Scheduling the enable of 'Off Pack'. ComfyUI restarts to carry it out.",)),
     Message("enable-failed", ("cm-api.js", '{ kind: "error", title: "Nodepack not enabled"'), f"{ENABLE}; the list has no such disabled nodepack",
             ask_for({}), "error", "Nodepack not enabled", ("Off Pack", "No disabled nodepack with this address was found.")),
-    Message("enabled-busy", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), f"{ENABLE}; other work is queued behind it",
-            ask_for(OFF_PACK, remaining=2), "done", "Nodepack enabled",
-            ("'Off Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.", "Restart ComfyUI when they are done.")),
+    Message("enable-scheduled-busy", ("cm-api.js", '{ kind: "done", title: "Enable scheduled"'), f"{ENABLE}; other work is queued behind it",
+            ask_for(OFF_PACK, remaining=2), "done", "Enable scheduled",
+            ("The enable of 'Off Pack' is scheduled. Other tasks are still running, so ComfyUI did not restart.",
+             "Restart ComfyUI when they are done to carry it out.")),
     Message("reboot-refused", ("cm-api.js", "NOT_ALLOWED"), f"{ENABLE}; the server refuses the restart",
             ask_for(OFF_PACK, remaining=1), "warning", "Not allowed", NOT_ALLOWED, answers={REBOOT: {"status": 403}}),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), f"{ENABLE}; the restart is sent",
             ask_for(OFF_PACK, remaining=1), "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",)),
     Message("update-all", ("comfyui-manager.js", '{ kind, title: "Update All"'), "Update All, when the queue ends",
-            update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
+            update_all, "done", "Update All", ("Update scheduled", "ComfyUI-TechsToolz"), restart=True),
+    Message("comfyui-cancel-failed", ("comfyui-manager.js", '{ kind: "error", title: "Scheduled action not canceled"'),
+            "Cancel ComfyUI update, refused by the server", cancel_comfyui_update, "error", "Scheduled action not canceled",
+            ("ComfyUI", "refused"), answers={CANCEL: {"status": 403, "json": "refused", **PLAIN_TEXT}}),
+    Message("scheduled-failed-at-start", ("common.js", "{ kind: unreadable ? \"error\" : outcomeKind(failed.length, Object.keys(data.last_result).length)"),
+            "the first page after a start at which reserved actions failed", load_after_a_start_that_failed, "warning", "Scheduled actions failed",
+            ("These failed when ComfyUI last started.", "Broken Pack", "The scheduled update failed: Not updatable branch: local-work",
+             "ComfyUI", "The scheduled update failed: ComfyUI has no remote to update from", "pack", "The scheduled install failed: " + CLONE_FAILED,
+             CHECK_THE_ADDRESS), unsaid=("comfyui-broken",)),
     Message("pip-invalid", ("common.js", '{ kind: "error", title: "Invalid package list"'), "Install PIP packages with an & in the list",
             lambda page: install_pip(page, "a & b"), "error", "Invalid package list", ("A package list cannot contain '&'.", "a & b")),
     Message("pip-refused", ("common.js", "await flagRefusal(res, 'allow_pip_install')"), "Install PIP packages, refused by its own setting",
@@ -500,17 +572,24 @@ MESSAGES = [
             answers={PIP: {"status": 400, "json": "the packages are not valid", **PLAIN_TEXT}}),
     Message("git-url-invalid", ("common.js", '{ kind: "error", title: "Invalid Git URL"'), "Install via Git URL with an address that is not one",
             lambda page: install_by_git_url(page, "not an address"), "error", "Invalid Git URL", ("Enter the address of a Git repository", "not an address")),
-    Message("git-url-wait", ("common.js", '{ kind: "progress", title: "Installing nodepack"'), "Install via Git URL, while the server works",
-            lambda page: install_by_git_url(page, URL), "progress", "Installing nodepack", ("Cloning the repository.", URL)),
+    Message("git-url-wait", ("common.js", '{ kind: "progress", title: "Scheduling install"'), "Install via Git URL, while the server checks it",
+            lambda page: install_by_git_url(page, URL), "progress", "Scheduling install", ("Checking the address before the install is scheduled.", URL)),
     Message("git-url-refused", ("common.js", "await flagRefusal(res, 'allow_git_url_install')"), "Install via Git URL, refused by its own setting",
             lambda page: install_by_git_url(page, URL), "warning", "Install via Git URL is turned off", ("allow_git_url_install = true",),
             answers={GIT_URL: {"status": 403, "json": {"reason": "allow_git_url_install"}}}),
-    Message("git-url-installed", ("common.js", '{ kind: "done", title: "Nodepack installed"'), "Install via Git URL, installed",
-            lambda page: install_by_git_url(page, URL), "done", "Nodepack installed", ("The nodepack was installed from its Git URL.", URL), restart=True),
-    Message("git-url-failed", ("common.js", '{ kind: "error", title: "Nodepack not installed"'), "Install via Git URL, failed",
-            lambda page: install_by_git_url(page, URL), "error", "Nodepack not installed", (URL, CLONE_FAILED, CHECK_THE_ADDRESS),
-            unsaid=("terminal log", "Install(git-clone)"), answers={GIT_URL: {"status": 400, "json": CLONE_FAILED, **PLAIN_TEXT}}),
-    Message("git-url-already", ("common.js", '{ kind: "info", title: "Nodepack already installed"'), "Install via Git URL of a nodepack that is installed",
+    Message("git-url-scheduled", ("common.js", '{ kind: "done", title: "Install scheduled"'), "Install via Git URL, scheduled",
+            lambda page: install_by_git_url(page, URL), "done", "Install scheduled",
+            ("The nodepack is installed from its Git URL when ComfyUI starts again.", URL), restart=True,
+            answers={GIT_URL: {"json": {"changed": True, "scheduled": "install"}}}),
+    Message("git-url-failed", ("common.js", '{ kind: "error", title: "Nodepack not installed"'), "Install via Git URL, refused by its check",
+            lambda page: install_by_git_url(page, URL), "error", "Nodepack not installed", (URL, ALREADY_THERE),
+            unsaid=("terminal log", CHECK_THE_ADDRESS), answers={GIT_URL: {"status": 400, "json": ALREADY_THERE, **PLAIN_TEXT}}),
+    Message("git-url-canceled", ("common.js", '{ kind: "info", title: "Nodepack already installed", text: `The nodepack is already installed. Its'),
+            "Install via Git URL of a nodepack that is installed and whose uninstall is scheduled",
+            lambda page: install_by_git_url(page, URL), "info", "Nodepack already installed",
+            ("The nodepack is already installed. Its scheduled uninstall was canceled.", URL), unsaid=("Restart",),
+            answers={GIT_URL: {"json": {"changed": True, "canceled": "uninstall"}}}),
+    Message("git-url-already", ("common.js", '{ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so'), "Install via Git URL of a nodepack that is installed",
             lambda page: install_by_git_url(page, URL), "info", "Nodepack already installed",
             ("The nodepack is already installed, so nothing was changed.", URL), unsaid=("Restart",), answers={GIT_URL: {"json": {"changed": False}}}),
     Message("import-fail-unrecorded", ("custom-nodes-manager.js", "{ kind: \"error\", title: \"Import failed\", text: `'${name}' failed to load when ComfyUI started. No"),
@@ -540,6 +619,12 @@ MESSAGES = [
             unsaid=("terminal log",), answers={BATCH: FAILED}),
     Message("task-failed", ("custom-nodes-manager.js", "{ kind: outcomeKind(failures.length"), "an action on rows; a task of the queue fails",
             disable_broken_pack_and_report("the folder is in use"), "error", "Nodepack not disabled", ("Broken Pack", "the folder is in use")),
+    Message("task-canceled", ("custom-nodes-manager.js", '{ kind: "info", title: canceled.length > 1'),
+            "an action on rows; a task finds the nodepack as it asks and cancels what was scheduled for it",
+            disable_broken_pack_that_finds_it_disabled_and_cancels("uninstall"), "info", "Scheduled action canceled",
+            ("The nodepack is already as asked.", "Broken Pack", "Its scheduled uninstall was canceled.")),
+    Message("cancel-failed", ("custom-nodes-manager.js", '{ kind: "error", title: "Scheduled action not canceled"'), "Cancel of a reserved row, refused by the server",
+            cancel_reserved_row, "error", "Scheduled action not canceled", ("Broken Pack", "refused"), answers={CANCEL: {"status": 403, "json": "refused", **PLAIN_TEXT}}),
     Message("missing-ids", ("custom-nodes-manager.js", '{ kind: "warning", title: "Nodepacks not found"'), "Install Missing Custom Nodes, ids the registry does not have",
             install_missing, "warning", "Nodepacks not found",
             ("The workflow uses nodepacks that ComfyRegistry does not list.", "pack-one", "The cache may be outdated")),

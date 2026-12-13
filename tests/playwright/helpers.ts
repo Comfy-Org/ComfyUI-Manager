@@ -198,12 +198,23 @@ export function makePack(id: string, overrides: Record<string, unknown> = {}) {
  *  SERVER-ESCAPED fields it delivers input the live server currently cannot,
  *  so such a fixture must be pre-transformed with `serverSanitizeTag` below —
  *  otherwise the row asserts against a wire form that does not exist. */
-export async function routeNodeList(page: Page, packs: Record<string, unknown>) {
+export async function routeNodeListWithNoReservations(page: Page, packs: Record<string, unknown>) {
   await page.route('**/customnode/getlist**', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({ channel: 'default', node_packs: packs }),
+    });
+  });
+  await routeReserved(page);
+}
+
+export async function routeReserved(page: Page) {
+  await page.route('**/v2/manager/reserved', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ reserved: {}, last_result: {}, last_applied_at: null }),
     });
   });
 }
