@@ -1300,8 +1300,11 @@ async def remove_snapshot(request):
             os.remove(path)
 
         return web.Response(status=200)
-    except Exception:
-        return web.Response(status=400)
+    except KeyError:
+        return web.Response(status=400, text="Missing 'target' query parameter")
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to remove the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 @routes.post("/v2/snapshot/restore")
@@ -1333,9 +1336,12 @@ async def restore_snapshot(request):
             return web.Response(status=200)
 
         logging.error(f"Snapshot file not found: `{path}`")
-        return web.Response(status=400)
-    except Exception:
-        return web.Response(status=400)
+        return web.Response(status=400, text="Snapshot file not found")
+    except KeyError:
+        return web.Response(status=400, text="Missing 'target' query parameter")
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to restore the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 @routes.get("/v2/snapshot/get_current")
@@ -1354,8 +1360,9 @@ async def save_snapshot(request):
     try:
         await core.save_snapshot_with_postfix('snapshot')
         return web.Response(status=200)
-    except Exception:
-        return web.Response(status=400)
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to save the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 def unzip_install(files):

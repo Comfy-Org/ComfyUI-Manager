@@ -111,6 +111,12 @@ class JsSource:
         """Lift an `export function`/`export const` declaration, minus `export`."""
         return slice_braced(self.text(filename), marker).replace("export ", "", 1)
 
+    def lift_failure_of(self) -> str:
+        """Lift failureOf and failureReason of common.js with the refusals they name."""
+        return "\n".join(self.lift_declaration("common.js", marker) for marker in (
+            "function flagRefusal(feature, flag)", "const REFUSED_BY = ",
+            "async function failureOf(res)", "export async function failureReason(res)"))
+
     def lift_formatter(self, filename: str, anchor: str) -> str:
         """Lift the `formatter: ...` at `anchor` as a bare function expression."""
         block = slice_braced(self.text(filename), anchor)
