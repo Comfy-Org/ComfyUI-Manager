@@ -208,10 +208,25 @@ export function outcomeKind(failed, total) {
 	return failed == 0 ? "done" : failed < total ? "warning" : "error";
 }
 
+export function refusalReason(refusal = {}) {
+	return Object.hasOwn(REFUSED_BY, refusal.reason) ? REFUSED_BY[refusal.reason].reason : refusal.text || "The terminal log has the reason.";
+}
+
+export function refusedMessage(title, refused, total) {
+	const failed = refused.filter(({ refusal = {} }) => REFUSED_BY[refusal.reason]?.kind != "warning");
+	return {
+		kind: refused.length == total && failed.length > 0 ? "error" : "warning",
+		title,
+		text: `The queue refused ${refused.length > 1 ? "them" : "it"}.`,
+		lists: [{ items: refused.map(({ name, refusal }) => ({ name, reason: refusalReason(refusal) })) }]
+	};
+}
+
 function flagRefusal(feature, flag) {
 	return {
 		kind: "warning",
 		title: `${feature} is turned off`,
+		reason: `${feature} is turned off.`,
 		text: "It needs both of these:",
 		lists: [{ kind: "info", items: [
 			{ name: `${flag} = true`, reason: "in config.ini of the Manager, in the [default] section" },
@@ -379,10 +394,16 @@ export async function install_via_git_url(url) {
 	}
 
 	if(res.status == 200) {
-		show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+		if((await res.json().catch(() => null))?.changed === false) {
+			show_message({ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so nothing was changed.", detail: url });
+		}
+		else {
+			show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+		}
 	}
 	else {
-		show_message({ kind: "error", title: "Nodepack not installed", text: "The terminal log has the reason.", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }] });
+		show_message({ kind: "error", title: "Nodepack not installed", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }],
+			hint: "If git asks for a login, check the address: the repository does not exist or is private." });
 	}
 }
 
@@ -518,23 +539,17 @@ export async function fetchData(route, options) {
 	if (!res) {
 		return {
 			status: 400,
-			error: new Error("Unknown Error")
-		}
-	}
-
-	const { status, statusText } = res;
-	if (err) {
-		return {
-			status,
 			error: err
 		}
 	}
 
+	const { status } = res;
 	if (status !== 200) {
+		const reason = await failureReason(res);
 		return {
 			status,
-			error: new Error(statusText || "Unknown Error"),
-			detail: await res.text().catch(() => "")
+			error: new Error(reason),
+			detail: reason
 		}
 	}
 

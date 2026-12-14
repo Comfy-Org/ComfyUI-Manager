@@ -1,7 +1,8 @@
 """The legacy server answers a failed ComfyUI version request, and a batch queues a ComfyUI update.
 
 Each case runs the real handlers of `legacy/manager_server.py`; what they call
-in `core` is replaced, so nothing is fetched, switched or updated.
+in `core` is replaced, and ComfyUI is a clone without a remote, so nothing is
+fetched, switched or updated.
 """
 import ast
 import asyncio
@@ -12,6 +13,7 @@ import sys
 import threading
 from types import SimpleNamespace
 
+import git
 import pytest
 from aiohttp import web
 
@@ -36,14 +38,15 @@ def fail(*args):
     raise RuntimeError("not a git repository")
 
 
-def server(policy="stable-comfyui", **core):
+def server(policy="stable-comfyui", comfy_path=None, **core):
     """The handlers under test and the list they queue to."""
     defined = {node.name for node in ast.parse(SERVER.read_text(encoding="utf-8")).body
                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     queued = []
     route = lambda path: lambda handler: handler  # noqa: E731
     handlers = load_functions(SERVER, NAMES & defined, {
-        "web": web, "logging": logging, "json": json, "sys": sys,
+        "web": web, "logging": logging, "json": json, "sys": sys, "git": git,
+        "context": SimpleNamespace(comfy_path=comfy_path),
         "routes": SimpleNamespace(get=route, post=route),
         "core": SimpleNamespace(get_config=lambda: {"update_policy": policy}, **core),
         "manager_security": manager_security(),
@@ -66,14 +69,21 @@ def answer(handler, *args):
     return response.status, response.text
 
 
-def test_version_list_that_cannot_be_read_is_answered_with_400(caplog):
-    handlers, _ = server(get_comfyui_versions=fail)
+def versions(comfyui, get_comfyui_versions):
+    git.Repo.init(comfyui)
+    handlers, _ = server(comfy_path=str(comfyui), get_comfyui_versions=get_comfyui_versions,
+                         get_remote_name=lambda repo: None, failure_reason=str)
+    return handlers
+
+
+def test_version_list_that_cannot_be_read_is_answered_with_400(caplog, tmp_path):
+    handlers = versions(tmp_path, fail)
     assert answer(handlers["comfyui_versions"], request()) == (400, None)
     assert "ComfyUI update fail: not a git repository" in caplog.text
 
 
-def test_version_list_is_answered_with_the_versions():
-    handlers, _ = server(get_comfyui_versions=lambda: (["nightly", "v0.3.1"], "v0.3.1", "v0.3.1"))
+def test_version_list_is_answered_with_the_versions(tmp_path):
+    handlers = versions(tmp_path, lambda repo: (["nightly", "v0.3.1"], "v0.3.1", "v0.3.1"))
     assert answer(handlers["comfyui_versions"], request()) == (
         200, '{"versions": ["nightly", "v0.3.1"], "current": "v0.3.1"}')
 
@@ -95,7 +105,7 @@ def test_version_switch_is_passed_on_and_answered_with_200():
 def test_batch_queues_the_comfyui_update_of_the_policy(policy, update):
     handlers, queued = server(policy)
     batch = {"batch_id": "b", "update_comfyui": True}
-    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": []}')
+    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": [], "reasons": {}}')
     assert queued == [update]
 
 
@@ -103,7 +113,7 @@ def test_batch_queues_the_comfyui_update_of_the_policy(policy, update):
                          ids=["no update_comfyui", "update_comfyui false"])
 def test_batch_that_asks_for_no_comfyui_update_queues_none(batch):
     handlers, queued = server()
-    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": []}')
+    assert answer(handlers["queue_batch"], request(batch)) == (200, '{"failed": [], "reasons": {}}')
     assert queued == []
 
 

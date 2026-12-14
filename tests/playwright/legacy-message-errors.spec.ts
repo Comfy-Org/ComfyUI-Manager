@@ -77,7 +77,8 @@ for (const kind of ['nodes', 'models']) {
         const { api } = await import('/scripts/api.js');
         api.dispatchEvent(new CustomEvent('cm-queue-status', { detail: { status: 'all-done' } }));
       });
-      await route.fulfill({ json: { failed: [items[0].id, XSS_PAYLOAD] } });
+      await route.fulfill({ json: { failed: [items[0].id, XSS_PAYLOAD],
+        reasons: { [items[0].id]: { reason: 'security_level' }, [XSS_PAYLOAD]: { text: 'Invalid installation request' } } } });
     });
     await openManagerMenu(page);
     await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));
@@ -89,12 +90,10 @@ for (const kind of ['nodes', 'models']) {
     await expect(message).toContainText('[FAIL] Pack & Friends ' + XSS_PAYLOAD);
     await expect(message).toContainText('[FAIL] ' + XSS_PAYLOAD);
     expect(await message.locator('img').count()).toBe(0);
-    const dialog = await page.evaluate(() => {
-      const element = document.getElementById('cm-message-dialog');
-      return { items: [...element.querySelectorAll('li')].map(item => item.textContent), images: element.querySelectorAll('img').length };
-    });
-    expect(dialog.items).toEqual(['Pack & Friends ' + XSS_PAYLOAD, XSS_PAYLOAD]);
-    expect(dialog.images).toBe(0);
+    const dialog = page.locator('#cm-message-dialog');
+    expect(await dialog.locator('li').evaluateAll(items => items.map(item => (item as HTMLElement).innerText.split('\n'))))
+      .toEqual([['Pack & Friends ' + XSS_PAYLOAD, 'The security level of the Manager does not allow this action.'], [XSS_PAYLOAD, 'Invalid installation request']]);
+    expect(await dialog.locator('img').count()).toBe(0);
     await expect(page.locator(`.${prefix}-manager-stop`)).toBeHidden();
     await expect(page.locator(`.${prefix}-btn-loading`)).toHaveCount(0);
     if (kind === 'models') {
@@ -105,6 +104,48 @@ for (const kind of ['nodes', 'models']) {
       const manager = module[exported].instance;
       return manager.install_contexts ? manager.install_contexts.size > 0 : !!manager.install_context;
     }, { file, exported })).toBe(false);
+    expect(await page.evaluate(() => (window as any).__xss_fired)).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
+
+  test(`${kind}: the reason the server gives for each rejected item shows as text`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto('/');
+    await waitForComfyUI(page);
+    if (kind === 'nodes') {
+      await routeNodeList(page, {
+        first: makePack('first', { version: 'unknown' }),
+        second: makePack('second', { version: 'unknown' }),
+      });
+    } else {
+      await routeModelList(page, [makeModel('first'), makeModel('second')]);
+    }
+    await page.route('**/v2/manager/queue/batch', async route => {
+      const batch = route.request().postDataJSON();
+      const [first, second] = batch[kind === 'nodes' ? 'install' : 'install_model'];
+      await route.fulfill({ json: { failed: [first.id, second.id],
+        reasons: { [first.id]: { reason: 'security_level' }, [second.id]: { text: XSS_PAYLOAD } } } });
+    });
+    await openManagerMenu(page);
+    await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));
+    await page.evaluate(async ({ file, exported, kind, prefix }) => {
+      const module = await import(`/extensions/comfyui-manager-legacy/${file}.js`);
+      const manager = module[exported].instance;
+      const button = manager.element.querySelector(`.${prefix}-btn-install`);
+      if (kind === 'nodes') {
+        await manager.installNodes(Object.values(manager.custom_nodes).map((item: any) => item.hash),
+          { target: button, label: 'Install', mode: 'install' });
+      } else {
+        await manager.installModels(manager.modelList, button);
+      }
+    }, { file, exported, kind, prefix });
+    const dialog = page.locator('#cm-message-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveClass(/cm-message-error/);
+    expect(await dialog.locator('li').evaluateAll(items => items.map(item => (item as HTMLElement).innerText.split('\n'))))
+      .toEqual([['first', 'The security level of the Manager does not allow this action.'], ['second', XSS_PAYLOAD]]);
+    expect(await dialog.locator('img').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__xss_fired)).toBeUndefined();
     expect(errors).toEqual([]);
   });
@@ -129,7 +170,9 @@ for (const kind of ['nodes', 'models']) {
         completion = { status: 'batch-done', batch_id: batch.batch_id,
           nodepack_result: kind === 'nodes' ? result : {}, model_result: kind === 'models' ? result : {},
           done_count: items.length - rejectedCount, total_count: items.length - rejectedCount };
-        await route.fulfill({ json: { failed: items.slice(0, rejectedCount).map(item => item.id) } });
+        const refused = items.slice(0, rejectedCount);
+        await route.fulfill({ json: { failed: refused.map(item => item.id),
+          reasons: Object.fromEntries(refused.map(item => [item.id, { reason: 'security_level' }])) } });
       });
       await openManagerMenu(page);
       await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));
@@ -145,6 +188,10 @@ for (const kind of ['nodes', 'models']) {
         }
       }, { file, exported, kind, prefix });
       await expect(page.locator(`.${prefix}-manager-stop`)).toBeVisible();
+      if (rejectedCount) {
+        expect(await page.locator('#cm-message-dialog li').evaluateAll(items => items.map(item => (item as HTMLElement).innerText.split('\n'))))
+          .toEqual([['first', 'The security level of the Manager does not allow this action.']]);
+      }
       expect(await page.evaluate(async ({ file, exported }) => {
         const module = await import(`/extensions/comfyui-manager-legacy/${file}.js`);
         const manager = module[exported].instance;
@@ -524,7 +571,7 @@ test('nodes: lookup errors and missing row IDs remain literal text', async ({ pa
     const saved = api.fetchApi;
     const previousManager = common.manager_instance;
     common.setManagerInstance({ datasrc_combo: { value: 'cache' } });
-    api.fetchApi = async () => ({ status: 500, statusText: payload, text: async () => '' });
+    api.fetchApi = async () => ({ status: 500, statusText: payload, headers: new Headers(), text: async () => '' });
     const results = [];
     try {
       for (const invoke of [

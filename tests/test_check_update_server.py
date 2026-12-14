@@ -1,19 +1,24 @@
 import ast
 import asyncio
+import functools
+import http.server
+import importlib.util
 import logging
 import os
 import subprocess
 import sys
 import threading
 import traceback
+import urllib.request
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import huggingface_hub
 import pytest
 
-from legacy_html_testutil import PACKAGE
+from legacy_html_testutil import PACKAGE, load_functions
 from test_invalid_installation import BAR_URL, FOO_URL, NODE_LIST, cannot_delete, core, custom_nodes, pack, registry_api  # noqa: F401 -- fixtures
 
 pytestmark = pytest.mark.parametrize('core', ['legacy'], indirect=True)
@@ -426,16 +431,17 @@ def install(row, name):
     return ('install', (row, f'{name}@unknown', 'default', 'cache', False, None))
 
 
-def reports(reader, monkeypatch, *tasks, **server_names):
+def reports(reader, monkeypatch, *tasks, by_agent=True, **server_names):
     events = []
     scratch = Path(reader.get_default_custom_nodes_path()).parent
-    reader.get_config()['model_download_by_agent'] = True
+    reader.get_config()['model_download_by_agent'] = by_agent
     monkeypatch.setattr(reader, 'update_path', lambda path: 'skipped')
     no_check = threading.Event()
     no_check.set()
     namespace = server({'task_worker', 'TaskBatch'}, core=reader, logging=logging, traceback=traceback, os=os,
                        folder_paths=SimpleNamespace(__file__=str(scratch / 'folder_paths.py')),
-                       get_model_path=lambda data: str(scratch / data['filename']), download_url_with_agent=lambda url, path: False,
+                       get_model_path=lambda data: str(scratch / data['filename']), download_url_with_agent=Mock(side_effect=ConnectionRefusedError(111, 'Connection refused')),
+                       manager_downloader=SimpleNamespace(HF_ENDPOINT=None),
                        manager_util=SimpleNamespace(clear_pip_cache=lambda: None), replaces_cnr_with_nightly=lambda node_id: False,
                        is_allowed_security_level=lambda level: True, update_check_done=no_check, tasks_in_progress=set(),
                        task_worker_lock=threading.Lock(), SECURITY_MESSAGE_MIDDLE_P='',
@@ -467,7 +473,7 @@ def test_an_ended_task_asks_for_a_restart_when_it_succeeded_or_changed_what_is_i
     assert result['ok'] == ['success', True]
     assert result['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
     assert result['gone'][1] is False
-    assert result['a-model'] == ['Model installation error: https://example.invalid/a.safetensors', False]
+    assert result['a-model'] == ['[Errno 111] Connection refused', False]
     assert result['comfyui'] == ['skip', False]
     assert sorted(path.name for path in custom_nodes.iterdir()) == ['zz-ok']
 
@@ -493,7 +499,150 @@ def test_a_failed_install_asks_for_a_restart_when_the_installed_nodepacks_cannot
 
     assert result['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
     assert result['gone'][1] is True
-    assert result['a-model'] == ['Model installation error: https://example.invalid/a.safetensors', False]
+    assert result['a-model'] == ['[Errno 111] Connection refused', False]
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+@pytest.mark.parametrize('filename, writable, reason, left', [
+    ('gone.safetensors', True, 'HTTP Error 404: File not found', []),
+    pytest.param('a.pth', False, "[Errno 13] Permission denied: '<models>/vae_approx'", [], marks=pytest.mark.skipif(
+        os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0), reason='a folder can be written here whatever its mode, as by root or on Windows')),
+    ('a.zip', True, 'File is not a zip file', ['a.zip']),
+], ids=['not-found', 'folder-not-writable', 'not-a-zip'])
+def test_a_model_download_that_fails_ends_with_its_reason(core, custom_nodes, monkeypatch, tmp_path, filename, writable, reason, left):  # noqa: F811
+    downloader = load_functions(PACKAGE / 'common/manager_downloader.py', {'download_url_with_agent'}, {'urllib': urllib, 'os': os})
+    served = tmp_path / 'served'
+    served.mkdir()
+    (served / 'a.pth').write_bytes(b'weights')
+    (served / 'a.zip').write_bytes(b'not an archive')
+    models = tmp_path / 'models'
+    models.mkdir(mode=0o700 if writable else 0o500)
+    host = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(served)))
+    threading.Thread(target=host.serve_forever, daemon=True).start()
+    model = ('install-model', ('a-model', {'name': 'a', 'url': f'http://127.0.0.1:{host.server_port}/{filename}', 'filename': filename}))
+    try:
+        result = ended(core, monkeypatch, model, download_url_with_agent=downloader['download_url_with_agent'],
+                       get_model_path=lambda data: str(models / 'vae_approx' / data['filename']))
+    finally:
+        host.shutdown()
+        models.chmod(0o700)
+
+    assert result['a-model'] == [reason.replace('<models>', str(models)), False]
+    assert sorted(path.name for path in models.glob('vae_approx/*')) == left
+
+
+class Unauthorized(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(401)
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        pass
+
+
+@pytest.mark.parametrize('by_agent, url, login, filename, reason', [
+    (True, 'https://{}@mirror.example.invalid/a.pth', 'someone:made-up-pass', 'a.pth', "nonnumeric port: 'mirror.example.invalid'"),
+    (True, 'https://{}@mirror.example.invalid/a.pth', 'someone:made:up-pass', 'a.pth', "nonnumeric port: 'mirror.example.invalid'"),
+    (True, 'https://{}@mirror.example.invalid/a.pth', 'someone:o', 'a.pth', "nonnumeric port: 'mirror.example.invalid'"),
+    (True, 'https://{}@mirror.example.invalid/a.pth', 'someone:made%2Fup', 'a.pth', "nonnumeric port: 'mirror.example.invalid'"),
+    (False, 'https://huggingface.co/example/models/resolve/main/a.pth', 'someone:made-up-pass', 'a.pth', "nonnumeric port: 'mirror.example.invalid'"),
+    (False, 'example/models', 'someone:made-up-pass', '<huggingface>', None),
+    (True, 'https://{}@mirror.example.invalid/a.pth', 'someone:' + 'made-up-pass' * 300, 'a.pth', "nonnumeric port: 'mirror.example.invalid'"),
+    (True, 'https://[models.example.invalid/a.pth', 'someone:made-up-pass', 'a.pth', 'Invalid IPv6 URL'),
+], ids=['by-the-agent', 'a-password-with-a-colon', 'a-short-password', 'a-quoted-password', 'through-the-hf-endpoint',
+        'a-repository-through-the-hf-endpoint', 'a-long-password', 'an-address-that-is-not-an-address'])
+def test_the_reason_of_a_failed_download_is_its_message_without_the_user_and_the_password_of_its_address(
+        core, custom_nodes, monkeypatch, tmp_path, by_agent, url, login, filename, reason):  # noqa: F811
+    spec = importlib.util.spec_from_file_location('_manager_downloader', PACKAGE / 'common/manager_downloader.py')
+    downloader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(downloader)
+    host = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Unauthorized)
+    threading.Thread(target=host.serve_forever, daemon=True).start()
+    endpoint = f'http://{login}@127.0.0.1:{host.server_port}' if filename == '<huggingface>' else f'https://{login}@mirror.example.invalid'
+    monkeypatch.setattr(downloader, 'aria2', None)
+    monkeypatch.setattr(downloader, 'HF_ENDPOINT', endpoint)
+    monkeypatch.setattr(huggingface_hub.constants, 'ENDPOINT', endpoint)
+    model = ('install-model', ('a-model', {'name': 'a', 'url': url.format(login), 'filename': filename}))
+    try:
+        result = ended(core, monkeypatch, model, by_agent=by_agent, manager_downloader=downloader, download_url=downloader.download_url,
+                       download_url_with_agent=downloader.download_url_with_agent, get_model_dir=lambda data, make: str(tmp_path / 'models'),
+                       get_model_path=lambda data: str(tmp_path / 'models' / data['filename']))
+    finally:
+        host.shutdown()
+
+    said = result['a-model'][0]
+    assert [part for part in login.replace('%2F', '/').split(':') if len(part) > 1 and part in said] == [], said
+    assert said == (reason or said)
+
+
+def a_clone_of_comfyui(tmp_path):
+    origin, comfyui = tmp_path / 'origin', tmp_path / 'ComfyUI'
+    subprocess.run(['git', 'init', '-q', '-b', 'master', str(origin)], check=True)
+    subprocess.run(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'],
+                   cwd=origin, check=True)
+    subprocess.run(['git', 'clone', '-q', str(origin), str(comfyui)], check=True)
+    return comfyui
+
+
+def a_clone_whose_origin_is_gone(tmp_path):
+    comfyui = a_clone_of_comfyui(tmp_path)
+    subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=comfyui, check=True)
+    return comfyui
+
+
+def a_folder(tmp_path):
+    (tmp_path / 'ComfyUI').mkdir()
+    return tmp_path / 'ComfyUI'
+
+
+@pytest.mark.parametrize('stable, comfyui, reason', [
+    (True, a_clone_of_comfyui, 'No version tag of ComfyUI was found'),
+    (True, a_clone_whose_origin_is_gone, "fatal: 'gone' does not appear to be a git repository"),
+    (False, a_clone_whose_origin_is_gone, "fatal: 'gone' does not appear to be a git repository"),
+    (False, a_clone_of_comfyui, 'skip'),
+    (False, a_folder, 'Not a git repository'),
+], ids=['stable-without-a-tag', 'stable-fetch-fails', 'nightly-fetch-fails', 'nightly-up-to-date', 'nightly-not-a-clone'])
+def test_an_update_of_comfyui_that_fails_has_the_reason_as_its_result(core, custom_nodes, tmp_path, monkeypatch, stable, comfyui, reason):  # noqa: F811
+    monkeypatch.setenv('LC_ALL', 'C')
+    comfyui = comfyui(tmp_path)
+    events = []
+    namespace = server({'task_worker', 'TaskBatch'}, core=core, logging=logging, traceback=traceback, os=os,
+                       folder_paths=SimpleNamespace(__file__=str(comfyui / 'folder_paths.py')), tasks_in_progress=set(),
+                       task_worker_lock=threading.Lock(),
+                       PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    namespace['task_batch_queue'] = deque([namespace['TaskBatch'](None, [('update-comfyui', ('comfyui', stable))], None)])
+    asyncio.run(namespace['task_worker']())
+
+    assert next(event for event in events if event['status'] == 'batch-done')['nodepack_result'] == {'comfyui': reason}
+
+
+def test_the_list_of_versions_of_comfyui_is_what_is_local_when_the_fetch_fails(core, custom_nodes, tmp_path, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setenv('LC_ALL', 'C')
+    comfyui = a_clone_whose_origin_is_gone(tmp_path)
+    subprocess.run(['git', 'tag', 'v0.0.1'], cwd=comfyui, check=True)
+    monkeypatch.setattr(core.context, 'comfy_path', str(comfyui))
+    handler = server({'comfyui_versions'}, core=core, git=core.git, context=core.context, logging=logging,
+                     web=SimpleNamespace(json_response=lambda body, status, content_type: body))['comfyui_versions']
+
+    assert asyncio.run(handler(request())) == {'versions': ['nightly', 'v0.0.1'], 'current': 'v0.0.1'}
+    assert "[ComfyUI-Manager] Failed to fetch ComfyUI: fatal: 'gone' does not appear to be a git repository" in caplog.text
+
+
+def test_an_update_of_comfyui_that_fails_without_a_word_has_the_terminal_log_as_its_reason(core, custom_nodes, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(core, 'update_path', Mock(side_effect=TimeoutError()))
+    events = []
+    namespace = server({'task_worker', 'TaskBatch'}, core=core, logging=logging, traceback=traceback, os=os,
+                       folder_paths=SimpleNamespace(__file__=str(tmp_path / 'folder_paths.py')), tasks_in_progress=set(),
+                       task_worker_lock=threading.Lock(),
+                       PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    namespace['task_batch_queue'] = deque([namespace['TaskBatch'](None, [('update-comfyui', ('comfyui', False))], None)])
+    asyncio.run(namespace['task_worker']())
+
+    assert next(event for event in events if event['status'] == 'batch-done')['nodepack_result'] == {'comfyui': 'The terminal log has the reason.'}
 
 
 def test_a_failed_install_that_left_its_clone_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811

@@ -1,7 +1,6 @@
 import os
 from urllib.parse import urlparse
 import urllib
-import sys
 import logging
 import requests
 from huggingface_hub import HfApi
@@ -133,23 +132,18 @@ def remove_failed_download(model_dir: str, filename: str):
 
 
 def download_url_with_agent(url, save_path):
-    try:
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3'}
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3'}
 
-        req = urllib.request.Request(url, headers=headers)
-        response = urllib.request.urlopen(req)
-        data = response.read()
+    req = urllib.request.Request(url, headers=headers)
+    response = urllib.request.urlopen(req)
+    data = response.read()
 
-        if not os.path.exists(os.path.dirname(save_path)):
-            os.makedirs(os.path.dirname(save_path))
+    if not os.path.exists(os.path.dirname(save_path)):
+        os.makedirs(os.path.dirname(save_path))
 
-        with open(save_path, 'wb') as f:
-            f.write(data)
-
-    except Exception as e:
-        print(f"Download error: {url} / {e}", file=sys.stderr)
-        return False
+    with open(save_path, 'wb') as f:
+        f.write(data)
 
     print("Installation was successful.")
     return True
