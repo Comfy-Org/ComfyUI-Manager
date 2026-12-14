@@ -54,6 +54,60 @@ when the registry writes that repository with `.git` or a `/` at the end; when
 several nodepacks name one repository, the page shows the one that a clone of
 the repository is listed as.
 
+### An update of a nodepack whose fetch fails is reported as failed
+
+When the fetch of an update of a nodepack failed, for example because its
+origin could not be reached, the update went on with what an earlier fetch had
+brought. When that was the commit of the nodepack, the update was reported as
+up to date: **Update All** said `You are already up to date.` and
+`cm-cli update` said `Up to date`. When an earlier fetch had brought a newer
+commit, the update made a backup branch, reset the nodepack to that commit,
+ran its install script and was reported as done. Such an update now fails and
+leaves the nodepack and its branches as they are, and no install script runs.
+A nodepack on a detached HEAD is still checked out to its default branch
+before the fetch, as before, and stays on that branch when the fetch fails.
+**Update All** and the **Update** of a row in the Custom Nodes Manager list it
+with `Failed to fetch:`, the path of the nodepack and the message of git,
+without the user and the password of an address. `cm-cli update` prints that
+reason under `ERROR: An error occurred while updating '<name>'.`, and now
+prints the reason of every update that fails. The same holds when the fetch
+fails again after the Manager added the folder to `safe.directory`. An update
+of ComfyUI that cannot fetch already fails with the message of git, as
+**Three failures say why** below describes.
+
+### A stable update of ComfyUI works on a clone without a local `master` branch
+
+A ComfyUI clone whose HEAD is detached at a tag and that has no local
+`master` branch, only `origin/master`, is how the portable build ships. Updating
+ComfyUI there with the `stable` update policy failed with
+`Failed to checkout the 'master' branch`. The stable update no longer checks out
+`master` on its way: it checks out the latest stable tag from where the clone
+is, and compares that tag with the version the clone was at. A clone at an
+older tag whose local `master` was at the latest tag moved to that tag but was
+reported as already up to date, and the requirements of the new version were
+not installed; it is now reported as updated and they are installed. A clone
+already at the latest tag whose local `master` had later commits was reported
+as updated and its requirements were installed again; it is now reported as up
+to date. The log line `Updating ComfyUI: … -> …` names the version the clone
+was at, where it said `nightly`.
+
+### The start reads the installed packages when `pip list` ends with a color reset
+
+On some consoles the output of `pip list` ends with a line that holds only
+the color reset `ESC[0m`. The startup script of the Manager failed on that
+line with `IndexError: list index out of range` when it read the installed
+packages. A line of that output that has no version is now skipped.
+
+### The Manager uses pip when `use_uv` is on and uv is not installed
+
+With `use_uv = True` in `config.ini`, pip in the Python of ComfyUI and no uv,
+neither as a module of that Python nor as a command on the `PATH`, such as a
+new venv that kept the old `config.ini`, the start of ComfyUI stopped the
+startup script of the Manager with `Neither python -m pip nor uv are
+available`, and every pip command of the Manager failed the same way. The
+Manager now warns `` `uv` not available. Falling back to `python -m pip`. ``
+and uses pip.
+
 ### A snapshot that cannot be restored, removed or saved says why
 
 When **Restore** or **Remove** of a snapshot failed, the message gave

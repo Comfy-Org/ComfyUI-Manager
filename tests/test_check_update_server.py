@@ -770,3 +770,57 @@ core.update_path = Mock(side_effect=TimeoutError())
 emit(results(('update-comfyui', ('comfyui', False))))
 ''')
     assert data == {'comfyui': 'The terminal log has the reason.'}
+
+
+
+A_NODEPACK_WHOSE_ORIGIN_IS_GONE = ON_DISK + '''
+os.environ['LC_ALL'] = 'C'
+CLONE
+reload()
+subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=nodes / 'zz-gone', check=True)
+before = core.git_utils.get_commit_hash(str(nodes / 'zz-gone'))
+
+def without_tmp(row):
+    if isinstance(row, dict):
+        return {**row, 'msg': without_tmp(row['msg'])}
+    return row.replace(os.sep, '/').replace(tmp.replace(os.sep, '/'), '<tmp>')
+
+def nothing_moved():
+    return {'same commit': core.git_utils.get_commit_hash(str(nodes / 'zz-gone')) == before,
+            'branches': subprocess.run(['git', 'branch', '--format=%(refname:short)'], cwd=nodes / 'zz-gone', capture_output=True, text=True).stdout.split(),
+            'install scripts': manager.execute_install_script.call_count}
+'''
+
+CLONE_AT_THE_TIP = "subprocess.run(['git', 'clone', '-q', origin('zz-gone'), str(nodes / 'zz-gone')], check=True)"
+GIT_SAYS_THE_ORIGIN_IS_GONE = "Failed to fetch: <tmp>/custom_nodes/zz-gone / fatal: 'gone' does not appear to be a git repository"
+NOTHING_MOVED = {'same commit': True, 'branches': ['main'], 'install scripts': 0}
+
+
+@pytest.mark.parametrize('clone', [CLONE_AT_THE_TIP, "a_clone_one_commit_behind('zz-gone')"],
+                         ids=['last-fetch-at-the-commit', 'last-fetch-ahead-of-the-commit'])
+@pytest.mark.parametrize('kind, row', [
+    ('update', GIT_SAYS_THE_ORIGIN_IS_GONE),
+    ('update-main', {'url': 'https://github.com/example/zz-gone', 'title': 'zz-gone', 'msg': GIT_SAYS_THE_ORIGIN_IS_GONE}),
+], ids=['update-of-a-row', 'update-all'])
+def test_an_update_of_a_nodepack_whose_fetch_fails_has_the_message_of_git_as_its_result(clone, kind, row):
+    data = run(A_NODEPACK_WHOSE_ORIGIN_IS_GONE.replace('CLONE', clone) + f'''
+emit({{'row': without_tmp(ended(({kind!r}, ('row', 'zz-gone', 'unknown')))['row'][0]), **nothing_moved()}})
+''')
+    assert data == {'row': row, **NOTHING_MOVED}
+
+
+def test_an_update_of_a_nodepack_whose_fetch_fails_again_after_safe_directory_has_the_message_of_git_of_the_second_fetch():
+    data = run(A_NODEPACK_WHOSE_ORIGIN_IS_GONE.replace('CLONE', CLONE_AT_THE_TIP) + '''
+import git
+fetch = git.Remote.fetch
+
+def dubious_once(remote, *args, **kwargs):
+    git.Remote.fetch = fetch
+    raise git.GitCommandError(['git', 'fetch'], 128, "fatal: detected dubious ownership in repository at 'zz-gone'")
+
+git.Remote.fetch = dubious_once
+row = without_tmp(ended(('update', ('row', 'zz-gone', 'unknown')))['row'][0])
+safe = subprocess.run(['git', 'config', '--global', '--get-all', 'safe.directory'], capture_output=True, text=True).stdout.splitlines()
+emit({'row': row, 'safe.directory': [without_tmp(path) for path in safe], **nothing_moved()})
+''')
+    assert data == {'row': GIT_SAYS_THE_ORIGIN_IS_GONE, 'safe.directory': ['<tmp>/custom_nodes/zz-gone'], **NOTHING_MOVED}

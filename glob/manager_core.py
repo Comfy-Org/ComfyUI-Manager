@@ -1479,11 +1479,14 @@ class UnifiedManager:
                     subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', safedir_path])
                     try:
                         remote.fetch()
-                    except Exception:
+                    except Exception as e:
                         print("\n[ComfyUI-Manager] Failed to fixing repository setup. Please execute this command on cmd: \n"
                               "-----------------------------------------------------------------------------------------\n"
                               f'git config --global --add safe.directory "{safedir_path}"\n'
                               "-----------------------------------------------------------------------------------------\n")
+                        return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
+                else:
+                    return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
 
             commit_hash = repo.head.commit.hexsha
             if f'{remote_name}/{branch_name}' in repo.refs:
@@ -2868,13 +2871,6 @@ def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefi
 def update_to_stable_comfyui(repo_path):
     repo = git.Repo(repo_path)
     repo.remote(get_remote_name(repo)).fetch()
-    try:
-        repo.git.checkout(repo.heads.master)
-    except:
-        logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
-        for branch in repo.branches:
-            logging.error('\t'+branch.name)
-        raise ValueError("Failed to checkout the 'master' branch")
 
     versions, current_tag, latest_tag = get_comfyui_versions(repo)
 

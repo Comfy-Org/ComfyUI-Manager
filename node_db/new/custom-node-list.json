@@ -1,6 +1,72 @@
 {
     "custom_nodes": [
         {
+            "author": "loopling",
+            "title": "loopling Video (Seedance, HappyWan, MAGI-2)",
+            "id": "loopling-video",
+            "reference": "https://github.com/loopling-ai/comfyui-loopling-video",
+            "files": [
+                "https://github.com/loopling-ai/comfyui-loopling-video"
+            ],
+            "install_type": "git-clone",
+            "description": "Seedance 2.5, Seedance 2.0, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. One key from the environment, no extra packages."
+        },
+        {
+            "author": "JonnyBeerain",
+            "title": "H3 LiteCa Preview",
+            "id": "h3-liteca-preview",
+            "reference": "https://github.com/JonnyBeerain/ComfyUI-H3-LiteCa",
+            "files": [
+                "https://github.com/JonnyBeerain/ComfyUI-H3-LiteCa"
+            ],
+            "install_type": "git-clone",
+            "description": "Preview caching for native MiniMax H3 Ref2VA using LiteCa. Choose 12, 15 or 17 full passes with a 20-step res_multistep workflow."
+        },
+        {
+            "author": "kama0630-cmyk",
+            "title": "FLUX.2 Klein Pro Studio (3-Slot ReferenceLatent, SeedVR2 2K & LED Cockpit)",
+            "id": "flux2-pro-studio",
+            "reference": "https://github.com/kama0630-cmyk/ComfyUI-FLUX2-Pro-Studio",
+            "files": [
+                "https://github.com/kama0630-cmyk/ComfyUI-FLUX2-Pro-Studio"
+            ],
+            "install_type": "git-clone",
+            "description": "All-in-one ComfyUI custom nodes and workflows for FLUX.2 Klein 9B: 1-Click LED Cockpit UI, 3-Slot Bidirectional ReferenceLatent (Face Lock & Outfit Transfer), Seed Variance, DetailDaemon Isolation, 5-part selective SAM detailers, and Unified SeedVR2 3B INT8 1.0x Supersampling / 2K."
+        },
+        {
+            "author": "Xabsurd",
+            "title": "ComfyUI-MOSS-LLLite",
+            "id": "comfyui-moss-lllite",
+            "reference": "https://github.com/Xabsurd/ComfyUI-MOSS-LLLite",
+            "files": [
+                "https://github.com/Xabsurd/ComfyUI-MOSS-LLLite"
+            ],
+            "install_type": "git-clone",
+            "description": "Anima-style independent RGB LLLite Tile ControlNet inference nodes for MOSS-Image in ComfyUI. Zero extra Python dependencies."
+        },
+        {
+            "author": "Xabsurd",
+            "title": "ComfyUI-Krea2-LLLite",
+            "id": "comfyui-krea2-lllite",
+            "reference": "https://github.com/Xabsurd/ComfyUI-Krea2-LLLite",
+            "files": [
+                "https://github.com/Xabsurd/ComfyUI-Krea2-LLLite"
+            ],
+            "install_type": "git-clone",
+            "description": "Independent RGB Tile ControlNet (LLLite) inference nodes and optional VAE Color Guide node for Krea 2 (compatible with both krea2_raw and krea2_turbo). Zero extra Python dependencies."
+        },
+        {
+            "author": "jeankassio",
+            "title": "ComfyUI_MinimaxH3_Style_Selector",
+            "id": "ComfyUI_MinimaxH3_Style_Selector",
+            "reference": "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector",
+            "files": [
+                "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector"
+            ],
+            "install_type": "git-clone",
+            "description": "A visual style prompt selector for MiniMax H3 Image."
+        },
+        {
             "author": "Fablun",
             "title": "Fablun AI Video & Image (H3 Pro Swap)",
             "id": "comfyui-fablun",
