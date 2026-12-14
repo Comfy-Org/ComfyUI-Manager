@@ -214,4 +214,43 @@ def get_url_for_clone(url):
         url = GITHUB_ENDPOINT + url[18:] # url[18:] -> remove `https://github.com`
 
     return url
-    
+
+
+def unwrapped_stderr(error):
+    return error.stderr.strip().removeprefix("stderr: '").removesuffix("'")
+
+
+def common_suffix_length(text, other):
+    count = 0
+    while count < min(len(text), len(other)) and text[-1 - count].lower() == other[-1 - count].lower():
+        count += 1
+    return count
+
+
+def strip_login_before_host(reason, url):
+    authority = re.split('[/?#]', url.partition('://')[2], maxsplit=1)[0]
+    login, _, host = authority.rpartition('@')
+    if not login:
+        return reason
+
+    kept, start = [], 0
+    for at in re.finditer('@(?=' + re.escape(re.sub(r':[0-9]*$', '', host)) + ')', reason, flags=re.IGNORECASE):
+        before = reason[start:at.start()]
+        login_tail = max(common_suffix_length(before, login), common_suffix_length(before, unquote(login)))
+        if login_tail:
+            kept.append(before[:-login_tail])
+            start = at.end()
+    return ''.join(kept) + reason[start:]
+
+
+def failure_reason(error, clone_progress=None, urls=()):
+    git_lines = list(clone_progress.error_lines) if clone_progress else []
+    if isinstance(getattr(error, 'stderr', None), str):
+        git_lines += [line.strip() for line in unwrapped_stderr(error).splitlines() if line.strip()]
+    why_git_failed = next((line for line in git_lines if line.startswith(('fatal:', 'error:'))), None)
+    last_git_line = git_lines[-1] if git_lines else None
+    first_error_line = str(error).strip().split('\n')[0]
+    reason = why_git_failed or last_git_line or first_error_line or "The terminal log has the reason."
+    for url in filter(None, urls):
+        reason = strip_login_before_host(reason, url)
+    return re.sub(r"(https?://)[^\s/]*@", r"\1", reason, flags=re.IGNORECASE)

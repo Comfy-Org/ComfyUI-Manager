@@ -42,6 +42,7 @@ from ..common import cnr_utils
 from ..common import manager_util
 from ..common import manager_security
 from ..common import git_utils
+from ..common.git_utils import failure_reason
 from ..common import workflow_deps
 from ..common import manager_downloader
 from ..common.node_package import InstalledNodePackage, InvalidInstallation, is_link
@@ -1407,11 +1408,14 @@ class UnifiedManager:
                     subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', safedir_path])
                     try:
                         remote.fetch()
-                    except Exception:
+                    except Exception as e:
                         print("\n[ComfyUI-Manager] Failed to fixing repository setup. Please execute this command on cmd: \n"
                               "-----------------------------------------------------------------------------------------\n"
                               f'git config --global --add safe.directory "{safedir_path}"\n'
                               "-----------------------------------------------------------------------------------------\n")
+                        return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
+                else:
+                    return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
 
             commit_hash = repo.head_commit_hexsha
             if repo.has_ref(f'{remote_name}/{branch_name}'):
@@ -2723,6 +2727,8 @@ def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefi
 def update_to_stable_comfyui(repo_path):
     try:
         with open_repo(repo_path) as repo:
+            repo.get_remote(get_remote_name(repo)).fetch()
+
             versions, current_tag, latest_tag = get_comfyui_versions(repo)
 
             if latest_tag is None:
@@ -2783,6 +2789,8 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
                           f'git config --global --add safe.directory "{safedir_path}"\n'
                           f"-----------------------------------------------------------------------------------------\n")
                     return "fail"
+            else:
+                raise
 
         commit_hash = repo.head_commit_hexsha
 
@@ -3633,12 +3641,7 @@ def get_comfyui_versions(repo=None):
     repo = repo or open_repo(context.comfy_path)
 
     try:
-        remote_name = None
-        try:
-            remote_name = get_remote_name(repo)
-            repo.get_remote(remote_name).fetch()
-        except Exception:
-            logging.error("[ComfyUI-Manager] Failed to fetch ComfyUI")
+        remote_name = get_remote_name(repo)
 
         def normalize_describe(tag_name):
             if not tag_name:

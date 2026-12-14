@@ -48,6 +48,7 @@ from ..common import manager_util, manager_security
 from ..common import cm_global
 from ..common import manager_downloader
 from ..common import context
+from ..common.git_compat import open_repo
 
 
 
@@ -1927,7 +1928,12 @@ async def update_comfyui(request):
 @routes.get("/v2/comfyui_manager/comfyui_versions")
 async def comfyui_versions(request):
     try:
-        res, current, latest = core.get_comfyui_versions()
+        with open_repo(context.comfy_path) as repo:
+            try:
+                repo.get_remote(core.get_remote_name(repo)).fetch()
+            except Exception as e:
+                logging.error(f"[ComfyUI-Manager] Failed to fetch ComfyUI: {core.failure_reason(e)}")
+            res, current, latest = core.get_comfyui_versions(repo)
         return web.json_response(
             {"versions": res, "current": current},
             status=200,

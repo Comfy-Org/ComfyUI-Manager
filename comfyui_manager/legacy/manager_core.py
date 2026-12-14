@@ -17,7 +17,7 @@ from datetime import datetime
 import git
 from comfyui_manager.common.timestamp_utils import get_timestamp_for_path, get_backup_branch_name
 from git.remote import RemoteProgress
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 from tqdm.auto import tqdm
 import time
 import yaml
@@ -42,6 +42,7 @@ from ..common import manager_security
 from ..common import git_utils
 from ..common import workflow_deps
 from ..common.git_compat import environment_with_credentials
+from ..common.git_utils import failure_reason
 from ..common import manager_downloader
 from ..common.node_package import InstalledNodePackage, InvalidInstallation, is_link
 from ..common.enums import NetworkMode, SecurityLevel, DBMode
@@ -1363,11 +1364,14 @@ class UnifiedManager:
                     subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', safedir_path])
                     try:
                         remote.fetch()
-                    except Exception:
+                    except Exception as e:
                         print("\n[ComfyUI-Manager] Failed to fixing repository setup. Please execute this command on cmd: \n"
                               "-----------------------------------------------------------------------------------------\n"
                               f'git config --global --add safe.directory "{safedir_path}"\n'
                               "-----------------------------------------------------------------------------------------\n")
+                        return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
+                else:
+                    return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
 
             commit_hash = repo.head.commit.hexsha
             if f'{remote_name}/{branch_name}' in repo.refs:
@@ -2283,46 +2287,6 @@ def is_valid_url(url):
         return True
 
     return False
-
-
-def unwrapped_stderr(error):
-    return error.stderr.strip().removeprefix("stderr: '").removesuffix("'")
-
-
-def common_suffix_length(text, other):
-    count = 0
-    while count < min(len(text), len(other)) and text[-1 - count].lower() == other[-1 - count].lower():
-        count += 1
-    return count
-
-
-def strip_login_before_host(reason, url):
-    authority = re.split('[/?#]', url.partition('://')[2], maxsplit=1)[0]
-    login, _, host = authority.rpartition('@')
-    if not login:
-        return reason
-
-    kept, start = [], 0
-    for at in re.finditer('@(?=' + re.escape(re.sub(r':[0-9]*$', '', host)) + ')', reason, flags=re.IGNORECASE):
-        before = reason[start:at.start()]
-        login_tail = max(common_suffix_length(before, login), common_suffix_length(before, unquote(login)))
-        if login_tail:
-            kept.append(before[:-login_tail])
-            start = at.end()
-    return ''.join(kept) + reason[start:]
-
-
-def failure_reason(error, clone_progress=None, urls=()):
-    git_lines = list(clone_progress.error_lines) if clone_progress else []
-    if isinstance(error, git.GitCommandError):
-        git_lines += [line.strip() for line in unwrapped_stderr(error).splitlines() if line.strip()]
-    why_git_failed = next((line for line in git_lines if line.startswith(('fatal:', 'error:'))), None)
-    last_git_line = git_lines[-1] if git_lines else None
-    first_error_line = str(error).strip().split('\n')[0]
-    reason = why_git_failed or last_git_line or first_error_line or "The terminal log has the reason."
-    for url in filter(None, urls):
-        reason = strip_login_before_host(reason, url)
-    return re.sub(r"(https?://)[^\s/]*@", r"\1", reason, flags=re.IGNORECASE)
 
 
 async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=False):

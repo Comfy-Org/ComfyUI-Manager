@@ -809,3 +809,60 @@ def test_an_install_of_a_nodepack_that_is_already_installed_asks_for_a_restart_a
     subprocess.run(['git', 'clone', '-q', origins('zz-pack'), str(custom_nodes / 'zz-pack')], check=True)
 
     assert ended(core, monkeypatch, install('row', 'zz-pack')) == {'row': ['success', True]}
+
+
+@pytest.fixture
+def a_nodepack_whose_origin_is_gone(core, custom_nodes, origins, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('LC_ALL', 'C')
+
+    def clone(commits_the_last_fetch_is_ahead=0):
+        url = origins('zz-gone', commits=1 + commits_the_last_fetch_is_ahead)
+        subprocess.run(['git', 'clone', '-q', url, str(custom_nodes / 'zz-gone')], check=True)
+        subprocess.run(['git', 'reset', '-q', '--hard', f'HEAD~{commits_the_last_fetch_is_ahead}'], cwd=custom_nodes / 'zz-gone', check=True)
+        (tmp_path / 'origins/zz-gone').rename(tmp_path / 'origins/zz-moved')
+        before = core.git_utils.get_commit_hash(str(custom_nodes / 'zz-gone'))
+
+        def nothing_moved():
+            branches = subprocess.run(['git', 'branch', '--format=%(refname:short)'], cwd=custom_nodes / 'zz-gone',
+                                      capture_output=True, text=True, check=True).stdout.split()
+            return core.git_utils.get_commit_hash(str(custom_nodes / 'zz-gone')) == before and branches == ['main']
+
+        return nothing_moved
+
+    return clone
+
+
+def git_says_the_origin_is_gone(custom_nodes, tmp_path):  # noqa: F811
+    return f"Failed to fetch: {custom_nodes / 'zz-gone'} / fatal: '{(tmp_path / 'origins').as_posix()}/zz-gone' does not appear to be a git repository"
+
+
+@pytest.mark.parametrize('ahead', [0, 1], ids=['last-fetch-at-the-commit', 'last-fetch-ahead-of-the-commit'])
+@pytest.mark.parametrize('kind', ['update', 'update-main'], ids=['update-of-a-row', 'update-all'])
+def test_an_update_of_a_nodepack_whose_fetch_fails_has_the_message_of_git_as_its_result(
+        core, custom_nodes, a_nodepack_whose_origin_is_gone, tmp_path, monkeypatch, ahead, kind):  # noqa: F811
+    nothing_moved = a_nodepack_whose_origin_is_gone(ahead)
+
+    row = ended(core, monkeypatch, (kind, ('row', 'zz-gone', 'unknown')))['row'][0]
+
+    reason = git_says_the_origin_is_gone(custom_nodes, tmp_path)
+    assert row == (reason if kind == 'update' else {'url': 'https://github.com/example/zz-gone', 'title': 'zz-gone', 'msg': reason})
+    assert nothing_moved()
+    assert core.unified_manager.execute_install_script.call_count == 0
+
+
+def test_an_update_of_a_nodepack_whose_fetch_fails_again_after_safe_directory_has_the_message_of_git_of_the_second_fetch(
+        core, custom_nodes, a_nodepack_whose_origin_is_gone, tmp_path, monkeypatch):  # noqa: F811
+    nothing_moved = a_nodepack_whose_origin_is_gone()
+    fetch = core.git.Remote.fetch
+
+    def dubious_once(remote, *args, **kwargs):
+        monkeypatch.setattr(core.git.Remote, 'fetch', fetch)
+        raise core.git.GitCommandError(['git', 'fetch'], 128, "fatal: detected dubious ownership in repository at 'zz-gone'")
+
+    monkeypatch.setattr(core.git.Remote, 'fetch', dubious_once)
+
+    assert ended(core, monkeypatch, ('update', ('row', 'zz-gone', 'unknown'))) == {'row': [git_says_the_origin_is_gone(custom_nodes, tmp_path), True]}
+    assert subprocess.run(['git', 'config', '--global', '--get-all', 'safe.directory'], capture_output=True, text=True).stdout.splitlines() == [
+        (custom_nodes / 'zz-gone').as_posix()]
+    assert nothing_moved()
+    assert core.unified_manager.execute_install_script.call_count == 0

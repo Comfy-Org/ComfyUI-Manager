@@ -405,3 +405,19 @@ def test_update_of_comfyui_whose_fetch_fails_says_why(cm_cli, core, tmp_path, mo
     cm_cli('update_comfyui', git=core.git, comfy_path=str(comfyui))['update_comfyui']()
 
     assert cm_cli.said() == ["Updating ComfyUI has failed: fatal: 'gone' does not appear to be a git repository"]
+
+
+def test_update_of_a_nodepack_whose_fetch_fails_says_why(cm_cli, manager, git_pack, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('LC_ALL', 'C')
+    origin = tmp_path / 'origin'
+    subprocess.run(['git', 'init', '-q', '-b', 'main', str(origin)], check=True)
+    subprocess.run(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'version 1'],
+                   cwd=origin, check=True)
+    subprocess.run(['git', 'clone', '-q', str(origin), git_pack[1]], check=True)
+    subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=git_pack[1], check=True)
+    manager.unknown_active_nodes['git-pack'] = git_pack
+
+    cm_cli('update_node')['update_node']('git-pack', cnt_msg='1/1')
+
+    assert cm_cli.said() == ["ERROR: An error occurred while updating 'git-pack'.",
+                             f"Failed to fetch: {git_pack[1]} / fatal: 'gone' does not appear to be a git repository"]
