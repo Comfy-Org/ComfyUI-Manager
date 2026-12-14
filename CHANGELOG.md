@@ -99,6 +99,13 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The Manager uses pip when `use_uv` is on and uv is not installed. With
+  `use_uv = True` in `config.ini`, pip in the Python of ComfyUI and no uv,
+  neither as a module of that Python nor as a command on the `PATH`, such as
+  a new venv that kept the old `config.ini`, ComfyUI did not start: it stopped
+  in the startup script of the Manager with `Neither python -m pip nor uv are
+  available`. The Manager now warns
+  `uv not available. Falling back to python -m pip.` and uses pip.
 - A snapshot that cannot be restored, removed or saved says why in the
   Snapshot Manager of the legacy UI. When **Restore** or **Remove** failed,
   the message gave `HTTP 400 Bad Request` as the reason. **Save** that failed
