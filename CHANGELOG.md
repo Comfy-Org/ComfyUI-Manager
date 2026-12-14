@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### An update of a nodepack whose fetch fails is reported as failed
+
+When the fetch of an update of a nodepack failed, for example because its
+origin could not be reached, the update went on with what an earlier fetch had
+brought. When that was the commit of the nodepack, the update was reported as
+up to date: **Update All** said `You are already up to date.` and
+`cm-cli update` said `Up to date`. When an earlier fetch had brought a newer
+commit, the update made a backup branch, reset the nodepack to that commit,
+ran its install script and was reported as done. Such an update now fails and
+leaves the nodepack and its branches as they are, and no install script runs.
+A nodepack on a detached HEAD is still checked out to its default branch
+before the fetch, as before, and stays on that branch when the fetch fails.
+**Update All** and the **Update** of a row in the Custom Nodes Manager list it
+with `Failed to fetch:`, the path of the nodepack and the message of git,
+without the user and the password of an address. `cm-cli update` prints that
+reason under `ERROR: An error occurred while updating '<name>'.`, and now
+prints the reason of every update that fails. The same holds when the fetch
+fails again after the Manager added the folder to `safe.directory`. An update
+of ComfyUI that cannot fetch already fails with the message of git, as
+**Three failures say why** below describes.
+
 ### A stable update of ComfyUI works on a clone without a local `master` branch
 
 A ComfyUI clone whose HEAD is detached at a tag and that has no local

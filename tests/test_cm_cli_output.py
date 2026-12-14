@@ -345,3 +345,20 @@ subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=comfyui, chec
 scope, lines = cm_cli('update_comfyui', git=core.git, comfy_path=str(comfyui))
 scope['update_comfyui']()
 ''') == ["Updating ComfyUI has failed: fatal: 'gone' does not appear to be a git repository"]
+
+
+def test_update_of_a_nodepack_whose_fetch_fails_says_why():
+    assert said('''
+os.environ['LC_ALL'] = 'C'
+origin = pathlib.Path(tmp) / 'origin'
+subprocess.run(['git', 'init', '-q', '-b', 'main', str(origin)], check=True)
+subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'version 1'], cwd=origin, check=True)
+subprocess.run(['git', 'clone', '-q', str(origin), GIT_PACK[1]], check=True)
+subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=GIT_PACK[1], check=True)
+manager.unknown_active_nodes['git-pack'] = GIT_PACK
+scope, lines = cm_cli('update_node')
+scope['update_node']('git-pack', cnt_msg='1/1')
+print()
+lines = (lambda said=lines: [line.replace(os.sep, '/').replace(tmp.replace(os.sep, '/'), '<tmp>') for line in said()])
+''') == ["ERROR: An error occurred while updating 'git-pack'.",
+         "Failed to fetch: <tmp>/custom_nodes/git-pack / fatal: 'gone' does not appear to be a git repository"]
