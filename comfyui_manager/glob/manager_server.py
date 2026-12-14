@@ -1425,7 +1425,7 @@ async def get_history(request):
 @routes.get("/v2/customnode/getmappings")
 async def fetch_customnode_mappings(request):
     """
-    provide unified (node -> node pack) mapping list
+    provide unified (node -> nodepack) mapping list
     """
     mode = request.rel_url.query.get("mode", "cache")
 
@@ -2167,7 +2167,7 @@ async def _confirm_try_install(sender, custom_node_url, msg):
         )
     else:
         logging.error(
-            f"[ComfyUI Manager API] Failed to try install - Unknown custom node url '{custom_node_url}'"
+            f"[ComfyUI Manager API] Failed to try install - Unknown nodepack url '{custom_node_url}'"
         )
 
 

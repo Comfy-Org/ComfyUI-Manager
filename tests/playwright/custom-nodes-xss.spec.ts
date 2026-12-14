@@ -637,11 +637,8 @@ test.describe('403 denial text', () => {
     await input.press('Enter');
   }
 
-  /** The denial modal is `app.ui.dialog.element` (`show_message` ->
-   *  `app.ui.dialog.show`, common.js:98). Several `.comfy-modal` nodes exist,
-   *  so filter by the denial copy rather than taking `.first()`. */
   function denialDialog(page: import('@playwright/test').Page) {
-    return page.locator('.comfy-modal').filter({ hasText: /config\.ini/ }).first();
+    return page.locator('#cm-message-dialog').filter({ hasText: /config\.ini/ });
   }
 
   const MALFORMED = [
@@ -654,15 +651,12 @@ test.describe('403 denial text', () => {
   ];
 
   for (const variant of MALFORMED) {
-    test(`403 with ${variant.label} falls back without throwing`, async ({ page }) => {
-      // The client PARSES the 403 body to learn which condition failed, and
+    test(`403 with ${variant.label} says only that it was not allowed`, async ({ page }) => {
       // `res.json()` resolves for far more than an object: `null`, `[]`,
-      // `"str"` and `3` all parse cleanly. `null.reason` would throw inside the
-      // render path, while `[].reason` and `{"reason":42}` yield `undefined`
-      // and would put the literal string "undefined" in front of the user.
-      // `install_denial_message` guards each of those shapes and falls back to
-      // the calling endpoint's own condition; this row is what holds that
-      // guard in place, one variant per malformed shape.
+      // `"str"` and `3` all parse cleanly. A body that names no setting the
+      // page knows is not a refusal the page can explain, so the message is
+      // Not allowed with the HTTP status, as a failure, and never the literal
+      // string "undefined".
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
 
@@ -674,21 +668,14 @@ test.describe('403 denial text', () => {
       await openCustomNodesManager(page);
       await installViaGitUrl(page, 'https://github.com/example/pack');
 
-      const dialog = denialDialog(page);
-      await expect(
-        dialog,
-        `${variant.label}: the denial dialog did not render its fallback text. A 403 whose body cannot be interpreted is STILL a denial and must still be explained.`,
-      ).toBeVisible({ timeout: 10_000 });
+      const dialog = page.locator('#cm-message-dialog.cm-message-error').filter({ hasText: 'Not allowed' });
+      await expect(dialog, `${variant.label}: no Not allowed message`).toBeVisible({ timeout: 10_000 });
 
       const text = (await dialog.textContent()) ?? '';
-      expect(
-        text,
-        `${variant.label}: the rendered denial text contains the literal string "undefined" — a malformed body leaked through the reason lookup. text: ${text.slice(0, 300)}`,
-      ).not.toContain('undefined');
-      expect(
-        errors,
-        `${variant.label}: the 403 handler threw. pageerrors: ${errors.join(' | ')}`,
-      ).toEqual([]);
+      expect(text).toContain('HTTP 403');
+      expect(text).not.toContain('config.ini');
+      expect(text).not.toContain('undefined');
+      expect(errors, `${variant.label}: the 403 handler threw. pageerrors: ${errors.join(' | ')}`).toEqual([]);
     });
   }
 

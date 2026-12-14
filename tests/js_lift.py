@@ -22,6 +22,10 @@ from pathlib import Path
 
 NODE = shutil.which("node")
 
+# textOfHTML of common.js reads HTML with DOMParser, which node has not; the HTML it gets is escaped text
+TEXT_OF_HTML = ("const textOfHTML = (html) => html.replace(/&lt;/g, '<').replace(/&gt;/g, '>')"
+                ".replace(/&quot;/g, '\"').replace(/&#039;/g, \"'\").replace(/&amp;/g, '&');")
+
 
 def _skip_literal(source: str, pos: int) -> int:
     """If a literal or comment starts at pos, return the index just past it.

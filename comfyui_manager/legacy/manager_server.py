@@ -328,7 +328,7 @@ def get_model_dir(data, show_log=False):
                 base_model = resolve_custom_node(data['save_path'])
                 if base_model is None:
                     if show_log:
-                        logging.info(f"[ComfyUI-Manager] The target custom node for model download is not installed: {data['save_path']}")
+                        logging.info(f"[ComfyUI-Manager] The target nodepack for model download is not installed: {data['save_path']}")
                     return None
             else:
                 base_model = os.path.join(models_base, data['save_path'])
@@ -892,7 +892,7 @@ async def get_history(request):
 @routes.get("/v2/customnode/getmappings")
 async def fetch_customnode_mappings(request):
     """
-    provide unified (node -> node pack) mapping list
+    provide unified (node -> nodepack) mapping list
     """
     mode = request.rel_url.query.get("mode", "cache")
 
@@ -1286,7 +1286,7 @@ async def remove_snapshot(request):
         return rejection
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return web.json_response({'reason': 'security_level'}, status=403)
 
     try:
         target = request.rel_url.query["target"]
@@ -1312,7 +1312,7 @@ async def restore_snapshot(request):
         return rejection
     if not is_allowed_security_level('high+'):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.Response(status=403)
+        return web.json_response({'reason': 'security_level'}, status=403)
 
     try:
         target = request.rel_url.query["target"]
@@ -1588,7 +1588,7 @@ async def _queue_node_install(json_data, operation):
         if git_url is not None:
             risky_level = await get_risky_level(git_url, json_data.get('pip', []))
         else:
-            return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
+            return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
 
     if risky_level != 'low' and not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
@@ -1781,7 +1781,7 @@ async def comfyui_switch_version(request):
 
     if not is_allowed_security_level('high+'):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.Response(status=403)
+        return web.json_response({'reason': 'security_level'}, status=403)
 
     try:
         data = await request.json()
@@ -2023,7 +2023,7 @@ def restart(request):
         return rejection
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return web.json_response({'reason': 'security_level'}, status=403)
 
     try:
         sys.stdout.close_log()
@@ -2062,7 +2062,7 @@ async def _confirm_try_install(sender, custom_node_url, msg):
         PromptServer.instance.send_sync("cm-api-try-install-customnode",
                                         {"sender": sender, "target": target, "msg": msg})
     else:
-        logging.error(f"[ComfyUI Manager API] Failed to try install - Unknown custom node url '{custom_node_url}'")
+        logging.error(f"[ComfyUI Manager API] Failed to try install - Unknown nodepack url '{custom_node_url}'")
 
 
 def confirm_try_install(sender, custom_node_url, msg):

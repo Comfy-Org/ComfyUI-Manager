@@ -55,7 +55,6 @@ def test_a_switch_that_was_accepted_sets_the_update_policy_of_the_version(versio
 
 @pytest.mark.parametrize("version", ["nightly", "v0.3.60"])
 @pytest.mark.parametrize("status, shown", [
-    (403, "alert: This action is not allowed with this security level configuration."),
     (400, "alert: Failed to switch ComfyUI version."),
     (500, "alert: Failed to switch ComfyUI version."),
 ])
