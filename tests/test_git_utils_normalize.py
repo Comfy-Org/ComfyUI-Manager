@@ -229,11 +229,17 @@ def test_only_the_row_of_the_nodepack_that_a_clone_is_carries_the_aux_id_of_its_
 CLONES = '''
 clone_stand_in()
 clones = []
-real_clone = core.git.Repo.clone_from
+real_clone, real_helper_process = core.git.Repo.clone_from, core.manager_funcs.run_script
 def clone(url, path, **kwargs):
     clones.append([url, os.path.basename(path)])
     return real_clone(url, path, **kwargs)
+def helper_process(cmd, *args, **kwargs):
+    if '--clone' in cmd:
+        url, path = cmd[cmd.index('--clone') + 2:][:2]
+        clones.append([url, os.path.basename(path)])
+    return real_helper_process(cmd, *args, **kwargs)
 core.git.Repo.clone_from = staticmethod(clone)
+core.manager_funcs.run_script = helper_process
 '''
 
 PASTE = CLONES + '''
