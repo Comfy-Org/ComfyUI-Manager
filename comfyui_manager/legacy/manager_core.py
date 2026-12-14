@@ -2656,13 +2656,6 @@ def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefi
 def update_to_stable_comfyui(repo_path):
     repo = git.Repo(repo_path)
     repo.remote(get_remote_name(repo)).fetch()
-    try:
-        repo.git.checkout(repo.heads.master)
-    except Exception:
-        logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
-        for branch in repo.branches:
-            logging.error('\t'+branch.name)
-        raise ValueError("Failed to checkout the 'master' branch")
 
     versions, current_tag, latest_tag = get_comfyui_versions(repo)
 
