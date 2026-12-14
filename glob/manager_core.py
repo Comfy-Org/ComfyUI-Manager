@@ -2955,11 +2955,13 @@ def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
             dir_name = unknown_node_id(target)
-            # a clone that the Manager knows by the id is installed, in whichever folder
-            if dir_name in unified_manager.unknown_active_nodes:
+            cnr = unified_manager.get_cnr_by_repo(target)
+            # a clone that the Manager knows is installed, in whichever folder: by the id, or as the nightly of its registry nodepack
+            known = [(dir_name, 'unknown')] + ([(cnr['id'], 'nightly')] if cnr else [])
+            if any(unified_manager.is_enabled(*spec) for spec in known):
                 x['installed'] = 'True'
                 return x
-            if dir_name in unified_manager.unknown_inactive_nodes:
+            if any(unified_manager.is_disabled(*spec) for spec in known):
                 x['installed'] = 'Disabled'
                 return x
 
