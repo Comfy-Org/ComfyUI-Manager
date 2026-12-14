@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### Every message of the Manager shows in that dialog
+
+The other messages of the Manager were still written into the error box of
+ComfyUI: red text whether something failed or a nodepack was installed, log
+lines such as `[Installation Errors]`, and the Restart button inside a
+sentence. They now show in the dialog of the result of **Update All**, which
+has the look of a node of Nodes 2.0. The title says what happened, such as
+**Model not installed**, and the icon and its color say whether it failed,
+needs attention, is done or still runs; a failure or a warning also has a ring
+of its color, as a node with an error has. What it happened to is a list of
+rows, each with its reason: the answer of the server, its HTTP status or the
+exception. Text the Manager did not write, such as a traceback, a path or an
+address, is in a block of its own with a **Copy** button; for a traceback its
+last line, the error, shows first. The title and the buttons stay on the
+screen however long the message is, and only the body scrolls. **Restart**
+stands out when a restart is needed, **Close** otherwise.
+
+A failed update of ComfyUI is listed with the nodepacks that were not updated.
+A model whose download failed no longer shows Refresh Required, and the Model
+Manager asks for a refresh only when a model was installed. An import failure
+for which no error was recorded now says so; it showed nothing. When the error
+message cannot be read, the message says so and why. When the Snapshot Manager
+cannot read the list of snapshots, it closes and the message says why; it
+stayed open and empty, and said nothing.
+
+A request that the Manager refuses shows the same in every window. A refusal
+by the security level reads `The security level of the Manager does not allow
+this action.` and needs attention, also for an install, an update, a fix or
+an uninstall of a nodepack, the install of a model and the enable of a
+nodepack that another extension asks for; a ComfyUI too old for the Manager
+is a failure that says `Update ComfyUI to use the Manager.`. Where the server
+gives its own reason for a refusal, such as a channel that is not allowed,
+that reason is shown, and the refusal is a failure; it said the security level
+did not allow it. The queue answers a refusal by the security level with
+`{"error": "security_level"}`, as the other routes do; it answered with a
+text.
+
+The texts of the Manager say nodepack for what is distributed and installed as
+one, and custom node only for a node in it: its messages, the line at the foot
+of its windows, the help of `cm-cli`, the answers of the server and the log
+said node pack or custom node for a nodepack. A count of one says `1 nodepack`.
+The button **Update All Custom Nodes** is **Update All Nodepacks**; the other
+names of the menus and buttons, such as **Custom Nodes Manager**, are as they
+were.
+
 ### Update All shows its result in a dialog of its own
 
 The result of **Update All** was written into the error box of ComfyUI: red
@@ -11,8 +56,7 @@ of an updated nodepack looked like the text around it. The result now has a
 dialog of its own, with the frame of the Manager menu. It says what happened
 to ComfyUI and lists the nodepacks that were updated and the ones that
 failed, each a link to its repository where the result has one, underlined,
-with **Close** and **Restart** below. What failed is in the color of an
-error, and nothing else is.
+with **Close** and **Restart** below.
 
 The result asks for a restart only when ComfyUI or a nodepack was updated. A
 failed update of ComfyUI with nothing updated asked for one. When a nodepack

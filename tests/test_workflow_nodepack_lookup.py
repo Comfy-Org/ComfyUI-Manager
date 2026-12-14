@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
+from test_update_all_result import ROWS, TOKENS
 
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js"))
 EXTENSION = "http://manager.test/extensions/comfyui-manager/"
@@ -50,7 +51,7 @@ SCRIPTS = {
             const {parent, style, ...rest} = props ?? {};
             Object.assign(element.style, style);
             Object.assign(element, rest);
-            element.append(...(children ?? []));
+            element.append(...[children ?? []].flat());
             parent?.append(element);
             return element;
         }
@@ -114,11 +115,11 @@ def open_list(page, mode, packs, nodes, registered, mapped=True):
         manager.show(CustomNodesManager.ShowMode[mode]);
     }""", {"module": EXTENSION + "custom-nodes-manager.js", "mode": mode, "server": server, "nodes": nodes,
            "registered": registered})
-    page.wait_for_function("/^[\\d,]+ custom nodes$/.test(document.querySelector('.cn-manager-status').textContent)")
+    page.wait_for_function("/^[\\d,]+ nodepacks?$/.test(document.querySelector('.cn-manager-status').textContent)")
     return page.evaluate("""() => ({
         rows: [...document.querySelectorAll('.cn-manager-grid .tg-body .cn-pack-name')].map(cell => cell.innerText.trim()),
         status: document.querySelector('.cn-manager-status').textContent,
-        message: document.querySelector('.comfy-modal')?.innerText ?? '',
+        message: document.querySelector('#cm-message-dialog')?.innerText ?? '',
     })""")
 
 
@@ -130,7 +131,7 @@ def workflow_node(cnr_id):
 def test_in_workflow_lists_the_installed_nodepack_of_a_node(page, cnr_id):
     shown = open_list(page, "IN_WORKFLOW", node_packs("enabled"), [workflow_node(cnr_id)], [NODE])
 
-    assert shown == {"rows": [TITLE], "status": "1 custom nodes", "message": ""}
+    assert shown == {"rows": [TITLE], "status": "1 nodepack", "message": ""}
     assert page.errors == []
 
 
@@ -139,7 +140,7 @@ def test_in_workflow_lists_the_installed_nodepack_of_a_node(page, cnr_id):
 def test_missing_lists_the_nodepack_of_an_unknown_node_without_saying_it_is_not_in_the_registry(page, cnr_id, mapped):
     shown = open_list(page, "MISSING", node_packs("not-installed"), [workflow_node(cnr_id)], [], mapped)
 
-    assert shown == {"rows": [TITLE], "status": "1 custom nodes", "message": ""}
+    assert shown == {"rows": [TITLE], "status": "1 nodepack", "message": ""}
     assert page.errors == []
 
 
@@ -150,8 +151,62 @@ def test_missing_says_which_id_of_the_workflow_no_nodepack_has(page, cnr_id):
     shown = open_list(page, "MISSING", node_packs("not-installed"), [node], [])
 
     assert shown["rows"] == []
-    assert "Failed to find the following ComfyRegistry list." in shown["message"]
+    assert "The workflow uses nodepacks that ComfyRegistry does not list." in shown["message"]
     assert str(cnr_id) in shown["message"]
+    assert page.errors == []
+
+
+def open_missing_ids(page, ids):
+    nodes = [{"type": f"NowhereNode{i}", "properties": {"cnr_id": cnr_id, "ver": "1.0.0"}} for i, cnr_id in enumerate(ids)]
+    open_list(page, "MISSING", node_packs("not-installed"), nodes, [])
+    return page.locator(".comfy-modal li, #cm-message-dialog li")
+
+
+def test_the_ids_no_nodepack_has_are_rows_of_their_own(page):
+    page.add_style_tag(content=TOKENS)
+    items = open_missing_ids(page, ["comfyui-nowhere", "comfyui-elsewhere"])
+
+    assert items.evaluate_all(ROWS) == [["rgb(70, 80, 90)", True, True]] * 2
+    assert page.locator("#cm-message-dialog li").count() == 2
+    assert page.errors == []
+
+
+def test_the_ids_no_nodepack_has_show_as_the_workflow_has_them(page):
+    ids = ["comfyui-nowhere", "<b>pack</b> & \"it's\""]
+    items = open_missing_ids(page, ids)
+
+    assert items.all_inner_texts() == ids
+    assert items.locator("b").count() == 0
+    assert page.locator("#cm-message-dialog li").count() == 2
+    assert page.errors == []
+
+
+ERROR_COLOR = "rgb(255, 68, 68)"
+TRACEBACK = 'Traceback (most recent call last):\n  File "pack_x/__init__.py", line 1, in <module>\nRuntimeError: boom'
+
+
+@pytest.mark.parametrize("flag, button, title, heading", [
+    ("import-fail", ".cn-btn-import-failed", "Import failed", "'Pack <b>x</b> & \"y\"' failed to load when ComfyUI started."),
+    ("invalid-installation", ".cn-btn-invalid-installation", "Invalid installation", "Pack <b>x</b> & \"y\""),
+], ids=["import-fail", "invalid-installation"])
+def test_what_a_row_says_of_its_nodepack_is_not_in_the_color_of_an_error_and_its_title_is_text(page, flag, button, title, heading):
+    packs = {"pack-x": {**pack("pack-x", 'Pack &lt;b&gt;x&lt;/b&gt; & "y"', "enabled", "https://github.com/someone/pack-x"), flag: True}}
+    open_list(page, "NORMAL", packs, [], [])
+    page.evaluate("(traceback) => window.server['/customnode/import_fail_info'] = {msg: traceback}", TRACEBACK)
+    page.add_style_tag(content=":root { --error-text: %s; --destructive: %s; }" % (ERROR_COLOR, ERROR_COLOR))
+    page.locator(button).click()
+
+    box = page.locator("#cm-message-dialog").filter(has=page.locator("h2", has_text=title))
+    box.wait_for(timeout=5000)
+    colors = box.evaluate("""box => [box, ...box.querySelectorAll('*')].filter((element) => element.checkVisibility()
+        && [...element.childNodes].some((node) => node.nodeType == 3 && node.textContent.trim()))
+        .map((element) => getComputedStyle(element).color)""")
+    assert ERROR_COLOR not in colors, colors
+    assert heading in box.inner_text().splitlines()
+    assert box.locator("b").count() == 0
+    if flag == "import-fail":
+        assert '  File "pack_x/__init__.py", line 1, in <module>' in box.inner_text().splitlines()
+    assert page.locator("#cm-message-dialog").count() == 1
     assert page.errors == []
 
 

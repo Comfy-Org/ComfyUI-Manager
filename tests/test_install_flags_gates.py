@@ -204,7 +204,7 @@ def _make_sc_install(env):
         # ENTRY gate — UNCHANGED (security_level-governed)
         if not IAS("middle"):
             logging.error(NS["SECURITY_MESSAGE_MIDDLE_OR_BELOW"])
-            return web.Response(status=403, text=_SC_DENY_TEXT)
+            return SEC_403()
         json_data = await request.json()
         risky_level = None
         git_url = None
