@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "10skro",
+            "title": "Basalt Chat (local Basalt LLM engine)",
+            "id": "comfyui-basalt",
+            "reference": "https://github.com/10skro/ComfyUI-Basalt",
+            "files": [
+                "https://github.com/10skro/ComfyUI-Basalt"
+            ],
+            "install_type": "git-clone",
+            "description": "Runs Basalt, a local LLM inference engine, inside ComfyUI: the Windows x64 engine, its server and dependencies are bundled (Git LFS, ~198 MB), so a .basalt model pack dropped into the node's models/ folder appears in the Basalt Chat node after pressing R. Per-model configs, vision detection and memory-shortfall retries are automatic; the engine unloads after each run. No telemetry; chat content never reaches the logs."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
