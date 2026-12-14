@@ -575,9 +575,9 @@ MESSAGES = [
     Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String'),
             "Remove of a snapshot, no answer", in_snapshot_manager("Remove"), "error", "Snapshot not removed",
             (SNAPSHOT, "TypeError: Failed to fetch"), answers={"/v2/snapshot/remove": {"fails": True}}),
-    Message("backup-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, no answer",
-            in_snapshot_manager("Save snapshot"), "error", "Snapshot not saved", ("TypeError: Failed to fetch",),
-            answers={"/v2/snapshot/save": {"fails": True}}),
+    Message("backup-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and the server cannot write it",
+            in_snapshot_manager("Save snapshot"), "error", "Snapshot not saved", ("Permission denied",),
+            answers={"/v2/snapshot/save": {"status": 400, "json": "Permission denied", **PLAIN_TEXT}}),
     Message("snapshot-list-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot list not loaded"'), "the Snapshot Manager opens, and its list cannot be read",
             open_snapshot_manager, "error", "Snapshot list not loaded", ("TypeError: Failed to fetch",), answers={"/v2/snapshot/getlist": {"fails": True}}),
 ]
@@ -828,3 +828,39 @@ def test_a_refusal_without_a_reason_shows_that_the_terminal_log_has_it(page, dri
     box = message(page, title)
     assert items_of(box) == [[name, "The terminal log has the reason."]]
     assert page.locator(".cn-btn-loading, .cmm-btn-loading").count() == 0
+
+
+def test_a_save_that_fails_after_a_refresh_that_failed_says_the_snapshot_is_not_saved(page):
+    open_menu(page)
+    answer(page, "/v2/snapshot/getlist", {"items": [SNAPSHOT]})
+    page.get_by_role("button", name="Snapshot Manager", exact=True).click()
+    remove = page.get_by_role("button", name="Remove", exact=True)
+    remove.wait_for()
+    page.evaluate("window.unreachable = ['/v2/snapshot/remove', '/v2/snapshot/getlist']")
+    remove.click()
+    page.wait_for_function("document.querySelector('#cm-message-dialog h2')?.innerText.trim() == 'Snapshot not removed'")
+    page.evaluate("window.unreachable.push('/v2/snapshot/save')")
+    page.get_by_role("button", name="Save snapshot", exact=True).click()
+
+    page.wait_for_function("document.querySelector('#cm-message-dialog h2')?.innerText.trim() == 'Snapshot not saved'", timeout=5000)
+    assert "Failed to fetch" in page.locator(MESSAGE).locator(".cm-message-body").inner_text()
+
+
+def test_a_save_that_fails_after_a_refresh_that_failed_does_not_leave_the_foot_saying_a_snapshot_was_saved(page):
+    open_menu(page)
+    answer(page, "/v2/snapshot/getlist", {"items": [SNAPSHOT]})
+    page.get_by_role("button", name="Snapshot Manager", exact=True).click()
+    page.get_by_role("button", name="Save snapshot", exact=True).click()
+    foot = page.locator("#custom-download-message")
+    page.wait_for_function("document.querySelector('#custom-download-message')?.innerText.trim() == 'Current snapshot saved.'")
+    page.evaluate("window.unreachable = ['/v2/snapshot/remove', '/v2/snapshot/getlist']")
+    page.get_by_role("button", name="Remove", exact=True).click()
+    message(page, "Snapshot not removed").get_by_role("button", name="Close", exact=True).last.click()
+    page.evaluate("window.unreachable.push('/v2/snapshot/save'); errors.length = 0")
+    page.get_by_role("button", name="Save snapshot", exact=True).click()
+
+    message(page, "Snapshot not saved")
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+    assert foot.count() == 1
+    assert foot.inner_text().strip() == ""
