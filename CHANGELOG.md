@@ -35,7 +35,9 @@ another extension asks for a nodepack through `cm.try-install-custom-node`,
 a clone of its repository is found in whichever folder it is in: the folder
 of the whole repository name, where an install by git URL now clones it, the
 shorter folder of an earlier install by git URL, or the folder of a registry
-nightly.
+nightly. An installed version of the registry is found as well, and a
+nodepack that is enabled is not taken for disabled when a clone of it is
+left in `.disabled`.
 
 An empty `GITHUB_ENDPOINT` is no mirror. It used to make the Manager read a
 URL of any host as one of GitHub, and clone `/owner/repo`. A `GITHUB_ENDPOINT`

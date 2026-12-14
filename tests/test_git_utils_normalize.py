@@ -525,6 +525,57 @@ def test_a_nodepack_that_an_extension_asks_for_is_enabled_when_a_disabled_clone_
     assert _run_child(test_invalid_installation.PRELUDE + TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": "zz.pack", "registry": [], "before": both}) == ["True"]
 
 
+VERSION_FOLDER = "pack(%(folder)r, project_name=%(id)r, tracking=True)\n"
+ZZ_DOT_REGISTERED = [registry_entry("zz-dot", ZZ_DOT)]
+
+
+def test_a_nodepack_that_an_extension_asks_for_is_enabled_when_a_version_of_the_registry_is_and_its_nightly_clone_is_disabled():
+    version = VERSION_FOLDER % {"folder": "zz-dot", "id": "zz-dot"} + "reload()"
+    asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": ".disabled/zz-dot@nightly", "registry": ZZ_DOT_REGISTERED, "before": version}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == ["True"]
+
+
+def test_a_nodepack_that_an_extension_asks_for_is_as_the_manager_lists_it_while_the_registry_is_not_read():
+    # the registry is what tells that a version and a clone are one nodepack: without it the clone is one of its own, and it is disabled
+    version = VERSION_FOLDER % {"folder": "zz-dot", "id": "zz-dot"}
+    asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": ".disabled/zz-dot@nightly", "registry": [], "before": version}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == ["Disabled"]
+
+
+@pytest.mark.parametrize("registry, then", [([], ""), (ZZ_DOT_REGISTERED, "reload()")], ids=["the registry not read", "the registry read"])
+def test_a_version_of_another_registry_nodepack_is_not_the_one_that_an_extension_asks_for(registry, then):
+    other = VERSION_FOLDER % {"folder": "zz-sub", "id": "zz-sub"} + then
+    asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": ".disabled/zz-dot@nightly", "registry": registry, "before": other}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == ["Disabled"]
+
+
+@pytest.mark.parametrize("folder, installed", [("zz-dot", "True"), (".disabled/zz-dot@1_0_1", "Disabled")])
+@pytest.mark.parametrize("registry, then, known", [(ZZ_DOT_REGISTERED, "reload()", True), ([], "", False)], ids=["the registry read", "the registry not read"])
+def test_a_version_of_the_registry_alone_is_the_nodepack_that_an_extension_asks_for_once_the_registry_names_it(folder, installed, registry, then, known):
+    version = VERSION_FOLDER % {"folder": folder, "id": "zz-dot"} + then
+    asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": "https://github.com/zz-owner/zz-other", "folder": "zz-other", "registry": registry, "before": version}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == ([installed] if known else [])
+
+
+def test_a_nodepack_that_an_extension_asks_for_is_enabled_when_a_copy_of_its_name_is_and_a_clone_of_it_is_disabled():
+    asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": ".disabled/zz", "registry": [], "before": "pack('zz.pack')"}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == ["True"]
+
+
+@pytest.mark.parametrize("folder, installed", [("zz.pack", "True"), (".disabled/zz.pack", "Disabled"), ("zz.pack.disabled", "Disabled")])
+@pytest.mark.parametrize("registry, then", [([], ""), (ZZ_DOT_REGISTERED, "reload()")], ids=["a repository alone", "the repository of a registry nodepack"])
+def test_a_copy_without_git_in_the_folder_of_the_name_is_the_nodepack_that_an_extension_asks_for(folder, installed, registry, then):
+    copy = f"pack({folder!r})\n" + then
+    asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": "https://github.com/zz-owner/zz-other", "folder": "zz-other", "registry": registry, "before": copy}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == [installed]
+
+
+def test_a_url_of_another_host_that_ends_with_a_slash_names_no_folder_that_an_extension_asks_for():
+    lab = "https://gitlab.example.invalid/zz-owner/zz-lab/"
+    asked = TRY_INSTALL % {"url": lab, "origin": "https://github.com/zz-owner/zz-other", "folder": ".disabled/zz-other", "registry": [], "before": ""}
+    assert _run_child(test_invalid_installation.PRELUDE + asked) == []
+
+
 @pytest.mark.parametrize("registry", [[], [registry_entry("zz-dot", ZZ_DOT)]], ids=["a repository alone", "the repository of a registry nodepack"])
 def test_a_nodepack_that_an_extension_asks_for_is_not_found_after_its_folder_was_removed_by_hand(registry):
     removed = "reload()\nimport shutil\nshutil.rmtree(nodes / 'zz.pack')"
@@ -590,6 +641,13 @@ asyncio.run(core.restore_snapshot(str(snapshot_path)))
 emit({'clones': clones, 'folders': listing()})
 '''
 PROXIED = "https://proxy.example.invalid/https://github.com/zz-owner/zz-mono"
+
+
+@pytest.mark.parametrize("origin", ["github.com:zz-owner/zz-mono.git", "git@github.com:zz-owner/zz-mono.git", f"{ZZ_MONO}.git"],
+                         ids=["host:path", "user@host:path", "with .git"])
+def test_a_restore_clones_a_url_of_github_at_its_address_however_the_snapshot_writes_it(origin):
+    assert _run_child(test_invalid_installation.PRELUDE + RESTORE_ONLY % {"registry": [], "origin": origin}) == {
+        "clones": [[ZZ_MONO, "zz-mono"]], "folders": ["zz-mono"]}
 
 
 @pytest.mark.parametrize("registry, folder", [([], "zz-mono"), ([ROOT], "zz-root")], ids=["another repository", "the repository of a registry nodepack"])

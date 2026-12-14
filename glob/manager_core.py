@@ -2951,20 +2951,38 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
         return "skipped"
 
 
-def clone_state_of_repository(url):
-    """'True' or 'Disabled' when a folder of custom_nodes is a clone of the repository of the URL, in whichever folder, else None.
+def installed_state_of_repository(url):
+    """'True' or 'Disabled' when a folder of custom_nodes is the nodepack of the repository of the URL, enabled before disabled, else None.
 
-    The folders are read here: an extension can ask before the Manager has read them, and after a folder was removed by hand.
+    The folders are read here, since an extension can ask before the Manager has read them and after one was removed by hand.
+    They are told as the list of the Manager tells them: a clone by its origin, and a version of the registry by the registry
+    nodepack that holds the repository. A folder of the name of the repository counts as well.
     """
     repository = git_utils.normalize_url(url)
+    holder = unified_manager.get_cnr_by_repo(url)
+    name = unknown_node_id(url)
     states = set()
     for custom_nodes_dir in get_custom_nodes_paths():
         disabled_dir = os.path.join(custom_nodes_dir, '.disabled')
+        if name:  # a URL of another host that ends with '/' has no name
+            # the file system reads the name, so a folder that differs in case counts where it does there
+            if os.path.isdir(os.path.join(custom_nodes_dir, name)):
+                states.add('True')
+            if os.path.isdir(os.path.join(disabled_dir, name)) or os.path.isdir(os.path.join(custom_nodes_dir, name + '.disabled')):
+                states.add('Disabled')
+
         for parent in (custom_nodes_dir, disabled_dir):
-            for name in os.listdir(parent) if os.path.isdir(parent) else []:
-                origin = git_utils.git_url(os.path.join(parent, name))
-                if origin is not None and git_utils.normalize_url(origin) == repository:
-                    states.add('Disabled' if parent == disabled_dir or name.endswith('.disabled') else 'True')
+            for folder in os.listdir(parent) if os.path.isdir(parent) else []:
+                path = os.path.join(parent, folder)
+                origin = git_utils.git_url(path)
+                if origin is not None:
+                    found = git_utils.normalize_url(origin) == repository
+                else:
+                    info = cnr_utils.read_cnr_info(path) if holder is not None else None
+                    found = info is not None and info['id'] == holder['id']
+
+                if found:
+                    states.add('Disabled' if parent == disabled_dir or folder.endswith('.disabled') else 'True')
 
     return 'True' if 'True' in states else 'Disabled' if states else None
 
@@ -2972,26 +2990,9 @@ def clone_state_of_repository(url):
 def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
-            state = clone_state_of_repository(target)
+            state = installed_state_of_repository(target)
             if state is not None:
                 x['installed'] = state
-                return x
-
-            # a folder of the name of the repository counts too, such as a copy without .git: a file of the name does not
-            dir_name = unknown_node_id(target)
-            for custom_nodes_dir in get_custom_nodes_paths():
-                dir_path = os.path.join(custom_nodes_dir, dir_name)
-                if os.path.isdir(dir_path):
-                    x['installed'] = 'True'
-                else:
-                    disabled_path1 = os.path.join(custom_nodes_dir, '.disabled', dir_name)
-                    disabled_path2 = dir_path + ".disabled"
-
-                    if os.path.isdir(disabled_path1) or os.path.isdir(disabled_path2):
-                        x['installed'] = 'Disabled'
-                    else:
-                        continue
-
                 return x
 
     return None
@@ -3647,7 +3648,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         # for nightly restore
         _git_info = info.get('git_custom_nodes')
         git_info = {}
-        written = {}  # the url of the snapshot is what is cloned: one of a mirror or a proxy is cloned through it
+        to_clone = {}
 
         # normalize github repo
         for k, v in _git_info.items():
@@ -3674,7 +3675,8 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                 continue
 
             git_info[norm_k] = v
-            written[norm_k] = k
+            # a url of a mirror, of a proxy or of another host is cloned as the snapshot has it, and one of GitHub at its address, however it is written
+            to_clone[norm_k] = k if git_utils.get_url_for_clone(k) == k else norm_k
 
         if git_info is not None:
             todo_disable = []
@@ -3756,7 +3758,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                     # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', written[x], instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', to_clone[x], instant_execution=True, no_deps=False, return_postinstall=True)
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -3846,7 +3848,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
     for repo_url in git_info.keys():
         repo_name = unknown_node_id(repo_url)
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(written[repo_url], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(to_clone[repo_url], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)
