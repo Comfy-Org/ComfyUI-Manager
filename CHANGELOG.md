@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Changed
+
+- **Update All** of the legacy UI shows its result in a dialog of its own. The
+  result was written into the error box of ComfyUI: red text, with the
+  Restart button in the middle of a sentence. The stylesheet of ComfyUI takes
+  the underline of a link and the bullets of a list, so the link of an
+  updated nodepack looked like the text around it. The result now has the
+  frame of the Manager menu. It says what happened to ComfyUI and lists the
+  nodepacks that were updated and the ones that failed, each a link to its
+  repository where the result has one, underlined, with **Close** and
+  **Restart** below. What failed is in the color of an error, and nothing
+  else is.
+
+  The result asks for a restart only when ComfyUI or a nodepack was updated. A
+  failed update of ComfyUI with nothing updated asked for one. When a nodepack
+  failed and ComfyUI was up to date, the result now says that of ComfyUI too.
+  On Comfy Desktop, **Restart** of the result also closes the Manager menu,
+  which raised an error in the page.
+
 ### Fixed
 
 - The Restart button of the Manager menu of the legacy UI restarts also when

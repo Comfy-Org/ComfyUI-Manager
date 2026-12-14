@@ -10,6 +10,12 @@ EXTENSION = "http://manager.test/extensions/comfyui-manager-legacy/"
 
 BATCH = "/v2/manager/queue/batch"
 REBOOT = "/v2/manager/reboot"
+RESULT = "#cm-update-result-dialog"
+# what the stylesheet of ComfyUI does to every link and list of the page (the preflight of Tailwind, in its base layer),
+# and a color of an error as its themes define one
+RESET = ("@layer base { a { color: inherit; text-decoration: inherit; } ol, ul, menu { list-style: none; } }"
+         " :root { --error-text: rgb(255, 68, 68); }")
+ERROR_COLOR = "rgb(255, 68, 68)"
 ANSWERS = {
     "/v2/manager/version": "V4.4.3",
     "/v2/manager/share_option": "all",
@@ -40,13 +46,15 @@ SCRIPTS = {
     """,
     "ui.js": """
         const style = document.createElement('style');
-        style.textContent = '.comfy-modal { display: none; position: fixed; z-index: 100; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 20px; background: #353535; color: #ddd; }';
+        style.textContent = 'RESET .comfy-modal { display: none; position: fixed; z-index: 100; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 20px; background: #353535; color: #ddd; }';
         document.head.append(style);
 
         export function $el(tag, propsOrChildren, children) {
             const [name, ...classes] = tag.split('.');
             const element = document.createElement(name);
-            element.classList.add(...classes);
+            if(classes.length > 0) {
+                element.classList.add(...classes);
+            }
             if(typeof propsOrChildren == 'string') {
                 propsOrChildren = {textContent: propsOrChildren};
             }
@@ -85,7 +93,7 @@ SCRIPTS = {
                 this.element.style.display = 'flex';
             }
         }
-    """,
+    """.replace("RESET", RESET),
 }
 
 UPDATED = {"msg": "success", "title": "ComfyUI-TechsToolz", "url": "https://verify.invalid/packs/ComfyUI-TechsToolz"}
@@ -124,7 +132,8 @@ def page(browser):  # noqa: F811
 def open_menu(page, electron=False):
     page.evaluate("""async ({module, answers, electron}) => {
         if(electron) {
-            window.electronAPI = {restartApp() {}};
+            window.restarts = 0;
+            window.electronAPI = {restartApp() { window.restarts++; }};
         }
         window.requested = [];
         window.answers = answers;
@@ -158,11 +167,14 @@ def finish(page, nodepack_result):
 
 
 def result(page):
-    page.wait_for_function("errors.length > 0 || [...document.querySelectorAll('.comfy-modal')].some((box) => box.checkVisibility())",
-                           timeout=5000)
+    page.wait_for_function("errors.length > 0 || document.querySelector('%s')" % RESULT, timeout=5000)
     assert page.evaluate("errors") == []
-    box = page.locator(".comfy-modal:visible .comfy-modal-content > p")
+    box = page.locator(RESULT)
     return box.inner_text(), box.locator("li").all_inner_texts()
+
+
+def restart_buttons(page):
+    return page.locator(RESULT).get_by_role("button", name="Restart", exact=True)
 
 
 def test_update_all_shows_what_was_updated_and_restarts_comfyui(page):
@@ -177,13 +189,13 @@ def test_update_all_shows_what_was_updated_and_restarts_comfyui(page):
     finish(page, {"comfyui-techstoolz": UPDATED, "comfyui-cyberutils": UP_TO_DATE, "comfyui-manager": FAILED,
                   "comfyui": "success-stable-v0.3.60"})
     text, items = result(page)
-    assert "To apply the updates, you need to RESTART ComfyUI." in text
+    assert "Restart ComfyUI to apply the updates." in text
     assert "ComfyUI has been updated to v0.3.60." in text
     assert "The following custom nodes have been updated:" in text
     assert "The update for the following custom nodes has failed:" in text
     assert items == ["ComfyUI-TechsToolz", "ComfyUI-Manager"]
 
-    page.get_by_role("button", name="RESTART", exact=True).click()
+    restart_buttons(page).click()
     page.get_by_text("Are you sure you'd like to reboot the server?").wait_for()
     page.get_by_role("button", name="Confirm").click()
     page.wait_for_function("requested.some((request) => request.method == 'POST' && request.path == '%s')" % REBOOT)
@@ -195,13 +207,152 @@ def test_update_all_says_when_everything_is_up_to_date(page):
 
     finish(page, {"comfyui-cyberutils": UP_TO_DATE, "comfyui": "skip"})
     text, _ = result(page)
-    assert text == "You are already up to date."
-    assert page.get_by_role("button", name="RESTART", exact=True).count() == 0
+    assert "You are already up to date." in text
+    assert "ComfyUI is already up to date." not in text
+    assert restart_buttons(page).count() == 0
+
+
+def test_a_nodepack_of_the_result_is_a_link_to_its_repository_or_its_id(page):
+    url = "https://example.test/guide?q=O'Reilly&lang=en"
+    closing = "https://example.test/x' onmouseover='window.__probe=1"
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"pack-link": {"msg": "success", "title": "Guide <draft> & notes", "url": url},
+                  "Pack <draft>": {"msg": "success"},
+                  "pack-script": {"msg": "failed", "title": "Script", "url": "javascript:alert(1)"},
+                  "pack-untitled": {"msg": "success", "url": "https://example.test/untitled"},
+                  "pack-failed": {"msg": "failed", "title": "Failed Pack", "url": closing},
+                  "pack-plain": {"msg": "failed"}})
+    _, items = result(page)
+    assert items == ["Guide <draft> & notes", "Pack <draft>", "pack-untitled", "pack-script", "Failed Pack", "pack-plain"]
+
+    links = page.locator(RESULT + " li a")
+    assert links.all_inner_texts() == ["Guide <draft> & notes", "pack-untitled", "Failed Pack"]
+    assert [link.get_attribute("href") for link in links.all()] == [url, "https://example.test/untitled", closing]
+    assert {link.get_attribute("target") for link in links.all()} == {"_blank"}
+    assert {link.get_attribute("rel") for link in links.all()} == {"noopener noreferrer"}
+    assert {name for link in links.all() for name in link.evaluate("node => node.getAttributeNames()")} == {"href", "target", "rel"}
+    assert page.locator(RESULT + " draft").count() == 0
+
+
+def test_a_link_and_a_list_of_the_result_look_like_one_under_the_stylesheet_of_comfyui(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui-techstoolz": UPDATED, "comfyui-manager": FAILED})
+    result(page)
+    looks = page.locator(RESULT + " li a").evaluate_all("""links => links.map((link) => [
+        getComputedStyle(link).textDecorationLine, getComputedStyle(link.closest('ul')).listStyleType])""")
+    assert looks == [["underline", "disc"], ["underline", "disc"]]
+
+
+def test_a_failed_update_of_comfyui_alone_asks_for_no_restart(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui-cyberutils": UP_TO_DATE, "comfyui": "fail"})
+    text, items = result(page)
+    assert "Failed to update ComfyUI." in text
+    assert "You are already up to date." not in text
+    assert "Restart ComfyUI to apply the updates." not in text
+    assert items == []
+    assert restart_buttons(page).count() == 0
+
+
+def test_only_what_failed_is_in_the_color_of_an_error(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui": "fail", "comfyui-techstoolz": UPDATED, "comfyui-manager": FAILED})
+    result(page)
+    colors = dict(page.locator(RESULT + " .cm-update-result").evaluate("""content => [...content.querySelectorAll('div, li, a, span')]
+        .filter((element) => element.childElementCount == 0 && element.textContent.trim())
+        .map((element) => [element.textContent.trim(), getComputedStyle(element).color])"""))
+    assert {text for text, color in colors.items() if color == ERROR_COLOR} == {
+        "Failed to update ComfyUI.", "The update for the following custom nodes has failed:", FAILED["title"]}
+    assert {"The following custom nodes have been updated:", UPDATED["title"], "Restart ComfyUI to apply the updates."} <= set(colors)
+
+
+def test_an_update_of_comfyui_alone_asks_for_a_restart(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui": "success-nightly", "comfyui-cyberutils": UP_TO_DATE})
+    text, items = result(page)
+    assert "ComfyUI has been updated to latest nightly version." in text
+    assert "Restart ComfyUI to apply the updates." in text
+    assert items == []
+    assert restart_buttons(page).count() == 1
+
+
+@pytest.mark.parametrize("nodepack_result, asked", [
+    ({"comfyui": "skip", "comfyui-techstoolz": UPDATED}, True),
+    ({"comfyui": "fail", "comfyui-manager": FAILED}, False),
+], ids=["updated", "nothing-updated"])
+def test_the_page_asks_to_be_loaded_again_after_a_restart_only_when_something_was_updated(page, nodepack_result, asked):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, nodepack_result)
+    result(page)
+    page.evaluate("""async () => {
+        const { api } = await import('/scripts/api.js');
+        api.dispatchEvent(new CustomEvent('reconnected'));
+    }""")
+    page.wait_for_timeout(300)
+    assert page.get_by_text("you need to refresh the browser").count() == (1 if asked else 0)
+
+
+def test_the_result_does_not_take_the_focus(page):
+    open_menu(page)
+    page.evaluate("document.body.insertAdjacentHTML('afterbegin', '<textarea id=\"prompt\"></textarea>')")
+    page.get_by_role("button", name="Update All", exact=True).click()
+    page.locator("#prompt").focus()
+
+    finish(page, {"comfyui-techstoolz": UPDATED})
+    result(page)
+    page.keyboard.type("a cat")
+    assert page.locator("#prompt").input_value() == "a cat"
+
+
+def test_a_failed_nodepack_is_listed_with_what_happened_to_comfyui(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+
+    finish(page, {"comfyui": "skip", "comfyui-manager": FAILED, "comfyui-cyberutils": UP_TO_DATE})
+    text, items = result(page)
+    assert "ComfyUI is already up to date." in text
+    assert "The update for the following custom nodes has failed:" in text
+    assert "You are already up to date." not in text
+    assert items == ["ComfyUI-Manager"]
+    assert restart_buttons(page).count() == 0
+
+
+def test_the_x_of_the_frame_and_close_take_the_result_away(page):
+    open_menu(page)
+    page.get_by_role("button", name="Update All", exact=True).click()
+    finish(page, {"comfyui-techstoolz": UPDATED})
+    result(page)
+    page.locator(RESULT).get_by_label("Close").click()
+    assert page.locator(RESULT).count() == 0
+
+    page.get_by_role("button", name="Update All", exact=True).click()
+    page.wait_for_function("requested.filter((request) => request.path == '%s').length == 2" % BATCH)
+    batch_id = page.evaluate("requested.filter((request) => request.path == '%s')[1].body.batch_id" % BATCH)
+    report(page, {"status": "batch-done", "nodepack_result": {"comfyui-cyberutils": UP_TO_DATE}, "model_result": {},
+                  "batch_id": batch_id, "remaining_batch_count": 0})
+    page.get_by_text("You are already up to date.").wait_for()
+    assert page.locator(RESULT).count() == 1
+    assert page.locator(RESULT + " li").count() == 0
+
+    page.locator(RESULT).get_by_text("Close", exact=True).click()
+    assert page.locator(RESULT).count() == 0
 
 
 @pytest.mark.parametrize("nodepack_result, shown, items, restart", [
     ({"comfyui-techstoolz": UPDATED, "comfyui-cyberutils": UP_TO_DATE},
-     "To apply the updates, you need to RESTART ComfyUI.", ["ComfyUI-TechsToolz"], True),
+     "Restart ComfyUI to apply the updates.", ["ComfyUI-TechsToolz"], True),
     ({"comfyui-cyberutils": UP_TO_DATE}, "You are already up to date.", [], False),
     ({"comfyui-manager": FAILED}, "The update for the following custom nodes has failed:", ["ComfyUI-Manager"], False),
 ], ids=["updated", "up-to-date", "failed"])
@@ -220,7 +371,14 @@ def test_the_electron_button_shows_a_result_without_comfyui(page, nodepack_resul
     assert "ComfyUI is already up to date" not in text
     assert "Failed to update ComfyUI" not in text
     assert listed == items
-    assert page.get_by_role("button", name="RESTART", exact=True).count() == (1 if restart else 0)
+    assert restart_buttons(page).count() == (1 if restart else 0)
+
+    if restart:
+        restart_buttons(page).click()
+        page.wait_for_function("window.restarts == 1")
+        assert page.evaluate("errors") == []
+        page.locator(RESULT).wait_for(state="detached")
+        page.locator("#cm-manager-dialog").wait_for(state="hidden")
 
 
 def test_the_end_of_another_batch_is_not_shown(page):
@@ -229,7 +387,7 @@ def test_the_end_of_another_batch_is_not_shown(page):
 
     report(page, {"status": "batch-done", "batch_id": "another-batch", "model_result": {}, "remaining_batch_count": 2,
                   "nodepack_result": {"foreign-pack": {"msg": "success", "title": "Foreign Pack"}}})
-    assert page.locator(".comfy-modal:visible").count() == 0
+    assert page.locator(RESULT).count() == 0
 
     finish(page, {"comfyui-techstoolz": UPDATED, "comfyui": "skip"})
     text, items = result(page)
