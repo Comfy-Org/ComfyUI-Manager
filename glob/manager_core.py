@@ -16,7 +16,7 @@ from datetime import datetime
 
 import git
 from git.remote import RemoteProgress
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from tqdm.auto import tqdm
 import time
 import yaml
@@ -320,6 +320,7 @@ class ManagedResult:
         self.result = True
         self.to_path = None
         self.msg = None
+        self.reason = None
         self.target = None
         self.postinstall = lambda: True
         self.ver = None
@@ -327,9 +328,10 @@ class ManagedResult:
     def append(self, item):
         self.items.append(item)
 
-    def fail(self, msg):
+    def fail(self, msg, reason=None):
         self.result = False
         self.msg = msg
+        self.reason = msg if reason is None else reason
         return self
 
     def with_target(self, target):
@@ -1406,6 +1408,7 @@ class UnifiedManager:
 
         if url.endswith("/"):
             url = url[:-1]
+        clone_progress = None
         try:
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
@@ -1416,7 +1419,8 @@ class UnifiedManager:
                 if res != 0:
                     return result.fail(f"Failed to clone repo: {clone_url}")
             else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress())
+                clone_progress = GitProgress()
+                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
                 repo.git.clear_cache()
                 repo.close()
 
@@ -1434,7 +1438,8 @@ class UnifiedManager:
 
         except Exception as e:
             traceback.print_exc()
-            return result.fail(f"Install(git-clone) error[2]: {url} / {e}")
+            reason = failure_reason(e, clone_progress)
+            return result.fail(f"Install(git-clone) error[2]: {url} / {reason}", reason)
 
         print("Installation was successful.")
         return result
@@ -2508,6 +2513,46 @@ def extract_url_and_commit_id(s):
     else:
         return (s[:index], s[index+1:])
 
+def unwrapped_stderr(error):
+    return error.stderr.strip().removeprefix("stderr: '").removesuffix("'")
+
+
+def common_suffix_length(text, other):
+    count = 0
+    while count < min(len(text), len(other)) and text[-1 - count].lower() == other[-1 - count].lower():
+        count += 1
+    return count
+
+
+def strip_login_before_host(reason, url):
+    authority = re.split('[/?#]', url.partition('://')[2], maxsplit=1)[0]
+    login, _, host = authority.rpartition('@')
+    if not login:
+        return reason
+
+    kept, start = [], 0
+    for at in re.finditer('@(?=' + re.escape(re.sub(r':[0-9]*$', '', host)) + ')', reason, flags=re.IGNORECASE):
+        before = reason[start:at.start()]
+        login_tail = max(common_suffix_length(before, login), common_suffix_length(before, unquote(login)))
+        if login_tail:
+            kept.append(before[:-login_tail])
+            start = at.end()
+    return ''.join(kept) + reason[start:]
+
+
+def failure_reason(error, clone_progress=None, urls=()):
+    git_lines = list(clone_progress.error_lines) if clone_progress else []
+    if isinstance(error, git.GitCommandError):
+        git_lines += [line.strip() for line in unwrapped_stderr(error).splitlines() if line.strip()]
+    why_git_failed = next((line for line in git_lines if line.startswith(('fatal:', 'error:'))), None)
+    last_git_line = git_lines[-1] if git_lines else None
+    first_error_line = str(error).strip().split('\n')[0]
+    reason = why_git_failed or last_git_line or first_error_line or "The terminal log has the reason."
+    for url in filter(None, urls):
+        reason = strip_login_before_host(reason, url)
+    return re.sub(r"(https?://)[^\s/]*@", r"\1", reason, flags=re.IGNORECASE)
+
+
 async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=False):
     await unified_manager.reload('cache')
     await unified_manager.get_custom_nodes('default', 'cache')
@@ -2523,6 +2568,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
 
     if url.endswith("/"):
         url = url[:-1]
+    clone_progress = None
     try:
         cnr = unified_manager.get_cnr_by_repo(url)
         if cnr:
@@ -2569,7 +2615,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
                 if res != 0:
                     return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
             else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress(), env=git_utils.environment_with_credentials(credentials))
+                clone_progress = GitProgress()
+                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=git_utils.environment_with_credentials(credentials))
                 if commit_id!= "":
                     repo.git.checkout(commit_id)
                     repo.git.submodule('update', '--init', '--recursive')
@@ -2584,7 +2631,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
     except Exception as e:
         traceback.print_exc()
         print(f"Install(git-clone) error[1]: {url} / {e}", file=sys.stderr)
-        return result.fail(f"Install(git-clone)[1] error: {url} / {e}")
+        reason = failure_reason(e, clone_progress)
+        return result.fail(f"Install(git-clone)[1] error: {url} / {reason}", reason)
 
 
 def undo_pull(repo, commit):
@@ -2818,42 +2866,35 @@ def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefi
 
 
 def update_to_stable_comfyui(repo_path):
+    repo = git.Repo(repo_path)
+    repo.remote(get_remote_name(repo)).fetch()
     try:
-        repo = git.Repo(repo_path)
-        try:
-            repo.git.checkout(repo.heads.master)
-        except:
-            logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
-            for branch in repo.branches:
-                logging.error('\t'+branch.name)
-            return "fail", None
-
-        versions, current_tag, latest_tag = get_comfyui_versions(repo)
-
-        if latest_tag is None:
-            logging.info("[ComfyUI-Manager] Unable to update to the stable ComfyUI version.")
-            return "fail", None
-
-        tag_ref = next((t for t in repo.tags if t.name == latest_tag), None)
-        if tag_ref is None:
-            logging.info(f"[ComfyUI-Manager] Unable to locate tag '{latest_tag}' in repository.")
-            return "fail", None
-
-        if repo.head.commit == tag_ref.commit:
-            return "skip", None
-        else:
-            logging.info(f"[ComfyUI-Manager] Updating ComfyUI: {current_tag} -> {latest_tag}")
-            repo.git.checkout(tag_ref.name)
-            execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False)
-            return 'updated', latest_tag
+        repo.git.checkout(repo.heads.master)
     except:
-        traceback.print_exc()
-        return "fail", None
-            
+        logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
+        for branch in repo.branches:
+            logging.error('\t'+branch.name)
+        raise ValueError("Failed to checkout the 'master' branch")
+
+    versions, current_tag, latest_tag = get_comfyui_versions(repo)
+
+    if latest_tag is None:
+        raise ValueError("No version tag of ComfyUI was found")
+
+    tag_ref = next(t for t in repo.tags if t.name == latest_tag)
+
+    if repo.head.commit == tag_ref.commit:
+        return "skip", None
+    else:
+        logging.info(f"[ComfyUI-Manager] Updating ComfyUI: {current_tag} -> {latest_tag}")
+        repo.git.checkout(tag_ref.name)
+        execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False)
+        return 'updated', latest_tag
+
 
 def update_path(repo_path, instant_execution=False, no_deps=False):
     if not os.path.exists(os.path.join(repo_path, '.git')):
-        return "fail"
+        raise ValueError('Not a git repository')
 
     # version check
     repo = git.Repo(repo_path)
@@ -2861,7 +2902,7 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
     is_switched = False
     if repo.head.is_detached:
         if not switch_to_default_branch(repo):
-            return "fail"
+            raise ValueError('Failed to switch to the default branch')
         else:
             is_switched = True
 
@@ -2889,14 +2930,16 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
                       f"-----------------------------------------------------------------------------------------\n"
                       f'git config --global --add safe.directory "{safedir_path}"\n'
                       f"-----------------------------------------------------------------------------------------\n")
-                return "fail"
+                raise
+        else:
+            raise
 
     commit_hash = repo.head.commit.hexsha
 
     if f'{remote_name}/{branch_name}' in repo.refs:
         remote_commit_hash = repo.refs[f'{remote_name}/{branch_name}'].object.hexsha
     else:
-        return "fail"
+        raise ValueError(f"No branch '{branch_name}' on the remote '{remote_name}'")
 
     if commit_hash != remote_commit_hash:
         git_pull(repo_path)
@@ -2970,7 +3013,7 @@ def fetch_git_node_packs(paths, on_fetched):
         try:
             return git_repo_update_check_with(path)[0]
         except Exception:
-            print(f"[ComfyUI-Manager] Failed to check state of the git node pack: {path}")
+            print(f"[ComfyUI-Manager] Failed to check state of the git nodepack: {path}")
             return False
 
     updatable = []
@@ -3062,7 +3105,7 @@ async def get_current_snapshot(custom_nodes_only = False):
                             continue
                         git_custom_nodes[url] = dict(hash=commit_hash, disabled=is_disabled)
                 except:
-                    print(f"Failed to extract snapshots for the custom node '{path}'.")
+                    print(f"Failed to extract snapshots for the nodepack '{path}'.")
 
             elif path.endswith('.py'):
                 is_disabled = path.endswith(".py.disabled")
@@ -3271,17 +3314,12 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
 
 
 def unzip(model_path):
-    if not os.path.exists(model_path):
-        print(f"[ComfyUI-Manager] unzip: File not found: {model_path}")
-        return False
-
     base_dir = os.path.dirname(model_path)
     filename = os.path.basename(model_path)
     target_dir = os.path.join(base_dir, filename[:-4])
 
-    os.makedirs(target_dir, exist_ok=True)
-
     with zipfile.ZipFile(model_path, 'r') as zip_ref:
+        os.makedirs(target_dir, exist_ok=True)
         zip_ref.extractall(target_dir)
 
     # Check if there's only one directory inside the target directory
@@ -3295,7 +3333,6 @@ def unzip(model_path):
         os.rmdir(nested_dir)
 
     os.remove(model_path)
-    return True
 
 
 def map_to_unified_keys(json_obj):
@@ -3702,7 +3739,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                         processed_urls.append(x)
                         continue
 
-                    # the url of the snapshot is what is cloned: the node list may not have the node pack, or have another repository under its name
+                    # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
                         res = unified_manager._install_git(pack_id, 'nightly', written[x], instant_execution=True, no_deps=False, return_postinstall=True)
                     except Exception as e:
@@ -3830,15 +3867,8 @@ def parse_semver(tag_name):
     return tuple(int(x) for x in match.groups()) if match else None
 
 
-def get_comfyui_versions(repo=None):
-    repo = repo or git.Repo(comfy_path)
-
-    remote_name = None
-    try:
-        remote_name = get_remote_name(repo)
-        repo.remotes[remote_name].fetch()
-    except:
-        logging.error("[ComfyUI-Manager] Failed to fetch ComfyUI")
+def get_comfyui_versions(repo):
+    remote_name = get_remote_name(repo)
 
     def normalize_describe(tag_name):
         if not tag_name:

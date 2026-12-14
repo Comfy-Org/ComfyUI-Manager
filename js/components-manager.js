@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js"
-import { sleep, show_message, customConfirm, customAlert } from "./common.js";
+import { sleep, show_message, customConfirm, customAlert, failureReason } from "./common.js";
 import { GroupNodeConfig, GroupNodeHandler } from "../../extensions/core/groupNode.js";
 import { ComfyDialog, $el } from "../../scripts/ui.js";
 
@@ -249,10 +249,10 @@ async function save_as_component(node, version, author, prefix, nodename, packna
 		await config.registerType(category);
 
 		let path = await res.text();
-		show_message(`Component '${component_name}' is saved into:\n${path}`);
+		show_message({ kind: "done", title: "Component saved", text: `'${component_name}' is saved into this file:`, detail: path });
 	}
 	else
-		show_message(`Failed to save component.`);
+		show_message({ kind: "error", title: "Component not saved", lists: [{ items: [{ name: component_name, reason: await failureReason(res) }] }] });
 }
 
 async function import_component(component_name, component, mode) {
@@ -402,10 +402,10 @@ async function handle_import_components(components) {
 		}
 
 		if(mode) {
-			show_message('Components are saved.');
+			show_message({ kind: "done", title: "Components saved" });
 		}
 		else {
-			show_message('Components are loaded.');
+			show_message({ kind: "done", title: "Components loaded" });
 		}
 	}
 

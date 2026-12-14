@@ -280,7 +280,7 @@ scope, said = cm_cli('show', 'update', app={app})
 help = lambda name: ' '.join(typer.testing.CliRunner().invoke(scope['app'], [name, '--help'], env={{'COLUMNS': '200'}}).output.split())
 lines = lambda: [text in help(name) and chr(92) not in help(name) for name, text in (
     ('show', 'installed|enabled|not-installed'), ('show', 'remote|local|cache'),
-    ('update', 'all|List of custom nodes to update'), ('update', 'remote|local|cache'))]
+    ('update', 'all|List of nodepacks to update'), ('update', 'remote|local|cache'))]
 ''') == [True, True, True, True]
 
 
@@ -325,3 +325,23 @@ try:
 except typer.Exit as stop:
     scope['print'](f'exit {stop.exit_code}')
 ''') == ['ERROR: the reason [of it]', 'exit 1']
+
+
+def test_update_of_comfyui_that_fails_says_why():
+    assert said('''
+scope, lines = cm_cli('update_comfyui', git=core.git)
+scope['update_comfyui']()
+''') == ['Updating ComfyUI has failed: Not a git repository']
+
+
+def test_update_of_comfyui_whose_fetch_fails_says_why():
+    assert said('''
+os.environ['LC_ALL'] = 'C'
+origin, comfyui = pathlib.Path(tmp) / 'origin', pathlib.Path(tmp) / 'ComfyUI'
+subprocess.run(['git', 'init', '-q', '-b', 'master', str(origin)], check=True)
+subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'], cwd=origin, check=True)
+subprocess.run(['git', 'clone', '-q', str(origin), str(comfyui)], check=True)
+subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=comfyui, check=True)
+scope, lines = cm_cli('update_comfyui', git=core.git, comfy_path=str(comfyui))
+scope['update_comfyui']()
+''') == ["Updating ComfyUI has failed: fatal: 'gone' does not appear to be a git repository"]

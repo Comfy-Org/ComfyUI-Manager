@@ -51,6 +51,103 @@ when the registry writes that repository with `.git` or a `/` at the end; when
 several nodepacks name one repository, the page shows the one that a clone of
 the repository is listed as.
 
+### A snapshot that cannot be restored, removed or saved says why
+
+When **Restore** or **Remove** of a snapshot failed, the message gave
+`HTTP 400 Bad Request` as the reason. **Save** that failed showed no message
+and said `Current snapshot saved.` at the foot of the Snapshot Manager. The
+message now gives the reason, such as `Permission denied` for a snapshot file
+that cannot be read or a snapshot folder that cannot be written, or
+`Snapshot file not found` for a snapshot that is gone. A save that fails shows
+**Snapshot not saved** with its reason, and the Snapshot Manager says the
+snapshot is saved only when it is. The terminal log has the full error.
+
+### Three failures say why
+
+An install by Git URL that failed, a model download that failed and an update
+of ComfyUI that failed showed no reason: the dialog had the HTTP status of the
+answer and pointed to the terminal log, or listed ComfyUI with no reason. They
+now show why in the row of what failed: the message of git, without the user
+and the password of an address whatever characters they have, such as
+`fatal: repository '…' not found`; the error of the download or of its
+unpacking, such as `Permission denied` for a model folder ComfyUI cannot write
+or `File is not a zip file`, without the user and the password of its address;
+and why ComfyUI was not updated, such as the message of git, without the user
+and the password of an address, when ComfyUI cannot be fetched, which the
+result of the queue for ComfyUI now holds where it held `fail`. An update of
+ComfyUI that cannot fetch, nightly or stable, now fails with that message; it
+said ComfyUI was already up to date, or that no version tag of ComfyUI was
+found. The list of versions of ComfyUI still shows the local versions when the
+fetch fails.
+`cm-cli update comfyui` prints the same reason. An error that says nothing has
+the reason `The terminal log has the reason.`, and the dialogs no longer add
+that sentence themselves. A failed install by Git URL also has the hint
+`If git asks for a login, check the address: the repository does not exist or is private.`
+
+Install via Git URL of a nodepack that is already installed said it was
+installed and asked for a restart. It now says it is already installed and
+nothing was changed.
+
+### Every message of the Manager shows in that dialog
+
+The other messages of the Manager were still written into the error box of
+ComfyUI: red text whether something failed or a nodepack was installed, log
+lines such as `[Installation Errors]`, and the Restart button inside a
+sentence. They now show in the dialog of the result of **Update All**, which
+has the look of a node of Nodes 2.0. The title says what happened, such as
+**Model not installed**, and the icon and its color say whether it failed,
+needs attention, is done or still runs; a failure or a warning also has a ring
+of its color, as a node with an error has. What it happened to is a list of
+rows, each with its reason: the answer of the server, its HTTP status or the
+exception. Text the Manager did not write, such as a traceback, a path or an
+address, is in a block of its own with a **Copy** button; for a traceback its
+last line, the error, shows first. The title and the buttons stay on the
+screen however long the message is, and only the body scrolls. **Restart**
+stands out when a restart is needed, **Close** otherwise.
+
+A failed update of ComfyUI is listed with the nodepacks that were not updated.
+A model whose download failed no longer shows Refresh Required, and the Model
+Manager asks for a refresh only when a model was installed. An import failure
+for which no error was recorded now says so; it showed nothing. When the error
+message cannot be read, the message says so and why. When the Snapshot Manager
+cannot read the list of snapshots, it closes and the message says why; it
+stayed open and empty, and said nothing.
+
+A request that the Manager refuses shows the same in every window. A refusal
+by the security level reads `The security level of the Manager does not allow
+this action.` and needs attention, also for an install, an update, a fix or
+an uninstall of a nodepack, the install of a model and the enable of a
+nodepack that another extension asks for; a ComfyUI too old for the Manager
+is a failure that says `Update ComfyUI to use the Manager.`. Where the server
+gives its own reason for a refusal, such as a channel that is not allowed,
+that reason is shown, and the refusal is a failure; it said the security level
+did not allow it. The queue answers a refusal by the security level with
+`{"error": "security_level"}`, as the other routes do; it answered with a
+text.
+
+The texts of the Manager say nodepack for what is distributed and installed as
+one, and custom node only for a node in it: its messages, the line at the foot
+of its windows, the help of `cm-cli`, the answers of the server and the log
+said node pack or custom node for a nodepack. A count of one says `1 nodepack`.
+The button **Update All Custom Nodes** is **Update All Nodepacks**; the other
+names of the menus and buttons, such as **Custom Nodes Manager**, are as they
+were.
+
+### Update All shows its result in a dialog of its own
+
+The result of **Update All** was written into the error box of ComfyUI: red
+text, with the Restart button in the middle of a sentence. The stylesheet of
+ComfyUI takes the underline of a link and the bullets of a list, so the link
+of an updated nodepack looked like the text around it. The result now has a
+dialog of its own, with the frame of the Manager menu. It says what happened
+to ComfyUI and lists the nodepacks that were updated and the ones that
+failed, each a link to its repository where the result has one, underlined,
+with **Close** and **Restart** below.
+
+The result asks for a restart only when ComfyUI or a nodepack was updated. A
+failed update of ComfyUI with nothing updated asked for one. When a nodepack
+failed and ComfyUI was up to date, the result now says that of ComfyUI too.
+
 ### The Restart button restarts also when an extension translates its label
 
 The Restart button of the Manager menu restarted ComfyUI only when its label
