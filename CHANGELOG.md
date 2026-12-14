@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A stable update of ComfyUI works on a clone without a local `master` branch
+
+A ComfyUI clone whose HEAD is detached at a tag and that has no local
+`master` branch, only `origin/master`, is how the portable build ships. Updating
+ComfyUI there with the `stable` update policy failed with
+`Failed to checkout the 'master' branch`. The stable update no longer checks out
+`master` on its way: it checks out the latest stable tag from where the clone
+is, and compares that tag with the version the clone was at. A clone at an
+older tag whose local `master` was at the latest tag moved to that tag but was
+reported as already up to date, and the requirements of the new version were
+not installed; it is now reported as updated and they are installed. A clone
+already at the latest tag whose local `master` had later commits was reported
+as updated and its requirements were installed again; it is now reported as up
+to date. The log line `Updating ComfyUI: … -> …` names the version the clone
+was at, where it said `nightly`.
+
 ### The start reads the installed packages when `pip list` ends with a color reset
 
 On some consoles the output of `pip list` ends with a line that holds only
