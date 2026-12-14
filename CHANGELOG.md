@@ -32,9 +32,10 @@ with a URL that has a query, such as
 `repo?tab=readme-ov-file`. They now install the repository into the folder
 `repo`, or as the nightly of the registry nodepack of the repository. When
 another extension asks for a nodepack through `cm.try-install-custom-node`,
-its clone is found in the folder of the whole repository name, where an
-install by git URL now clones it, as well as in the shorter folder of an
-earlier install by git URL.
+a clone of its repository is found in whichever folder it is in: the folder
+of the whole repository name, where an install by git URL now clones it, the
+shorter folder of an earlier install by git URL, or the folder of a registry
+nightly.
 
 An empty `GITHUB_ENDPOINT` is no mirror. It used to make the Manager read a
 URL of any host as one of GitHub, and clone `/owner/repo`. A `GITHUB_ENDPOINT`

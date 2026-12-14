@@ -494,8 +494,8 @@ emit(seen)
 TRY_INSTALL = '''
 NODE_LIST[:] = [{'author': 'zz-owner', 'title': 'ZZ Dot', 'reference': %(url)r, 'files': [%(url)r], 'install_type': 'git-clone', 'description': ''}]
 REGISTRY[:] = %(registry)r
-pack(%(folder)r, git_url=%(url)r)
-reload()
+pack(%(folder)r, git_url=%(origin)r)
+%(before)s
 sent = []
 confirm = server_function('_confirm_try_install', core=core, logging=logging, manager_util=core.manager_util,
                           PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda event, data: sent.append(data['target']['installed']))))
@@ -504,11 +504,31 @@ emit(sent)
 '''
 
 
-@pytest.mark.parametrize("folder, installed", [("zz.pack", "True"), ("zz", "True"), (".disabled/zz.pack", "Disabled"), (".disabled/zz", "Disabled")],
-                         ids=["the whole name", "the short folder of an older install", "the whole name, disabled", "the short folder, disabled"])
+@pytest.mark.parametrize("folder, installed", [("zz.pack", "True"), ("zz", "True"), (".disabled/zz.pack", "Disabled"), (".disabled/zz", "Disabled"),
+                                               ("zz.pack.disabled", "Disabled"), ("zz.disabled", "Disabled")],
+                         ids=["the whole name", "the short folder of an older install", "the whole name, disabled", "the short folder, disabled",
+                              "the whole name with .disabled", "the short folder with .disabled"])
 @pytest.mark.parametrize("registry", [[], [registry_entry("zz-dot", ZZ_DOT)]], ids=["a repository alone", "the repository of a registry nodepack"])
-def test_a_nodepack_that_an_extension_asks_for_is_found_in_the_folder_it_was_installed_into(folder, installed, registry):
-    assert _run_child(test_invalid_installation.PRELUDE + TRY_INSTALL % {"url": ZZ_DOT, "folder": folder, "registry": registry}) == [installed]
+@pytest.mark.parametrize("before", ["reload()", ""], ids=["after the Manager read the folders", "before the Manager read the folders"])
+def test_a_nodepack_that_an_extension_asks_for_is_found_in_the_folder_it_was_installed_into(folder, installed, registry, before):
+    assert _run_child(test_invalid_installation.PRELUDE + TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": folder, "registry": registry, "before": before}) == [installed]
+
+
+@pytest.mark.parametrize("origin", [f"{ZZ_DOT}.git", "git@github.com:zz-owner/zz.pack.git", f"https://proxy.example.invalid/{ZZ_DOT}"],
+                         ids=["with .git", "over ssh", "behind a proxy"])
+def test_a_nodepack_that_an_extension_asks_for_is_found_however_the_origin_of_its_clone_is_written(origin):
+    assert _run_child(test_invalid_installation.PRELUDE + TRY_INSTALL % {"url": ZZ_DOT, "origin": origin, "folder": "zz-renamed", "registry": [], "before": ""}) == ["True"]
+
+
+def test_a_nodepack_that_an_extension_asks_for_is_enabled_when_a_disabled_clone_of_it_is_left_as_well():
+    both = f"pack('.disabled/zz', git_url={ZZ_DOT!r})"
+    assert _run_child(test_invalid_installation.PRELUDE + TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": "zz.pack", "registry": [], "before": both}) == ["True"]
+
+
+@pytest.mark.parametrize("registry", [[], [registry_entry("zz-dot", ZZ_DOT)]], ids=["a repository alone", "the repository of a registry nodepack"])
+def test_a_nodepack_that_an_extension_asks_for_is_not_found_after_its_folder_was_removed_by_hand(registry):
+    removed = "reload()\nimport shutil\nshutil.rmtree(nodes / 'zz.pack')"
+    assert _run_child(test_invalid_installation.PRELUDE + TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": "zz.pack", "registry": registry, "before": removed}) == []
 
 
 ZZ_LAB = "https://gitlab.example.invalid/zz-owner/zz-lab.git"

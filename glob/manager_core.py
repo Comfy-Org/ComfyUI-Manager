@@ -2951,21 +2951,34 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
         return "skipped"
 
 
+def clone_state_of_repository(url):
+    """'True' or 'Disabled' when a folder of custom_nodes is a clone of the repository of the URL, in whichever folder, else None.
+
+    The folders are read here: an extension can ask before the Manager has read them, and after a folder was removed by hand.
+    """
+    repository = git_utils.normalize_url(url)
+    states = set()
+    for custom_nodes_dir in get_custom_nodes_paths():
+        disabled_dir = os.path.join(custom_nodes_dir, '.disabled')
+        for parent in (custom_nodes_dir, disabled_dir):
+            for name in os.listdir(parent) if os.path.isdir(parent) else []:
+                origin = git_utils.git_url(os.path.join(parent, name))
+                if origin is not None and git_utils.normalize_url(origin) == repository:
+                    states.add('Disabled' if parent == disabled_dir or name.endswith('.disabled') else 'True')
+
+    return 'True' if 'True' in states else 'Disabled' if states else None
+
+
 def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
-            dir_name = unknown_node_id(target)
-            cnr = unified_manager.get_cnr_by_repo(target)
-            # a clone that the Manager knows is installed, in whichever folder: by the id, or as the nightly of its registry nodepack
-            known = [(dir_name, 'unknown')] + ([(cnr['id'], 'nightly')] if cnr else [])
-            if any(unified_manager.is_enabled(*spec) for spec in known):
-                x['installed'] = 'True'
-                return x
-            if any(unified_manager.is_disabled(*spec) for spec in known):
-                x['installed'] = 'Disabled'
+            state = clone_state_of_repository(target)
+            if state is not None:
+                x['installed'] = state
                 return x
 
-            # the clone of a repository is a folder: a file of the name is not one
+            # a folder of the name of the repository counts too, such as a copy without .git: a file of the name does not
+            dir_name = unknown_node_id(target)
             for custom_nodes_dir in get_custom_nodes_paths():
                 dir_path = os.path.join(custom_nodes_dir, dir_name)
                 if os.path.isdir(dir_path):
