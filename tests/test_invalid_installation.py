@@ -1747,7 +1747,10 @@ def test_cm_cli_update_all_leaves_an_invalid_installation_out(core, custom_nodes
 
     every, by_folder_name = outs
     assert every == [f"1/1 [  SKIPPED  ]: {'comfyui-foo':50} => Up to date", '[1/1] Post update: comfyui-foo@None']
-    assert by_folder_name == ["ERROR: An error occurred while updating 'ComfyUI-Bar'.", '[1/1] Post update: ComfyUI-Bar@unknown']
+    assert by_folder_name == ["ERROR: An error occurred while updating 'ComfyUI-Bar'.",
+                              "Cannot update 'ComfyUI-Bar': this nodepack was not installed through ComfyUI-Manager, or its installation is damaged, "
+                              f"so the Manager cannot update it. Reinstalling deletes its folder ({custom_nodes / 'ComfyUI-Bar'}) and installs the nodepack again.",
+                              '[1/1] Post update: ComfyUI-Bar@unknown']
 
 
 @pytest.mark.parametrize('core', ['legacy'], indirect=True)

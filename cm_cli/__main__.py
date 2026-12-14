@@ -333,7 +333,7 @@ def update_node(node_spec_str, is_all=False, cnt_msg=''):
     res = unified_manager.unified_update(node_name, version_spec, no_deps=cmd_ctx.no_deps, return_postinstall=True)
 
     if not res.result:
-        print(f"ERROR: An error occurred while updating '{node_name}'.")
+        print(f"ERROR: An error occurred while updating '{node_name}'.\n{res.msg}")
     elif res.action == 'skip':
         print(f"{cnt_msg} [  SKIPPED  ]: {node_name:50} => {res.msg}")
     else:

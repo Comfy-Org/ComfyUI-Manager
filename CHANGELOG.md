@@ -99,6 +99,32 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- An update of a nodepack whose fetch fails is reported as failed, on both
+  servers and in `cm-cli update`. When the fetch failed, for example because
+  the origin of the nodepack could not be reached, the update went on with
+  what an earlier fetch had brought. When that was the commit of the
+  nodepack, the update was reported as up to date: the task of the queue
+  ended as `skip`, **Update All** of the legacy UI said `You are already up to
+  date.`, and `cm-cli update` said `Up to date`. When an earlier fetch had
+  brought a newer commit, the update made a backup branch, reset the nodepack
+  to that commit, ran its install script and was reported as done. Such an
+  update now fails and leaves the nodepack and its branches as they are, and
+  no install script runs. A nodepack on a detached HEAD is still checked out
+  to its default branch before the fetch, as before, and stays on that branch
+  when the fetch fails. The task ends as an error with `Failed to fetch:`, the
+  path of the nodepack and the message of git, without the user and the
+  password of an address. The legacy UI lists it with that reason in
+  **Update All** and in the Custom Nodes Manager, and `cm-cli update` prints
+  the reason under `ERROR: An error occurred while updating '<name>'.`, as it
+  now does for every update that fails. The same holds when the fetch fails
+  again after the Manager added the folder to `safe.directory`. On the
+  default server, an update of ComfyUI whose fetch fails is a failure too:
+  the task of `POST /v2/manager/queue/update_comfyui` said ComfyUI was up to
+  date, and now ends as an error, with the message of git in the terminal
+  log. The stable update fetches before it checks out anything, so a failed
+  fetch changes nothing. The list of versions of ComfyUI still shows the
+  local versions when the fetch fails. The legacy server already fails such
+  an update of ComfyUI with the message of git, as the entry above describes.
 - A stable update of ComfyUI works on a clone without a local `master`
   branch. A ComfyUI clone whose HEAD is detached at a tag and that has only
   `origin/master` is how the portable build ships. Updating ComfyUI there with

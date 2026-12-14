@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from git import GitCommandError
 
 from _install_flags_testutil import GIT_LOCATION, import_reader
 from legacy_html_testutil import ROOT, load_functions
@@ -106,14 +107,12 @@ def test_url_git_cannot_clone_fails_with_the_line_where_git_says_why(core, custo
         False, said, f"Install(git-clone)[1] error: https://github.com/grp/gone / {said}", []]
 
 
-@pytest.mark.parametrize('core', ['legacy'], indirect=True)
 def test_reason_of_a_git_error_is_the_line_where_git_says_why_without_the_credentials_of_an_address(core):
-    error = core.git.GitCommandError(['git', 'pull'], 1, stderr="From https://host.invalid/x\nerror: cannot pull from 'https://user:t0ken@host.invalid/x.git/'\nfatal: no more\n")
+    error = GitCommandError(['git', 'pull'], 1, stderr="From https://host.invalid/x\nerror: cannot pull from 'https://user:t0ken@host.invalid/x.git/'\nfatal: no more\n")
 
     assert core.failure_reason(error) == "error: cannot pull from 'https://host.invalid/x.git/'"
 
 
-@pytest.mark.parametrize('core', ['legacy'], indirect=True)
 @pytest.mark.parametrize('said, reason', [
     ("unable to access 'https://user:pa'ss@host.invalid/x.git/': error 403", "unable to access 'https://host.invalid/x.git/': error 403"),
     ('unable to access "https://user:pa"ss@host.invalid/x.git/": error 403', 'unable to access "https://host.invalid/x.git/": error 403'),
