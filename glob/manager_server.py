@@ -1277,8 +1277,11 @@ async def remove_snapshot(request):
             os.remove(path)
 
         return web.Response(status=200)
-    except:
-        return web.Response(status=400)
+    except (KeyError, TypeError, ValueError):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with a 'target' field")
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to remove the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 @routes.post("/snapshot/restore")
@@ -1311,9 +1314,12 @@ async def restore_snapshot(request):
             return web.Response(status=200)
 
         logging.error(f"Snapshot file not found: `{path}`")
-        return web.Response(status=400)
-    except:
-        return web.Response(status=400)
+        return web.Response(status=400, text="Snapshot file not found")
+    except (KeyError, TypeError, ValueError):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with a 'target' field")
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to restore the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 @routes.get("/snapshot/get_current")
@@ -1332,8 +1338,9 @@ async def save_snapshot(request):
     try:
         await core.save_snapshot_with_postfix('snapshot')
         return web.Response(status=200)
-    except:
-        return web.Response(status=400)
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to save the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 def unzip_install(files):

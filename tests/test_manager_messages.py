@@ -420,8 +420,9 @@ MESSAGES = [
     Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String'),
             "Remove of a snapshot, and no answer comes", REMOVE, "error", "Snapshot not removed", (SNAPSHOT, "Failed to fetch"),
             answers={**SNAPSHOT_LIST, "/snapshot/remove": {"fails": True}}),
-    Message("backup-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and no answer comes",
-            SAVE, "error", "Snapshot not saved", ("Failed to fetch",), answers={**SNAPSHOT_LIST, "/snapshot/save": {"fails": True}}),
+    Message("backup-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and the server cannot write it",
+            SAVE, "error", "Snapshot not saved", ("Permission denied",),
+            answers={**SNAPSHOT_LIST, "/snapshot/save": {"status": 400, "text": "Permission denied", "contentType": "text/plain"}}),
     Message("snapshot-list-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot list not loaded"'), "the Snapshot Manager opens, and the list of snapshots cannot be read",
             OPEN_SNAPSHOTS, "error", "Snapshot list not loaded", ("Failed to fetch",), answers={"/snapshot/getlist": {"fails": True}}),
 ]
@@ -617,3 +618,55 @@ def test_a_refusal_by_the_security_level_in_the_queue_reads_the_same_everywhere(
     box = message(page, title)
     assert kind_of(box) == "warning"
     assert items_of(box) == [[name, "The security level of the Manager does not allow this action."]]
+
+
+def open_snapshots(page):
+    page.evaluate("""async ([module, snapshot]) => {
+        window.requested = [];
+        window.answers = {'/snapshot/getlist': {items: [snapshot]}};
+        const { SnapshotManager } = await import(module);
+        SnapshotManager.instance = new SnapshotManager((await import('/scripts/app.js')).app, null);
+        SnapshotManager.instance.show();
+    }""", [EXTENSION + "snapshot.js", SNAPSHOT])
+    return page.get_by_role("button", name="Save snapshot", exact=True)
+
+
+def test_a_save_after_the_server_stopped_says_the_snapshot_is_not_saved(page):
+    save = open_snapshots(page)
+    page.evaluate("window.failing = ['/snapshot/save', '/snapshot/getlist']")
+    save.click()
+
+    box = message(page, "Snapshot not saved")
+    assert "Failed to fetch" in box.locator(".cm-message-body").inner_text()
+
+
+def test_a_refused_save_after_a_save_that_succeeded_does_not_say_saved(page):
+    save = open_snapshots(page)
+    save.click()
+    page.get_by_text("Current snapshot saved.").wait_for()
+    page.evaluate("""() => {
+        window.answers['/snapshot/save'] = 'Permission denied';
+        window.statuses = {'/snapshot/save': 400};
+        window.contentTypes = {'/snapshot/save': 'text/plain'};
+    }""")
+    save.click()
+
+    box = message(page, "Snapshot not saved")
+    assert "Permission denied" in box.locator(".cm-message-body").inner_text()
+    assert page.locator("#custom-download-message").inner_text().strip() == ""
+
+
+def test_a_save_that_fails_after_a_refresh_that_failed_says_the_snapshot_is_not_saved_and_not_that_it_saved(page):
+    save = open_snapshots(page)
+    save.click()
+    page.get_by_text("Current snapshot saved.").wait_for()
+    page.evaluate("window.failing = ['/snapshot/remove', '/snapshot/getlist']")
+    page.locator(".snapshot-remove-btn").click()
+    page.wait_for_function("document.querySelector('#cm-message-dialog h2')?.innerText.trim() == 'Snapshot not removed' && errors.length == 1")
+    page.evaluate("window.failing.push('/snapshot/save')")
+    save.click()
+
+    page.wait_for_function("document.querySelector('#cm-message-dialog h2')?.innerText.trim() == 'Snapshot not saved'", timeout=5000)
+    assert "Failed to fetch" in page.locator(MESSAGE).locator(".cm-message-body").inner_text()
+    assert page.locator("#custom-download-message").inner_text().strip() == ""
+    assert page.evaluate("errors") == ["TypeError: Failed to fetch"]

@@ -65,15 +65,22 @@ async function remove_snapshot(target) {
 }
 
 async function save_current_snapshot() {
+	let reason = null;
 	try {
 		const response = await api.fetchApi('/snapshot/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
-		return true;
+		if(!response.ok) {
+			reason = await failureReason(response);
+		}
 	}
 	catch(exception) {
-		show_message({ kind: "error", title: "Snapshot not saved", detail: String(exception) });
-		return false;
+		reason = String(exception);
 	}
-	finally {
+
+	if(reason) {
+		show_message({ kind: "error", title: "Snapshot not saved", detail: reason });
+		SnapshotManager.instance.updateMessage("<BR>");
+	}
+	else {
 		await SnapshotManager.instance.invalidateControl();
 		SnapshotManager.instance.updateMessage("<BR>Current snapshot saved.");
 	}
@@ -144,8 +151,9 @@ export class SnapshotManager extends ComfyDialog {
 	}
 
 	async invalidateControl() {
+		const items = (await getSnapshotList()).items;
 		this.clear();
-		this.data = (await getSnapshotList()).items;
+		this.data = items;
 
 		while (this.content.children.length) {
 			this.content.removeChild(this.content.children[0]);
