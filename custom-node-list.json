@@ -63005,17 +63005,6 @@
             "description": "Anima-style independent RGB LLLite Tile ControlNet inference nodes for MOSS-Image in ComfyUI. Zero extra Python dependencies."
         },
         {
-            "author": "JonnyBeerain",
-            "title": "H3 LiteCa Preview",
-            "id": "h3-liteca-preview",
-            "reference": "https://github.com/JonnyBeerain/ComfyUI-H3-LiteCa",
-            "files": [
-                "https://github.com/JonnyBeerain/ComfyUI-H3-LiteCa"
-            ],
-            "install_type": "git-clone",
-            "description": "Preview caching for native MiniMax H3 Ref2VA using LiteCa. Choose 12, 15 or 17 full passes with a 20-step res_multistep workflow."
-        },
-        {
             "author": "loopling",
             "title": "loopling Video (Seedance, HappyWan, MAGI-2)",
             "id": "loopling-video",
