@@ -1,11 +1,3 @@
-"""A URL of GitHub is read in one place, `git_utils.normalize_to_github_id`.
-
-A URL names a repository of GitHub when its host is one of GitHub and owner and name follow it, and nothing more: a
-URL of a branch, a folder, a file or a page names none. The key of a repository, the nodepack a clone of it is, the
-folder of a clone, the id of a row of the list and the address a clone is made from all come from that reading. A URL
-of the mirror of GITHUB_ENDPOINT or of a proxy is read as the URL of GitHub behind it, and cloned as it is written.
-"""
-
 import pytest
 
 import test_invalid_installation
@@ -39,7 +31,6 @@ emit(found)
 
 
 def listed_as(origins, endpoint=None):
-    """What the list takes a clone of each origin for, when the registry has a nodepack of https://github.com/zz-owner/zz-mono."""
     return _run_child(test_invalid_installation.PRELUDE + LISTED_AS % {"endpoint": endpoint, "origins": origins})
 
 
@@ -49,6 +40,7 @@ THE_REPOSITORY = ["https://github.com/zz-owner/zz-mono", "https://github.com/zz-
                   "https://github.com:443/zz-owner/zz-mono.git", "http://github.com/zz-owner/zz-mono", "https://GitHub.com/zz-owner/zz-mono",
                   "git@github.com:zz-owner/zz-mono.git", "git@github.com:/zz-owner/zz-mono.git", "ssh://git@github.com/zz-owner/zz-mono",
                   "ssh://git@github.com:22/zz-owner/zz-mono.git", "git://github.com/zz-owner/zz-mono.git", "github.com/zz-owner/zz-mono",
+                  "ssh://git@github.com:zz-owner/zz-mono.git", "https://github.com:zz-owner/zz-mono",
                   "https://[github.com/zz-owner/zz-mono", "https://github.com]/zz-owner/zz-mono", f"{MIRROR}/zz-owner/zz-mono",
                   "http://proxy.example.invalid/http://github.com/zz-owner/zz-mono.git"]
 NO_REPOSITORY = ["https://github.com/zz-owner/zz-mono/tree/main", "https://github.com/zz-owner/zz-mono/tree/main/nodes/zz-folder",
@@ -97,7 +89,6 @@ emit(found)
 
 
 def cloned_as(urls, endpoint=None):
-    """What Install via Git URL of each URL gives git to clone, into which folder."""
     return _run_child(test_invalid_installation.PRELUDE + CLONES + CLONED_AS % {"endpoint": endpoint, "urls": urls})
 
 
@@ -121,7 +112,6 @@ def registry_entry(pack, repository):
 
 
 def what_the_clones_are(registry, clones, mirror=None):
-    """What a scan of custom_nodes takes each clone for, with those entries of the registry. A clone is (folder, origin, recorded id or None)."""
     return _run_child(test_invalid_installation.PRELUDE + f'''
 core.git_utils.GITHUB_ENDPOINT = {mirror!r}
 REGISTRY[:] = {registry!r}
@@ -150,6 +140,11 @@ SLASH = registry_entry("zz-slash", f"{ZZ_MONO}/")
 @pytest.mark.parametrize("origin", [ZZ_MONO, f"{ZZ_MONO}.git", "git@github.com:zz-owner/zz-mono.git", "ssh://git@github.com/zz-owner/zz-mono.git"])
 def test_a_clone_is_the_nightly_of_the_nodepack_whose_repository_ends_with_a_slash(repository, origin):
     assert what_the_clone_is([registry_entry("zz-root", repository)], origin) == {"nightly of": ["zz-root"], "unknown": 0}
+
+
+def test_a_clone_from_an_owner_whose_name_is_digits_is_its_nodepack():
+    registry = [registry_entry("zz-root", "https://github.com/1234/zz-mono")]
+    assert what_the_clone_is(registry, "git@github.com:1234/zz-mono.git") == {"nightly of": ["zz-root"], "unknown": 0}
 
 
 @pytest.mark.parametrize("registry", [[ROOT, FOLDER, OTHER_FOLDER], [FOLDER, ROOT, OTHER_FOLDER], [FOLDER, OTHER_FOLDER, ROOT]],
@@ -226,7 +221,6 @@ emit({k: v.get('aux_id') for k, v in rows.items()})
 def test_only_the_row_of_the_nodepack_that_a_clone_is_carries_the_aux_id_of_its_repository(registry, holder):
     registry = registry + [registry_entry("zz-lab", "https://gitlab.example.invalid/zz-owner/zz-lab.git")]
     expected = {x["id"]: None for x in registry}
-    # an entry of a folder of a repository names no repository: its row carries what a URL of another host gets, the last part
     expected.update({holder: "zz-owner/zz-mono", "zz-lab": "zz-lab.git", "zz-listed": "zz-owner/zz-listed", "zz_file.py": "zz_file.py"},
                     **({"zz-folder": "zz-folder"} if FOLDER in registry else {}))
     assert _run_child(test_invalid_installation.PRELUDE + AUX_IDS % {'registry': registry, 'raw': RAW_FILE, 'mono': ZZ_MONO}) == expected
@@ -536,7 +530,6 @@ def test_a_nodepack_that_an_extension_asks_for_is_enabled_when_a_version_of_the_
 
 
 def test_a_nodepack_that_an_extension_asks_for_is_as_the_manager_lists_it_while_the_registry_is_not_read():
-    # the registry is what tells that a version and a clone are one nodepack: without it the clone is one of its own, and it is disabled
     version = VERSION_FOLDER % {"folder": "zz-dot", "id": "zz-dot"}
     asked = TRY_INSTALL % {"url": ZZ_DOT, "origin": ZZ_DOT, "folder": ".disabled/zz-dot@nightly", "registry": [], "before": version}
     assert _run_child(test_invalid_installation.PRELUDE + asked) == ["Disabled"]

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from js_lift import NODE, JsSource, run_node, slice_braced, slice_object_entry
-from test_queue_node_install_spec import unknown_node_id
+from test_queue_node_install_spec import load_unknown_node_id
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js")))
 MANAGER = "custom-nodes-manager.js"
@@ -39,8 +39,7 @@ class NodesFlyover(HTMLParser):
 
 
 def served(mappings):
-    """The mappings as /customnode/getmappings serves them: one by a URL carries the id of the row of the URL."""
-    row_of = unknown_node_id()
+    row_of = load_unknown_node_id()
     return {k: [nodes, dict(metadata, id=row_of(k)) if "/" in k else metadata] for k, (nodes, metadata) in mappings.items()}
 
 

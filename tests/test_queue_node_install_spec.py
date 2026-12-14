@@ -20,8 +20,7 @@ LISTED = "https://github.com/listed/pack"
 UNLISTED = "https://github.com/owner/pack"
 
 
-def unknown_node_id():
-    """The real `unknown_node_id` of manager_core, which names an unknown nodepack by the repository of its URL."""
+def load_unknown_node_id():
     spec = importlib.util.spec_from_file_location("_git_utils_under_test", GLOB_DIR / "git_utils.py")
     git_utils = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(git_utils)
@@ -60,7 +59,7 @@ def load_queue_node_install(found=None, git_url_install_allowed=True):
         unified_manager=SimpleNamespace(nightly_inactive_nodes={}, cnr_inactive_nodes={}, get_git_install_url=get_git_install_url),
         get_config=lambda: {"allow_git_url_install": "true"},
         InvalidChannel=InvalidChannel,
-        unknown_node_id=unknown_node_id(),
+        unknown_node_id=load_unknown_node_id(),
     )
     ns = {
         "os": os,

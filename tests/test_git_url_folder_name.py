@@ -86,7 +86,6 @@ print(json.dumps(out))
 '''
 
 URL = 'https://github.com/grp/zz.pack'
-# what git is given for them is the URL of the origin of the script
 SHAPES = [URL + '?tab=readme-ov-file', URL + '#readme', 'git@github.com:grp/zz.pack.git']
 
 

@@ -795,8 +795,9 @@ class UnifiedManager:
             for x in cnrs:
                 self.cnr_map[x['id']] = x
 
-            # an entry written with a '/' at the end goes in first, so that one written without it wins; otherwise the last one wins
-            for x in sorted((x for x in cnrs if 'repository' in x), key=lambda x: not x['repository'].endswith('/')):
+            with_repository = [x for x in cnrs if 'repository' in x]
+            written_with_slash_first = sorted(with_repository, key=lambda x: not x['repository'].endswith('/'))
+            for x in written_with_slash_first:
                 self.repo_cnr_map[git_utils.normalize_url(x['repository'])] = x
 
         # reload node status info from custom_nodes/*
@@ -1760,7 +1761,6 @@ def identify_node_pack_from_path(fullpath):
 
 
 def aux_id_of(url):
-    """The `aux_id` that the nodes of a nodepack cloned from the URL carry: the `owner/repo` of a repository of GitHub, else the last part of the URL."""
     return git_utils.normalize_to_github_id(url) or os.path.basename(url)
 
 
@@ -2947,20 +2947,14 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
         return "skipped"
 
 
-def installed_state_of_repository(url):
-    """'True' or 'Disabled' when a folder of custom_nodes is the nodepack of the repository of the URL, enabled before disabled, else None.
-
-    The folders are read here, since an extension can ask before the Manager has read them and after one was removed by hand.
-    They are told as the list of the Manager tells them: a clone by its origin, and a version of the registry by the registry
-    nodepack that holds the repository. A folder of the name of the repository counts as well.
-    """
+def installed_state_on_disk(url):
     repository = git_utils.normalize_url(url)
     holder = unified_manager.get_cnr_by_repo(url)
     name = unknown_node_id(url)
     states = set()
     for custom_nodes_dir in get_custom_nodes_paths():
         disabled_dir = os.path.join(custom_nodes_dir, '.disabled')
-        if name:  # a URL of another host that ends with '/' has no name
+        if name:
             # the file system reads the name, so a folder that differs in case counts where it does there
             if os.path.isdir(os.path.join(custom_nodes_dir, name)):
                 states.add('True')
@@ -2986,7 +2980,7 @@ def installed_state_of_repository(url):
 def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
-            state = installed_state_of_repository(target)
+            state = installed_state_on_disk(target)
             if state is not None:
                 x['installed'] = state
                 return x
@@ -3354,14 +3348,12 @@ def map_to_unified_keys(json_obj):
         if cnr:
             res[cnr['id']] = v
         else:
-            # the id of the row of the list that the URL has
             res[k] = [v[0], dict(v[1], id=unknown_node_id(k))]
 
     return res
 
 
-def registry_aux_id(cnr):
-    """The aux_id of the repository of a registry nodepack, for the nodepack that a clone of the repository is, else None."""
+def aux_id_of_repository_holder(cnr):
     holder = unified_manager.get_cnr_by_repo(cnr['repository']) if cnr.get('repository') else None
     return aux_id_of(cnr['repository']) if holder is not None and holder['id'] == cnr['id'] else None
 
@@ -3388,7 +3380,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
             cnr_ids.discard(cnr_id)
             updatable = False
             cnr = unified_manager.cnr_map[cnr_id]
-            v['aux_id'] = registry_aux_id(cnr)
+            v['aux_id'] = aux_id_of_repository_holder(cnr)
 
             if cnr_id in unified_manager.active_nodes:
                 # installed
@@ -3487,7 +3479,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
                 ver = cnr['latest_version']['version']
 
             item = dict(author=author, title=title, reference=reference, repository=repository, install_type=install_type,
-                        description=description, state=state, updatable=updatable, version=ver, aux_id=registry_aux_id(cnr))
+                        description=description, state=state, updatable=updatable, version=ver, aux_id=aux_id_of_repository_holder(cnr))
 
             item['update-state'] = 'true' if updatable else 'false'
             
@@ -3671,8 +3663,8 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                 continue
 
             git_info[norm_k] = v
-            # a url of a mirror, of a proxy or of another host is cloned as the snapshot has it, and one of GitHub at its address, however it is written
-            to_clone[norm_k] = k if git_utils.get_url_for_clone(k) == k else norm_k
+            is_cloned_as_written = git_utils.get_url_for_clone(k) == k
+            to_clone[norm_k] = k if is_cloned_as_written else norm_k
 
         if git_info is not None:
             todo_disable = []

@@ -1343,7 +1343,6 @@ export class CustomNodesManager {
 	
 		const data = res.data;
 
-		// the server gives the id of the row of a URL that names no registry nodepack
 		const findNode = (k, metadata) => node_packs[k] ?? node_packs[metadata?.id] ?? node_packs[metadata?.title_aux];
 
 		const repositoryKey = (url) => url.toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");

@@ -257,7 +257,6 @@ ZZ_MONO = "https://github.com/zz-owner/zz-mono"
 
 
 def rows_of_one_repository(state):
-    """Two rows of one repository: the server gives its aux_id only to the row of the nodepack that a clone of it is."""
     return {"zz-root": dict(pack("zz-root", "ZZ Root", state, ZZ_MONO + ".git"), aux_id="zz-owner/zz-mono"),
             "zz-folder": dict(pack("zz-folder", "ZZ Folder", state, ZZ_MONO), aux_id=None)}
 
