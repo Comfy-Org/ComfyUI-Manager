@@ -144,9 +144,11 @@ def load_the_registry_list():
         manager.cnr_map[cnr['id']] = cnr
         manager.repo_cnr_map[cnr['repository']] = cnr
 
-def clone_stand_in(fails=False):
+def clone_stand_in(fails=False, cloned=None):
     def clone(url, path, **kwargs):
         path = pathlib.Path(path)
+        if cloned is not None:
+            cloned.append([url, path.name])
         (path / '.git').mkdir(parents=True)
         if fails:
             raise OSError('the remote end hung up unexpectedly')
