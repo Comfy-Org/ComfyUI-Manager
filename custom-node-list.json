@@ -63189,6 +63189,28 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Xabsurd",
+            "title": "ComfyUI-Krea2-LLLite",
+            "id": "comfyui-krea2-lllite",
+            "reference": "https://github.com/Xabsurd/ComfyUI-Krea2-LLLite",
+            "files": [
+                "https://github.com/Xabsurd/ComfyUI-Krea2-LLLite"
+            ],
+            "install_type": "git-clone",
+            "description": "Independent RGB Tile ControlNet (LLLite) inference nodes and optional VAE Color Guide node for Krea 2 (compatible with both krea2_raw and krea2_turbo). Zero extra Python dependencies."
+        },
+        {
+            "author": "Xabsurd",
+            "title": "ComfyUI-MOSS-LLLite",
+            "id": "comfyui-moss-lllite",
+            "reference": "https://github.com/Xabsurd/ComfyUI-MOSS-LLLite",
+            "files": [
+                "https://github.com/Xabsurd/ComfyUI-MOSS-LLLite"
+            ],
+            "install_type": "git-clone",
+            "description": "Anima-style independent RGB LLLite Tile ControlNet inference nodes for MOSS-Image in ComfyUI. Zero extra Python dependencies."
         }
     ]
 }
