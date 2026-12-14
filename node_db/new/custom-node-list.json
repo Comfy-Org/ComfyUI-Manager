@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "jeankassio",
+            "title": "ComfyUI_MinimaxH3_Style_Selector",
+            "id": "ComfyUI_MinimaxH3_Style_Selector",
+            "reference": "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector",
+            "files": [
+                "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector"
+            ],
+            "install_type": "git-clone",
+            "description": "A visual style prompt selector for MiniMax H3 Image."
+        },
+        {
             "author": "Fablun",
             "title": "Fablun AI Video & Image (H3 Pro Swap)",
             "id": "comfyui-fablun",

@@ -40608,6 +40608,17 @@
             "description": "ComfyUI nodes for the official YuE2 Python pipeline: model loading, style/lyrics input, symbolic composition, semantic generation, acoustic synthesis, stereo decoding and score-conditioned covers. The engine is pinned to YuE2 v0.1.6"
         },
         {
+            "author": "jeankassio",
+            "title": "ComfyUI_MinimaxH3_Style_Selector",
+            "id": "ComfyUI_MinimaxH3_Style_Selector",
+            "reference": "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector",
+            "files": [
+                "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector"
+            ],
+            "install_type": "git-clone",
+            "description": "A visual style prompt selector for MiniMax H3 Image."
+        },
+        {
             "author": "ameyukisora",
             "title": "ComfyUI Empty Latent Advanced",
             "reference": "https://github.com/ameyukisora/ComfyUI-Empty-Latent-Advanced",
@@ -63178,16 +63189,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },{
-            "author": "jeankassio",
-            "title": "ComfyUI_MinimaxH3_Style_Selector",
-            "id": "ComfyUI_MinimaxH3_Style_Selector",
-            "reference": "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector",
-            "files": [
-                "https://github.com/jeankassio/ComfyUI_MinimaxH3_Style_Selector"
-            ],
-            "install_type": "git-clone",
-            "description": "A visual style prompt selector for MiniMax H3 Image."
         }
     ]
 }
