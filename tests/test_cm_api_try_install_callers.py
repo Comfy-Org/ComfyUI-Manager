@@ -1,14 +1,6 @@
-"""The page is asked about a nodepack that another nodepack requests, wherever the request comes from.
-
-A nodepack calls `cm.try-install-custom-node` from a node: ComfyUI runs nodes, `async` or not,
-inside the event loop of its prompt worker thread. It also calls from a route handler, which runs
-in the loop of the server, and from a thread of its own, which has no loop.
-
-The real `confirm_try_install` of each server (`glob` and `legacy`) runs against a stand-in server
-whose loop runs in a thread, as ComfyUI's does; `core` is replaced.
-"""
 import asyncio
 import logging
+import logging.handlers
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -23,12 +15,16 @@ TARGET = {"title": "Other Pack", "installed": "Disabled", "files": [URL]}
 ASKED = ("cm-api-try-install-customnode", {"sender": "Some Pack", "target": TARGET, "msg": "needed for the detector nodes"})
 
 
+def running_loop():
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    return loop
+
+
 class Server:
-    """Holds what the page is sent."""
     def __init__(self):
-        self.loop = asyncio.new_event_loop()
+        self.loop = running_loop()
         self.sent = queue.Queue()
-        threading.Thread(target=self.loop.run_forever, daemon=True).start()
 
     def send_sync(self, event, data, sid=None):
         self.sent.put((event, data))
@@ -41,47 +37,79 @@ def server():
     server.loop.call_soon_threadsafe(server.loop.stop)
 
 
-@pytest.fixture(params=["glob", "legacy"])
-def try_install(request, server):
+@pytest.fixture
+def prompt_worker():
+    loop = running_loop()
+    yield loop
+    loop.call_soon_threadsafe(loop.stop)
+
+
+@pytest.fixture
+def core():
     async def get_data_by_mode(mode, filename):
-        await asyncio.sleep(0.1)  # the list is read from the channel
         return {"custom_nodes": [TARGET]}
 
+    return SimpleNamespace(get_data_by_mode=get_data_by_mode, lookup_customnode_by_url=lambda data, url: dict(TARGET))
+
+
+@pytest.fixture(params=["glob", "legacy"])
+def try_install(request, server, core):
     manager_util = SimpleNamespace(**load_functions(PACKAGE / "common/manager_util.py", {"sanitize_tag"}))
     namespace = {"asyncio": asyncio, "logging": logging, "manager_util": manager_util,
-                 "PromptServer": SimpleNamespace(instance=server),
-                 "core": SimpleNamespace(get_data_by_mode=get_data_by_mode,
-                                         lookup_customnode_by_url=lambda data, url: dict(TARGET))}
+                 "PromptServer": SimpleNamespace(instance=server), "core": core}
     load_functions(PACKAGE / request.param / "manager_server.py", {"_confirm_try_install", "confirm_try_install"}, namespace)
     return lambda: namespace["confirm_try_install"]("Some Pack", URL, "needed for the detector nodes")
 
 
-def in_a_thread(function):
+@pytest.fixture
+def log():
+    records = queue.Queue()
+    handler = logging.handlers.QueueHandler(records)
+    logging.getLogger().addHandler(handler)
+    yield records
+    logging.getLogger().removeHandler(handler)
+
+
+def inside(loop, call):
+    async def run():
+        call()
+
+    asyncio.run_coroutine_threadsafe(run(), loop).result(timeout=5)
+
+
+def from_a_node(server, prompt_worker, call):
+    inside(prompt_worker, call)
+
+
+def from_a_route_handler(server, prompt_worker, call):
+    inside(server.loop, call)
+
+
+def from_a_thread_of_its_own(server, prompt_worker, call):
     with ThreadPoolExecutor(1) as pool:
-        return pool.submit(function).result(timeout=5)
+        pool.submit(call).result(timeout=5)
 
 
-def from_a_node(server, call):
-    """As the prompt worker runs a node: inside its own loop, which ends when the prompt is done."""
-    async def execute():
-        call()
-
-    in_a_thread(lambda: asyncio.run(execute()))
+CALLERS = [from_a_node, from_a_route_handler, from_a_thread_of_its_own]
 
 
-def from_a_route_handler(server, call):
-    async def handler():
-        call()
-
-    asyncio.run_coroutine_threadsafe(handler(), server.loop).result(timeout=5)
-
-
-def from_a_thread_of_its_own(server, call):
-    in_a_thread(call)
-
-
-@pytest.mark.parametrize("caller", [from_a_node, from_a_route_handler, from_a_thread_of_its_own])
-def test_the_page_is_asked_wherever_the_request_comes_from(server, try_install, caller):
-    caller(server, try_install)
+@pytest.mark.parametrize("caller", CALLERS)
+def test_the_page_is_asked_wherever_the_request_comes_from(server, prompt_worker, try_install, caller):
+    caller(server, prompt_worker, try_install)
 
     assert server.sent.get(timeout=5) == ASKED
+
+
+@pytest.mark.parametrize("caller", CALLERS)
+def test_a_list_of_nodepacks_that_cannot_be_read_is_logged(server, prompt_worker, core, try_install, log, caller):
+    async def get_data_by_mode(mode, filename):
+        raise PermissionError(13, "Permission denied", "custom-node-list.json")
+
+    core.get_data_by_mode = get_data_by_mode
+
+    caller(server, prompt_worker, try_install)
+
+    record = log.get(timeout=5)
+    assert (record.levelno, record.getMessage()) == (
+        logging.ERROR,
+        f"[ComfyUI Manager API] Failed to try install '{URL}' - PermissionError: [Errno 13] Permission denied: 'custom-node-list.json'")
