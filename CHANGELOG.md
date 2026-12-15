@@ -123,6 +123,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A failed update of a row in the Custom Nodes Manager of the legacy UI that
+  changed nothing asks for no restart. Such an update, for example one whose
+  fetch failed, still marked the row `Restart Required`, and the end of the
+  batch showed the Restart button and `To apply the
+  installed/updated/disabled/enabled nodepack, please restart ComfyUI.`,
+  though nothing had changed. The legacy server now asks for a restart after
+  a failed update only when the installed nodepacks changed, as it does after
+  a failed install, enable or disable: the row goes back to its button. A
+  failed update that moved the nodepack to another commit, such as one whose
+  install script failed after the pull, still asks for a restart, and so does
+  an update that found nothing new, as before.
 - An update of a nodepack whose fetch fails is reported as failed, on both
   servers and in `cm-cli update`. When the fetch failed, for example because
   the origin of the nodepack could not be reached, the update went on with
