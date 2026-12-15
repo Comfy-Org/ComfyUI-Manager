@@ -155,6 +155,33 @@ def test_a_pull_of_the_glob_core_with_pygit2_that_fails_gives_the_local_changes_
     assert seen(pack) == GIVEN_BACK
 
 
+def a_clone_with_a_staged_change_whose_update_fails(folder, tmp_path):
+    upstream = origin(tmp_path)
+    pack = a_clone(folder, upstream)
+    before_the_pull(pack, upstream)
+    (pack / '__init__.py').write_text('VERSION = 1\nSTAGED = True\n')
+    git(pack, 'add', '__init__.py')
+    (pack / '__init__.py').write_text('VERSION = 1\nMINE = True\n')
+    return pack
+
+
+STAGED_GIVEN_BACK = {'file': 'VERSION = 1\nMINE = True\n', 'staged': 'VERSION = 1\nSTAGED = True\n', 'stashes': []}
+
+
+def test_a_failed_update_gives_back_a_staged_change_as_staged(core, where, custom_nodes, tmp_path, monkeypatch):  # noqa: F811
+    pack = a_clone_with_a_staged_change_whose_update_fails(custom_nodes, tmp_path)
+
+    assert update(core, monkeypatch, pack) == FAILED
+    assert {**seen(pack), 'staged': git(pack, 'show', ':__init__.py')} == {**STAGED_GIVEN_BACK, 'commit': 'version 1'}
+
+
+def test_a_failed_pull_of_the_glob_core_with_pygit2_gives_back_a_staged_change_as_staged(tmp_path):
+    pack = a_clone_with_a_staged_change_whose_update_fails(tmp_path, tmp_path)
+
+    assert pull_of_the_glob_core_with_pygit2(pack).returncode == 1
+    assert {**seen(pack), 'staged': git(pack, 'show', ':__init__.py')} == {**STAGED_GIVEN_BACK, 'commit': 'version 1'}
+
+
 def test_an_update_that_succeeds_leaves_the_local_changes_in_the_stash(core, where, custom_nodes, tmp_path, monkeypatch):  # noqa: F811
     pack = a_clone(custom_nodes, origin(tmp_path))
     (pack / '__init__.py').write_text('VERSION = 1\nMINE = True\n')
