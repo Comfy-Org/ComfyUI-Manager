@@ -153,22 +153,31 @@ def normalize_url(url) -> str:
 
 
 _HOST_OF_GIT_URL = re.compile(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://)?(?:[^/@]*@)?([^/:]*)')
+_PROXY_BEFORE_URL = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*://[^/]*/+(?=https?://)', re.IGNORECASE)
+_PORT_BEFORE_PATH = re.compile(r':[0-9]*(?=/|$)')
 
 
-def normalize_to_github_id(url) -> str:
-    if 'github' in _HOST_OF_GIT_URL.match(url).group(1).lower() or (GITHUB_ENDPOINT is not None and GITHUB_ENDPOINT in url):
-        author = os.path.basename(os.path.dirname(url))
+def _without_mirror_or_proxy(url):
+    mirror = (GITHUB_ENDPOINT or '').rstrip('/')
+    if mirror and url.startswith(mirror + '/'):
+        url = 'https://github.com' + url[len(mirror):]
+    return _PROXY_BEFORE_URL.sub('', url, count=1)
 
-        if ':' in author:
-            author = author.rsplit(':', 1)[1]
 
-        repo_name = os.path.basename(url)
-        if repo_name.endswith('.git'):
-            repo_name = repo_name[:-4]
+def normalize_to_github_id(url) -> 'str | None':
+    url = _without_mirror_or_proxy(url)
+    host = _HOST_OF_GIT_URL.match(url)
+    host_name = host.group(1).lower()
+    if 'github' not in host_name or host_name == 'gist.github.com' or host_name.endswith('githubusercontent.com'):
+        return None
+    has_scheme = '://' in url[:host.end()]
+    after_host = url[host.end():]
+    port = _PORT_BEFORE_PATH.match(after_host) if has_scheme else None
+    path = after_host[port.end():] if port else after_host.lstrip(':')
 
-        return f"{author}/{repo_name}"
-
-    return None
+    parts = [x for x in re.split('[?#]', path)[0].split('/') if x]
+    is_owner_and_name_only = len(parts) == 2
+    return f"{parts[0]}/{parts[1].removesuffix('.git')}" if is_owner_and_name_only else None
 
 
 _HTTP_URL_WITH_CREDENTIALS = re.compile(r'^(https?://)([^/]*)@([^/]*)', re.IGNORECASE)
@@ -215,11 +224,14 @@ def environment_with_credentials(credentials):
     return environment
 
 
+def goes_through_mirror_or_proxy(url):
+    return _without_mirror_or_proxy(url) != url
+
+
 def get_url_for_clone(url):
-    url = normalize_url(url)
+    github_id = normalize_to_github_id(url)
+    if github_id is None or goes_through_mirror_or_proxy(url):
+        return url
 
-    if GITHUB_ENDPOINT is not None and url.startswith('https://github.com/'):
-        url = GITHUB_ENDPOINT + url[18:] # url[18:] -> remove `https://github.com`
-
-    return url
+    return f"{(GITHUB_ENDPOINT or '').rstrip('/') or 'https://github.com'}/{github_id}"
     

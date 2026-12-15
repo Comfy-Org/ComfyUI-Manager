@@ -1343,23 +1343,7 @@ export class CustomNodesManager {
 	
 		const data = res.data;
 
-		const findNode = (k, title) => {
-			let item = node_packs[k];
-			if (item) {
-				return item;
-			}
-			
-			// git url
-			if (k.includes("/")) {
-				const gitName = k.split("/").pop();
-				item = node_packs[gitName];
-				if (item) {
-					return item;
-				}
-			}
-			
-			return node_packs[title];
-		}
+		const findNode = (k, metadata) => node_packs[k] ?? node_packs[metadata?.id] ?? node_packs[metadata?.title_aux];
 
 		const repositoryKey = (url) => url.toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
 		const isOwnMapping = (k, item) => k == item.key || (item.repository && repositoryKey(item.repository) == repositoryKey(k));
@@ -1367,7 +1351,7 @@ export class CustomNodesManager {
 		const packsWithOwnMapping = new Set();
 		Object.keys(data).forEach(k => {
 			const [nodes, metadata] = data[k];
-			const nodeItem = nodes?.length && findNode(k, metadata?.title_aux);
+			const nodeItem = nodes?.length && findNode(k, metadata);
 			if (nodeItem && isOwnMapping(k, nodeItem)) {
 				packsWithOwnMapping.add(nodeItem);
 			}
@@ -1380,8 +1364,7 @@ export class CustomNodesManager {
 		Object.keys(data).forEach(k => {
 			const [nodes, metadata] = data[k];
 			if (nodes?.length) {
-				const title = metadata?.title_aux;
-				const nodeItem = findNode(k, title);
+				const nodeItem = findNode(k, metadata);
 				if (nodeItem && (isOwnMapping(k, nodeItem) || !packsWithOwnMapping.has(nodeItem))) {
 
 					// deduped
@@ -1968,14 +1951,8 @@ export class CustomNodesManager {
 			let aux_id_to_pack = {};
 			for(let k in this.custom_nodes) {
 				let nodepack = this.custom_nodes[k];
-				let aux_id;
-				if(nodepack.repository?.startsWith('https://github.com')) {
-					aux_id = nodepack.repository.split('/').slice(-2).join('/');
-					aux_id_to_pack[aux_id] = nodepack;
-				}
-				else if(nodepack.repository) {
-					aux_id = nodepack.repository.split('/').slice(-1);
-					aux_id_to_pack[aux_id] = nodepack;
+				if(nodepack.aux_id) {
+					aux_id_to_pack[nodepack.aux_id] = nodepack;
 				}
 			}
 
@@ -2085,14 +2062,8 @@ export class CustomNodesManager {
 		let aux_id_to_pack = {};
 		for(let k in this.custom_nodes) {
 			let nodepack = this.custom_nodes[k];
-			let aux_id;
-			if(nodepack.repository?.startsWith('https://github.com')) {
-				aux_id = nodepack.repository.split('/').slice(-2).join('/');
-				aux_id_to_pack[aux_id] = nodepack;
-			}
-			else if(nodepack.repository) {
-				aux_id = nodepack.repository.split('/').slice(-1);
-				aux_id_to_pack[aux_id] = nodepack;
+			if(nodepack.aux_id) {
+				aux_id_to_pack[nodepack.aux_id] = nodepack;
 			}
 		}
 
