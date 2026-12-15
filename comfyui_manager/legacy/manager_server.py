@@ -715,8 +715,8 @@ async def task_worker():
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
 
-        failure_shows_in_installed = kind in ('install', 'enable', 'disable', 'update')
-        installed = installed_folders() if failure_shows_in_installed else None
+        change_shows_in_installed = kind in ('install', 'enable', 'disable', 'update')
+        installed = installed_folders() if change_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -763,7 +763,7 @@ async def task_worker():
             cur_batch.nodepack_result[ui_id] = msg
             ui_target = "nodepack_manager"
 
-        if installed is not None and cur_batch.nodepack_result[ui_id] not in ('success', 'skip'):
+        if installed is not None and cur_batch.nodepack_result[ui_id] != 'success':
             restart_required = installed_folders() != installed
         else:
             restart_required = ui_target == "nodepack_manager"
