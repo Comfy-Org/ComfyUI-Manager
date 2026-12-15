@@ -238,9 +238,10 @@ def gitpull(path):
 
     # Pull the latest changes from the remote repository
     with open_repo(path) as repo:
+        stashed = False
         if repo.is_dirty():
             print(f"STASH: '{path}' is dirty.")
-            repo.stash()
+            stashed = repo.stash()
 
         commit_hash = repo.head_commit_hexsha
         try:
@@ -291,6 +292,11 @@ def gitpull(path):
                 print("CUSTOM NODE PULL: Fail")  # update fail
         except Exception as e:
             print(e)
+            if stashed:
+                try:
+                    repo.give_back_stash()
+                except Exception:
+                    print(f"[ComfyUI-Manager] The local changes are in the git stash of '{path}'")
             print("CUSTOM NODE PULL: Fail")  # unknown git error
             sys.exit(1)
 

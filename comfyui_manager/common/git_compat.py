@@ -312,7 +312,23 @@ class GitRepo(ABC):
     def get_ref_object(self, ref_name: str): ...
 
     @abstractmethod
-    def stash(self): ...
+    def stash(self) -> bool:
+        """Stash the local changes. False when there was nothing that git stashes."""
+
+    @abstractmethod
+    def stash_pop(self): ...
+
+    def give_back_stash(self):
+        """Pop the stash onto the commit of HEAD. A stash that does not fit stays, and the files are the committed ones."""
+        head = self.head_commit_hexsha
+        # a pull that stopped halfway leaves files of the new commit
+        self.reset_hard(head)
+        try:
+            self.stash_pop()
+        except Exception:
+            # this takes the conflict markers out of the files
+            self.reset_hard(head)
+            raise
 
     @abstractmethod
     def pull_ff_only(self): ...
@@ -503,7 +519,12 @@ class _GitPythonRepo(GitRepo):
         )
 
     def stash(self):
+        before = self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
         self._repo.git.stash()
+        return self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != before
+
+    def stash_pop(self):
+        self._repo.git.stash('pop')
 
     def pull_ff_only(self):
         self._repo.git.pull('--ff-only')
@@ -864,7 +885,15 @@ class _Pygit2Repo(GitRepo):
             self._repo.stash(sig)
         except KeyError:
             # nothing to stash, which is no error for git: a submodule that is at another commit makes the repository dirty
-            pass
+            return False
+        return True
+
+    def stash_pop(self):
+        # `stash_pop` of pygit2 drops a stash that it applied with conflicts
+        self._repo.stash_apply()
+        if self._repo.index.conflicts is not None:
+            raise GitCommandError("The stash does not fit the commit")
+        self._repo.stash_drop()
 
     def pull_ff_only(self):
         branch_name = self.active_branch_name
