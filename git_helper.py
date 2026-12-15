@@ -196,9 +196,13 @@ def gitpull(path):
 
     # Pull the latest changes from the remote repository
     repo = git.Repo(path)
+    stashed = False
     if repo.is_dirty():
         print(f"STASH: '{path}' is dirty.")
+        stash = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
         repo.git.stash()
+        # git stashes nothing when the only change is the commit of a submodule
+        stashed = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != stash
 
     commit_hash = repo.head.commit.hexsha
     try:
@@ -252,6 +256,15 @@ def gitpull(path):
             print("CUSTOM NODE PULL: Fail")  # update fail
     except Exception as e:
         print(e)
+        if stashed:
+            try:
+                # a pull that stopped halfway leaves files of the new commit
+                repo.git.reset('--hard')
+                repo.git.stash('pop')
+            except git.GitCommandError:
+                # git keeps a stash that does not fit; this takes its conflict markers out of the files
+                repo.git.reset('--hard')
+                print(f"[ComfyUI-Manager] The local changes are in the git stash of '{path}'")
         print("CUSTOM NODE PULL: Fail")  # unknown git error
         sys.exit(1)
 

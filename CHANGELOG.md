@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### A failed update gives back the local changes of a nodepack
+
+An update of a git nodepack, and of ComfyUI, stashes the changes of the
+tracked files before it pulls. When the update then failed, the changes stayed
+in the stash: the files were the committed ones again, the update said only
+that it failed, and nothing named the stash. A failed update now gives the
+changes back: the files are as they were before the update, at the commit the
+nodepack was at, and no stash of the Manager is left. This holds when the
+update fails before the pull, in the pull, and after it, when the pull is
+undone because the submodules cannot be updated. A stash that the user made
+stays where it is. An update that succeeds leaves the changes in the stash, as
+before, and the failure that is shown is the same as before.
+
+When the changes cannot be given back, because the nodepack is no longer at
+the commit that they were made on, they stay in the stash, the files are the
+committed ones without conflict markers, and the terminal log says
+`The local changes are in the git stash of '<path>'`.
+
 ### `cm-cli update` prints a failure on lines of its own
 
 The line `Updating: <name>` had no line end, so the next line ran into it, as
