@@ -123,6 +123,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A nodepack can ask for another nodepack from its nodes and its routes, on
+  both servers. A nodepack asks for another nodepack it needs through the API
+  `cm.try-install-custom-node`, and the page then asks the user to enable it.
+  A call from a node, `async` or not, or from a route handler failed with
+  `RuntimeError: asyncio.run() cannot be called from a running event loop`,
+  and the page asked nothing: ComfyUI runs nodes inside the event loop of its
+  prompt worker, and route handlers inside the event loop of the server. Only
+  a call from a thread of the nodepack's own reached the page. The page is now
+  asked from each of these places. The call returns at once, and the page is
+  asked as soon as the list of nodepacks is read.
 - A click of the legacy UI whose request gets no answer, for example because
   ComfyUI was stopped, shows **No connection to ComfyUI**: ComfyUI does not
   answer, so the action cannot be done now. The message is the same for every

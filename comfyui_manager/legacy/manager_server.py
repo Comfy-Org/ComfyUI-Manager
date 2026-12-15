@@ -2077,7 +2077,8 @@ async def _confirm_try_install(sender, custom_node_url, msg):
 
 
 def confirm_try_install(sender, custom_node_url, msg):
-    asyncio.run(_confirm_try_install(sender, custom_node_url, msg))
+    # Nodepacks call this from a node, which runs in the loop of the prompt worker, from a route handler, and from threads without a loop.
+    asyncio.run_coroutine_threadsafe(_confirm_try_install(sender, custom_node_url, msg), PromptServer.instance.loop)
 
 
 cm_global.register_api('cm.try-install-custom-node', confirm_try_install)
