@@ -26,6 +26,10 @@ and so is **Install via Git URL** of such a URL. A URL on
 a registry nodepack whose `repository` is a gist is cloned from the gist, and
 no longer from `https://github.com/<owner>/<gist id>`.
 
+What a clone writes about its address, the line `Download: git clone
+'<address>'` and the reason when it does not go through, is written without
+the user and the password of the address.
+
 **Install via Git URL**, `cm-cli install <url>` and `cm-cli reinstall <url>`
 with a URL that has a query, such as
 `https://github.com/owner/repo?tab=readme-ov-file`, named the folder

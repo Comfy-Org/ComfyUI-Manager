@@ -616,7 +616,7 @@ emit(sent)
 ''') == []
 
 
-RESTORE_ONLY = CLONES + '''
+SNAPSHOT = '''
 NODE_LIST[:] = []
 REGISTRY[:] = %(registry)r
 core.repo_switch_commit = lambda path, commit_hash: False
@@ -625,6 +625,8 @@ reload()
 snapshot_path = pathlib.Path(tmp) / 'snapshot.json'
 snapshot_path.write_text(json.dumps({'cnr_custom_nodes': {}, 'file_custom_nodes': [],
                                      'git_custom_nodes': {%(origin)r: {'hash': '0123456789abcdef0123456789abcdef01234567', 'disabled': False}}}))
+'''
+RESTORE_ONLY = CLONES + SNAPSHOT + '''
 asyncio.run(core.restore_snapshot(str(snapshot_path)))
 emit({'clones': clones, 'folders': listing()})
 '''
@@ -642,6 +644,63 @@ def test_a_restore_clones_a_url_of_github_at_its_address_however_the_snapshot_wr
 def test_a_restore_clones_an_origin_behind_a_proxy_through_the_proxy(registry, folder):
     assert _run_child(test_invalid_installation.PRELUDE + RESTORE_ONLY % {"registry": registry, "origin": PROXIED}) == {
         "clones": [[PROXIED, folder]], "folders": [folder]}
+
+
+WRITTEN = '''
+import contextlib, io
+written = io.StringIO()
+logging.getLogger().addHandler(logging.StreamHandler(written))
+clones = []
+'''
+RESTORE_AND_WHAT_IS_WRITTEN = SNAPSHOT + WRITTEN + '''
+clone_stand_in(fails=%(fails)r, cloned=clones)
+with contextlib.redirect_stdout(written):
+    asyncio.run(core.restore_snapshot(str(snapshot_path)))
+emit({'clones': clones, 'written': [line for line in written.getvalue().splitlines() if %(host)r in line]})
+'''
+LAB_WITH_A_LOGIN = "https://zz-user:zz-pass@gitlab.example.invalid/zz-owner/zz-lab.git"
+GIST_WITH_A_LOGIN = "https://zz-user:zz-pass@gist.github.com/zz-owner/0123abcd.git"
+
+
+@pytest.mark.parametrize("origin, host, folder", [(LAB_WITH_A_LOGIN, "gitlab.example.invalid", "zz-lab"), (GIST_WITH_A_LOGIN, "gist.github.com", "0123abcd")],
+                         ids=["another host", "a gist"])
+@pytest.mark.parametrize("fails", [False, True], ids=["cloned", "the clone fails"])
+def test_a_restore_clones_a_url_with_a_user_and_a_password_as_written_and_writes_its_address_without_them(origin, host, folder, fails):
+    address = origin.replace("zz-user:zz-pass@", "")
+    assert _run_child(test_invalid_installation.PRELUDE + RESTORE_AND_WHAT_IS_WRITTEN % {"registry": [], "origin": origin, "fails": fails, "host": host}) == {
+        "clones": [[origin, folder]],
+        "written": [f"Download: git clone '{address}'"] + ([f"Install(git-clone) error[2]: {address} / the remote end hung up unexpectedly"] if fails else [])}
+
+
+CLONE_AND_WHAT_IS_WRITTEN = WRITTEN + '''
+reload()
+core.manager_funcs.run_script = lambda cmd, *args, **kwargs: 1
+clone_stand_in(fails=%(clone_fails)r, cloned=clones)
+if %(script_fails)r:
+    del manager.execute_install_script
+    (nodes / 'zz-lab').mkdir()
+    (nodes / 'zz-lab/install.py').write_text('')
+core.platform.system = lambda: %(system)r
+with contextlib.redirect_stdout(written):
+    result = manager.repo_install(%(url)r, str(nodes / 'zz-lab'), instant_execution=%(system)r != 'Windows')
+emit({'clones': clones, 'said': result.msg, 'written': [line for line in written.getvalue().splitlines() if 'gitlab.example.invalid' in line]})
+'''
+LAB = "https://gitlab.example.invalid/zz-owner/zz-lab.git"
+DOWNLOAD = f"Download: git clone '{LAB}'"
+
+
+@pytest.mark.parametrize("url, clone_fails, script_fails, system, cloned, said, written", [
+    ("https://zz-user:zz-pass@gitlab.example.invalid/zz-owner/zz-comfyui-manager", False, False, "Linux", False,
+     "ignored: installing 'https://gitlab.example.invalid/zz-owner/zz-comfyui-manager'", []),
+    ("https://zz-user:zz-pass@[gitlab.example.invalid/zz-owner/zz-lab", False, False, "Linux", False,
+     "Invalid git url: https://[gitlab.example.invalid/zz-owner/zz-lab", []),
+    (LAB_WITH_A_LOGIN, True, False, "Windows", True, f"Failed to clone repo: {LAB}", [DOWNLOAD]),
+    (LAB_WITH_A_LOGIN, False, True, "Linux", True, f"Failed to execute install script: {LAB}", [DOWNLOAD, f"install script failed: {LAB}"]),
+], ids=["the Manager itself", "no git url", "the clone of the script fails", "the install script fails"])
+def test_a_clone_that_does_not_go_through_says_why_with_the_address_without_its_user_and_password(url, clone_fails, script_fails, system, cloned, said, written):
+    assert _run_child(test_invalid_installation.PRELUDE + CLONE_AND_WHAT_IS_WRITTEN % {
+        "url": url, "clone_fails": clone_fails, "script_fails": script_fails, "system": system}) == {
+        "clones": [[url, "zz-lab"]] if cloned else [], "said": said, "written": written}
 
 
 def test_install_via_git_url_of_a_url_behind_a_proxy_clones_through_the_proxy_also_as_a_registry_nodepack():

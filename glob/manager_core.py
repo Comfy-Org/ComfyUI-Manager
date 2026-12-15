@@ -1403,10 +1403,10 @@ class UnifiedManager:
         result.append(url)
 
         if 'comfyui-manager' in url.lower():
-            return result.fail(f"ignored: installing '{url}'")
+            return result.fail(f"ignored: installing '{git_utils.url_without_credentials(url)}'")
 
         if not is_valid_url(url):
-            return result.fail(f"Invalid git url: {url}")
+            return result.fail(f"Invalid git url: {git_utils.url_without_credentials(url)}")
 
         if url.endswith("/"):
             url = url[:-1]
@@ -1414,12 +1414,12 @@ class UnifiedManager:
         try:
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
-            print(f"Download: git clone '{clone_url}'")
+            print(f"Download: git clone '{git_utils.url_without_credentials(clone_url)}'")
 
             if not instant_execution and platform.system() == 'Windows':
                 res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
                 if res != 0:
-                    return result.fail(f"Failed to clone repo: {clone_url}")
+                    return result.fail(f"Failed to clone repo: {git_utils.url_without_credentials(clone_url)}")
             else:
                 clone_progress = GitProgress()
                 repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
@@ -1430,18 +1430,18 @@ class UnifiedManager:
             self.processed_install.discard(os.path.join(repo_path, 'install.py'))
 
             def postinstall():
-                return self.execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
+                return self.execute_install_script(git_utils.url_without_credentials(url), repo_path, instant_execution=instant_execution, no_deps=no_deps)
 
             if return_postinstall:
                 return result.with_postinstall(postinstall)
             else:
                 if not postinstall():
-                    return result.fail(f"Failed to execute install script: {url}")
+                    return result.fail(f"Failed to execute install script: {git_utils.url_without_credentials(url)}")
 
         except Exception as e:
             traceback.print_exc()
             reason = failure_reason(e, clone_progress)
-            return result.fail(f"Install(git-clone) error[2]: {url} / {reason}", reason)
+            return result.fail(f"Install(git-clone) error[2]: {git_utils.url_without_credentials(url)} / {reason}", reason)
 
         print("Installation was successful.")
         return result
