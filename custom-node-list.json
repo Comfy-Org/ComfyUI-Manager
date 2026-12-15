@@ -63027,6 +63027,17 @@
             "description": "Seedance 2.5, Seedance 2.0, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. One key from the environment, no extra packages."
         },
         {
+            "author": "wyun100",
+            "title": "WanYou Video & Image API (Seedance 2.5, Wan 3.0, MiniMax H3, Kling 4.0, GPT-Image-2)",
+            "id": "comfyui-wanyou-api",
+            "reference": "https://github.com/wyun100/ComfyUI-WanYou-API",
+            "files": [
+                "https://github.com/wyun100/ComfyUI-WanYou-API"
+            ],
+            "install_type": "git-clone",
+            "description": "Unified AI video & image nodes via lxmone.xyz: Seedance 2.5 / 2.0 (即梦/豆包), Wan 3.0 (万相), MiniMax H3 (海螺), Kling 4.0 (可灵), Grok Video, GPT-Image-2 / GPT Image 2, Seedream 5.0 Pro, Nano Banana, live model catalog & shot chaining."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63244,17 +63255,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "wyun100",
-            "title": "WanYou Video & Image API (Seedance 2.5, Wan 3.0, MiniMax H3, Kling 4.0, GPT-Image-2)",
-            "id": "comfyui-wanyou-api",
-            "reference": "https://github.com/wyun100/ComfyUI-WanYou-API",
-            "files": [
-                "https://github.com/wyun100/ComfyUI-WanYou-API"
-            ],
-            "install_type": "git-clone",
-            "description": "Unified AI video & image nodes via lxmone.xyz: Seedance 2.5 / 2.0 (即梦/豆包), Wan 3.0 (万相), MiniMax H3 (海螺), Kling 4.0 (可灵), Grok Video, GPT-Image-2 / GPT Image 2, Seedream 5.0 Pro, Nano Banana, live model catalog & shot chaining."
         }
     ]
 }
