@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### `cm-cli update` prints a failure on lines of its own
+
+The line `Updating: <name>` had no line end, so the next line ran into it, as
+in `Updating: <name>ERROR: An error occurred while updating '<name>'.`. It now
+ends its line. `[1/1] Post update: <name>` was printed for every nodepack, also
+one whose update failed or that was already up to date; it is now printed only
+for a nodepack that was updated, before its install script runs. An update of
+a nodepack folder that has no `.git`, such as a link to a folder or a
+ComfyUI-Manager that was not installed with git, said `Path not found: <path>`
+of a folder that is there. **Update All** and `cm-cli update` now say
+`Not a git repository: <path>`.
+
 ### The result of Update ComfyUI is titled Update ComfyUI
 
 The result of **Update ComfyUI** in the Manager menu was shown in a dialog
