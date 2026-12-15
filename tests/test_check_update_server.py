@@ -476,13 +476,13 @@ emit({{'ended': ended(('update', ('upd', 'zz-upd', 'unknown'))), 'moved': core.g
     assert data == {'ended': {'upd': [result, True]}, 'moved': True}
 
 
-def test_an_update_with_nothing_to_do_asks_for_a_restart():
+def test_an_update_with_nothing_to_do_asks_for_no_restart():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-tip'), str(nodes / 'zz-tip')], check=True)
 reload()
 emit(ended(('update', ('tip', 'zz-tip', 'unknown'))))
 ''')
-    assert data == {'tip': ['skip', True]}
+    assert data == {'tip': ['skip', False]}
 
 
 def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart():
