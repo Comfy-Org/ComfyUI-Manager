@@ -123,9 +123,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
-- `cm-cli update` prints the failure of an update on lines of its own. The
-  line `Updating: <name>` had no line end, so the next line ran into it, as
-  in `Updating: <name>ERROR: An error occurred while updating '<name>'.`.
+- `cm-cli update` and both servers print `Updating: <name>` as a line of its
+  own. It had no line end, so the next line ran into it: `cm-cli update`
+  printed `Updating: <name>ERROR: An error occurred while updating '<name>'.`,
+  and the log of a server kept the updates of one run on one line, each after
+  the codes that clear a line of a terminal.
   `[1/1] Post update: <name>` was printed for every nodepack, also one whose
   update failed or that was already up to date; it is now printed only for a
   nodepack that was updated, before its install script runs. An update of a
