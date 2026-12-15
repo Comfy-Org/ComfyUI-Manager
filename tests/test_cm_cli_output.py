@@ -347,7 +347,7 @@ scope['update_comfyui']()
 ''') == ["Updating ComfyUI has failed: fatal: 'gone' does not appear to be a git repository"]
 
 
-def test_update_of_a_nodepack_whose_fetch_fails_says_why():
+def test_update_of_a_nodepack_whose_fetch_fails_says_why_on_lines_of_its_own():
     assert said('''
 os.environ['LC_ALL'] = 'C'
 origin = pathlib.Path(tmp) / 'origin'
@@ -356,9 +356,34 @@ subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid'
 subprocess.run(['git', 'clone', '-q', str(origin), GIT_PACK[1]], check=True)
 subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=GIT_PACK[1], check=True)
 manager.unknown_active_nodes['git-pack'] = GIT_PACK
-scope, lines = cm_cli('update_node')
-scope['update_node']('git-pack', cnt_msg='1/1')
-print()
+scope, lines = cm_cli('update_parallel', 'update_node')
+terminal, sys.stdout = sys.stdout, rich.get_console().file
+scope['update_parallel'](['git-pack'])
+sys.stdout = terminal
 lines = (lambda said=lines: [line.replace(os.sep, '/').replace(tmp.replace(os.sep, '/'), '<tmp>') for line in said()])
-''') == ["ERROR: An error occurred while updating 'git-pack'.",
+''') == ['Updating: git-pack', "ERROR: An error occurred while updating 'git-pack'.",
          "Failed to fetch: <tmp>/custom_nodes/git-pack / fatal: 'gone' does not appear to be a git repository"]
+
+
+@pytest.mark.parametrize('result, lines', [
+    ("core.ManagedResult('skip').with_msg('Up to date')", []),
+    ("core.ManagedResult('update-git').with_postinstall(lambda: core.print('the install script ran'))",
+     ['[1/1] Post update: git-pack@unknown', 'the install script ran']),
+], ids=['up_to_date', 'updated'])
+def test_post_update_is_only_for_a_nodepack_that_was_updated(result, lines):
+    assert said(f'''
+scope, lines = cm_cli('update_parallel', update_node=lambda *args, **kwargs: {result}.with_target('git-pack@unknown'))
+scope['update_parallel'](['git-pack'])
+''') == lines
+
+
+def test_update_of_a_nodepack_folder_that_is_not_a_git_repository_says_so():
+    assert said('''
+os.mkdir(GIT_PACK[1])
+manager.unknown_active_nodes['git-pack'] = GIT_PACK
+scope, lines = cm_cli('update_node')
+terminal, sys.stdout = sys.stdout, rich.get_console().file
+scope['update_node']('git-pack', cnt_msg='1/1')
+sys.stdout = terminal
+lines = (lambda said=lines: [line.replace(os.sep, '/').replace(tmp.replace(os.sep, '/'), '<tmp>') for line in said()])
+''') == ['Updating: git-pack', "ERROR: An error occurred while updating 'git-pack'.", 'Not a git repository: <tmp>/custom_nodes/git-pack']
