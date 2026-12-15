@@ -140,3 +140,24 @@ def test_url_of_another_shape_is_cloned_into_the_folder_named_after_the_reposito
 def test_url_of_another_shape_of_the_repository_in_the_folder_of_an_earlier_url_install_is_not_cloned_again(core, custom_nodes, url):
     git(custom_nodes, 'clone', '-q', URL, 'zz')
     assert by_url(core, custom_nodes, url) == [False, "Already exists: '<custom_nodes>/zz'", ['zz']]
+
+
+@pytest.mark.parametrize('core', ['glob'], indirect=True)
+@pytest.mark.parametrize('registry', [[], [{'id': 'zz-gone', 'repository': 'https://verify.invalid/grp/gone'}]],
+                         ids=['url', 'url-of-a-registry-nodepack'])
+def test_cm_cli_install_of_a_url_git_cannot_clone_prints_the_line_where_git_says_why(core, custom_nodes, monkeypatch, tmp_path, registry):
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '2')
+    monkeypatch.setenv('GIT_CONFIG_KEY_1', f'url.{tmp_path}/grp/.insteadOf')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_1', 'https://verify.invalid/grp/')
+
+    async def get_cnr_data(*args, **kwargs):
+        return registry
+
+    monkeypatch.setattr(core.cnr_utils, 'get_cnr_data', get_cnr_data)
+    said = []
+    load_functions(ROOT / 'cm_cli/__main__.py', {'install_node'}, {
+        'asyncio': asyncio, 'glob_core': core, 'git_utils': core.git_utils, 'print': lambda *objects, **kwargs: said.append(' '.join(objects)),
+        'cmd_ctx': SimpleNamespace(no_deps=True)})['install_node']('https://verify.invalid/grp/gone')
+
+    assert said[-1:] == ["ERROR: An error occurred while installing 'https://verify.invalid/grp/gone'."]
+    assert said[-2].endswith(f" / fatal: '{tmp_path}/grp/gone' does not appear to be a git repository")

@@ -407,7 +407,8 @@ def test_update_of_comfyui_whose_fetch_fails_says_why(cm_cli, core, tmp_path, mo
     assert cm_cli.said() == ["Updating ComfyUI has failed: fatal: 'gone' does not appear to be a git repository"]
 
 
-def test_update_of_a_nodepack_whose_fetch_fails_says_why(cm_cli, manager, git_pack, tmp_path, monkeypatch):  # noqa: F811
+@pytest.fixture
+def pack_whose_fetch_fails(manager, git_pack, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv('LC_ALL', 'C')
     origin = tmp_path / 'origin'
     subprocess.run(['git', 'init', '-q', '-b', 'main', str(origin)], check=True)
@@ -416,11 +417,49 @@ def test_update_of_a_nodepack_whose_fetch_fails_says_why(cm_cli, manager, git_pa
     subprocess.run(['git', 'clone', '-q', str(origin), git_pack[1]], check=True)
     subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=git_pack[1], check=True)
     manager.unknown_active_nodes['git-pack'] = git_pack
+    return git_pack[1]
 
+
+def test_update_of_a_nodepack_whose_fetch_fails_says_why(cm_cli, pack_whose_fetch_fails):
     cm_cli('update_node')['update_node']('git-pack', cnt_msg='1/1')
 
     assert cm_cli.said() == ["ERROR: An error occurred while updating 'git-pack'.",
-                             f"Failed to fetch: {git_pack[1]} / fatal: 'gone' does not appear to be a git repository"]
+                             f"Failed to fetch: {pack_whose_fetch_fails} / fatal: 'gone' does not appear to be a git repository"]
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+def test_update_that_fails_prints_its_failure_on_lines_of_its_own_and_no_post_update(cm_cli, pack_whose_fetch_fails, monkeypatch):
+    scope = cm_cli('update_parallel', 'update_node')
+    monkeypatch.setattr(sys, 'stdout', rich.get_console().file)
+
+    scope['update_parallel'](['git-pack'])
+
+    assert cm_cli.said() == ['Updating: git-pack', "ERROR: An error occurred while updating 'git-pack'.",
+                             f"Failed to fetch: {pack_whose_fetch_fails} / fatal: 'gone' does not appear to be a git repository"]
+
+
+@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('updated, lines', [
+    (False, []),
+    (True, ['[1/1] Post update: git-pack@unknown', 'the install script ran']),
+], ids=['up_to_date', 'updated'])
+def test_post_update_is_only_for_a_nodepack_that_was_updated(cm_cli, core, updated, lines):  # noqa: F811
+    result = core.ManagedResult('update-git').with_postinstall(lambda: core.print('the install script ran')) if updated else \
+        core.ManagedResult('skip').with_msg('Up to date')
+    scope = cm_cli('update_parallel', update_node=lambda *args, **kwargs: result.with_target('git-pack@unknown'))
+
+    scope['update_parallel'](['git-pack'])
+
+    assert cm_cli.said() == lines
+
+
+def test_update_of_a_nodepack_folder_that_is_not_a_git_repository_says_so(cm_cli, manager, git_pack):  # noqa: F811
+    os.mkdir(git_pack[1])
+    manager.unknown_active_nodes['git-pack'] = git_pack
+
+    cm_cli('update_node')['update_node']('git-pack', cnt_msg='1/1')
+
+    assert cm_cli.said() == ["ERROR: An error occurred while updating 'git-pack'.", f"Not a git repository: {git_pack[1]}"]
 
 
 ZZ_LISTED = {'zz-pack': {'title': 'ZZ Pack', 'author': 'zz-owner', 'files': ['https://github.com/zz-owner/zz-pack.git']},
