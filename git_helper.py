@@ -260,7 +260,7 @@ def gitpull(path):
             try:
                 # a pull that stopped halfway leaves files of the new commit
                 repo.git.reset('--hard')
-                repo.git.stash('pop')
+                repo.git.stash('pop', '--index')
             except git.GitCommandError:
                 # git keeps a stash that does not fit; this takes its conflict markers out of the files
                 repo.git.reset('--hard')
