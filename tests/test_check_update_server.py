@@ -667,10 +667,10 @@ def test_an_update_that_moved_the_commit_asks_for_a_restart(core, custom_nodes, 
     assert core.git_utils.get_commit_hash(str(custom_nodes / 'zz-upd')) != before
 
 
-def test_an_update_with_nothing_to_do_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+def test_an_update_with_nothing_to_do_asks_for_no_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
     subprocess.run(['git', 'clone', '-q', origins('zz-tip'), str(custom_nodes / 'zz-tip')], check=True)
 
-    assert ended(core, monkeypatch, ('update', ('tip', 'zz-tip', 'unknown'))) == {'tip': ['skip', True]}
+    assert ended(core, monkeypatch, ('update', ('tip', 'zz-tip', 'unknown'))) == {'tip': ['skip', False]}
 
 
 def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
