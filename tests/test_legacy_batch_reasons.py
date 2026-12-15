@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
+from _install_flags_testutil import import_reader
 from legacy_html_testutil import PACKAGE
 
 SERVER = PACKAGE / "legacy/manager_server.py"
@@ -41,7 +42,8 @@ def send(batch, security_level="normal", allow_git_url_install=False):
         "routes": SimpleNamespace(post=lambda path: lambda handler: handler),
         "manager_security": manager_security(), "args": SimpleNamespace(listen="127.0.0.1"), "is_local_mode": True,
         "core": SimpleNamespace(get_config=lambda: {"security_level": security_level, "network_mode": "public",
-                                                    "allow_git_url_install": allow_git_url_install}),
+                                                    "allow_git_url_install": allow_git_url_install},
+                                unknown_node_id=import_reader("legacy").unknown_node_id),
         "get_risky_level": high_risk, "temp_queue_batch": queued, "task_worker_lock": threading.Lock(),
         "finalize_temp_queue_batch": lambda batch, failed: None, "_queue_start": lambda: None,
         "SECURITY_MESSAGE_FLAG_GIT_URL": "{listen} {network_mode}",
