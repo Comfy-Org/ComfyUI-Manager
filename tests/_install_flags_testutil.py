@@ -45,8 +45,10 @@ Spec SoT: ~/.claude/pair-cowork/scratch/gm-team/goal265-spec.md §4
 
 from __future__ import annotations
 
+import atexit
 import importlib
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -98,6 +100,7 @@ def ensure_comfy_stubs() -> None:
         sys.modules["folder_paths"] = fp
     if not hasattr(fp, "get_system_user_directory"):
         base = tempfile.mkdtemp(prefix="cm-flags-test-user-")
+        atexit.register(shutil.rmtree, base, ignore_errors=True)
         setattr(fp, "get_system_user_directory",
                 lambda name: os.path.join(base, name))
 
