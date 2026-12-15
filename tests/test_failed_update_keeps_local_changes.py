@@ -1,9 +1,3 @@
-"""An update that fails gives back the local changes that it stashed.
-
-Each case updates a clone with a changed tracked file and reads the nodepack afterwards: its file, its commit and its
-stashes. The update runs through `do_update` of the glob server or the queue of the legacy server, in the server process
-(GitPython) or in the git helper on each backend, and as `git_pull` of the glob core in a process with the pygit2 backend.
-"""
 import asyncio
 import logging
 import os

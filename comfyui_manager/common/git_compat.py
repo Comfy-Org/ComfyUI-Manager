@@ -326,7 +326,6 @@ class GitRepo(ABC):
         try:
             self.stash_pop()
         except Exception:
-            # this takes the conflict markers out of the files
             self.reset_hard(head)
             raise
 
