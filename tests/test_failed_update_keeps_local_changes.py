@@ -1,8 +1,3 @@
-"""An update that fails gives back the local changes that it stashed.
-
-Each case updates a clone with a changed tracked file through the queue, on the real core, and reads the nodepack
-afterwards: its file, its commit and its stashes.
-"""
 import pytest
 
 from test_check_update_server import ON_DISK, run
