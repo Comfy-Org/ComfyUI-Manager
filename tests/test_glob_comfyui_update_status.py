@@ -1,4 +1,3 @@
-"""What the default server tells a client about a ComfyUI update: the result of the task and the status that goes with it."""
 import ast
 import asyncio
 import copy
@@ -66,7 +65,6 @@ def request(query=None, body=None):
 
 
 def run(monkeypatch, tmp_path, core, queue_request):
-    """Queue one task through the route a page calls, run the queue, and return what the page receives."""
     models = data_models(monkeypatch)
     spec = importlib.util.spec_from_file_location("_timestamp_utils", PACKAGE / "common/timestamp_utils.py")
     stamps = importlib.util.module_from_spec(spec)
@@ -98,12 +96,11 @@ def run(monkeypatch, tmp_path, core, queue_request):
         node.decorator_list = []
     exec(compile(ast.Module(nodes, []), str(path), "exec"), namespace)
 
-    class Queue(namespace["TaskQueue"]):
+    class NoWaitQueue(namespace["TaskQueue"]):
         def get(self, timeout):
-            # the worker waits four seconds for another task before it ends; there is none
             return super().get(0)
 
-    namespace["task_queue"] = Queue()
+    namespace["task_queue"] = NoWaitQueue()
 
     async def page():
         queued = await namespace[queue_request[0]](queue_request[1])

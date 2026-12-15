@@ -1243,7 +1243,6 @@ async def task_worker():
         else:
             result_msg = msg
 
-        # an update of ComfyUI that worked says how: success-stable-<tag>, success-nightly, success-switched-<version>
         if result_msg == OperationResult.success.value or result_msg.startswith("success-"):
             status = TaskExecutionStatus(
                 status_str=OperationResult.success, completed=True, messages=[]
