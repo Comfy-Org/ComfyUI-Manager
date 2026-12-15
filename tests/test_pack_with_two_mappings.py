@@ -1,12 +1,15 @@
+import ast
 import json
 import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from js_lift import NODE, JsSource, run_node, slice_braced, slice_object_entry
+from manager_test_utils import GLOB_DIR
 from test_queue_node_install_spec import load_unknown_node_id
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js")))
@@ -39,8 +42,11 @@ class NodesFlyover(HTMLParser):
 
 
 def served(mappings):
-    row_of = load_unknown_node_id()
-    return {k: [nodes, dict(metadata, id=row_of(k)) if "/" in k else metadata] for k, (nodes, metadata) in mappings.items()}
+    found = [n for n in ast.parse((GLOB_DIR / "manager_core.py").read_text(encoding="utf-8")).body
+             if isinstance(n, ast.FunctionDef) and n.name == "map_to_unified_keys"]
+    core = {"unified_manager": SimpleNamespace(get_cnr_by_repo=lambda url: None), "unknown_node_id": load_unknown_node_id()}
+    exec(compile(ast.Module(body=found, type_ignores=[]), "manager_core.py", "exec"), core)
+    return core["map_to_unified_keys"](mappings)
 
 
 def shown(packs, mappings, fields={}):

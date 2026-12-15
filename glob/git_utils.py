@@ -224,10 +224,13 @@ def environment_with_credentials(credentials):
     return environment
 
 
+def goes_through_mirror_or_proxy(url):
+    return _without_mirror_or_proxy(url) != url
+
+
 def get_url_for_clone(url):
     github_id = normalize_to_github_id(url)
-    goes_through_mirror_or_proxy = _without_mirror_or_proxy(url) != url
-    if github_id is None or goes_through_mirror_or_proxy:
+    if github_id is None or goes_through_mirror_or_proxy(url):
         return url
 
     return f"{(GITHUB_ENDPOINT or '').rstrip('/') or 'https://github.com'}/{github_id}"

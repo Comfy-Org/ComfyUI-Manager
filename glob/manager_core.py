@@ -796,6 +796,7 @@ class UnifiedManager:
                 self.cnr_map[x['id']] = x
 
             with_repository = [x for x in cnrs if 'repository' in x]
+            # an entry written with a slash at the end goes in first, so that it takes the key of a repository from no other entry
             written_with_slash_first = sorted(with_repository, key=lambda x: not x['repository'].endswith('/'))
             for x in written_with_slash_first:
                 self.repo_cnr_map[git_utils.normalize_url(x['repository'])] = x
@@ -3636,7 +3637,6 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         # for nightly restore
         _git_info = info.get('git_custom_nodes')
         git_info = {}
-        to_clone = {}
 
         # normalize github repo
         for k, v in _git_info.items():
@@ -3662,9 +3662,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             elif unified_manager.is_enabled(cnr['id'], 'cnr') and f"{cnr['id']}@{version}" not in failed:
                 continue
 
-            git_info[norm_k] = v
-            is_cloned_as_written = git_utils.get_url_for_clone(k) == k
-            to_clone[norm_k] = k if is_cloned_as_written else norm_k
+            git_info[norm_k] = dict(v, clone_url=k if git_utils.goes_through_mirror_or_proxy(k) else norm_k)
 
         if git_info is not None:
             todo_disable = []
@@ -3746,7 +3744,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                     # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', to_clone[x], instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', git_info[x]['clone_url'], instant_execution=True, no_deps=False, return_postinstall=True)
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -3836,7 +3834,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
     for repo_url in git_info.keys():
         repo_name = unknown_node_id(repo_url)
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(to_clone[repo_url], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(git_info[repo_url]['clone_url'], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)

@@ -164,7 +164,7 @@ def test_the_nodepack_that_names_the_repository_is_the_last_one_as_before():
 @pytest.mark.parametrize("registry", [[ROOT, SLASH], [SLASH, ROOT], [SLASH, FOLDER], [FOLDER, SLASH]],
                          ids=["zz-root then zz-slash", "zz-slash then zz-root", "zz-slash then zz-folder", "zz-folder then zz-slash"])
 @pytest.mark.parametrize("recorded", [None, "zz-root", "zz-slash", "zz-folder"])
-def test_a_clone_of_a_repository_of_several_nodepacks_is_the_one_that_names_it_most_firmly(registry, recorded):
+def test_a_clone_is_the_nodepack_written_with_a_slash_only_when_no_other_nodepack_names_the_repository(registry, recorded):
     winner = "zz-root" if ROOT in registry else "zz-slash"
     assert what_the_clones_are(registry, [("zz-clone", ZZ_MONO, recorded)]) == {"nightly": {"zz-clone": winner}, "unknown": 0}
 
