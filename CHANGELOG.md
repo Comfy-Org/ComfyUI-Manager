@@ -123,6 +123,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The result of **Update ComfyUI** in the Manager menu of the legacy UI was
+  shown in a dialog titled **Update All**. It is now titled **Update
+  ComfyUI**. The result of **Update All** keeps its title.
 - A failed update of a row in the Custom Nodes Manager of the legacy UI that
   changed nothing asks for no restart. Such an update, for example one whose
   fetch failed, still marked the row `Restart Required`, and the end of the

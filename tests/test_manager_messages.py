@@ -498,7 +498,7 @@ MESSAGES = [
             ("'Off Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.", "Restart ComfyUI when they are done.")),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), f"{ENABLE}; the restart is sent",
             ask_for(OFF_PACK, remaining=1), "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",)),
-    Message("update-all", ("comfyui-manager.js", '{ kind, title: "Update All"'), "Update All, when the queue ends",
+    Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All, when the queue ends",
             update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages, refused by its own setting",
             lambda page: install_pip(page, "verify-package"), "warning", "Install PIP packages is turned off",
