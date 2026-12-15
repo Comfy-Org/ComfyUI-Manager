@@ -268,6 +268,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   uninstall left in the trash stays there. This holds for the legacy UI as
   well.
 
+- An update of ComfyUI that worked is a success in the queue of the default
+  server. Updated to the stable version, to nightly, or switched to another
+  version, the task ended as an error: the new UI showed an error toast with
+  the result, such as `Error success-stable-v0.49.1`, and listed the task as
+  failed, and the batch record counted it as failed. The task now ends as a
+  success, with the same result. An update with nothing to do still ends as
+  `skip`, and one that failed as an error.
+
 ## [4.6] - 2026-12-09
 
 ### Added
