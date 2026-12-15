@@ -524,7 +524,7 @@ class _GitPythonRepo(GitRepo):
         return self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != before
 
     def stash_pop(self):
-        self._repo.git.stash('pop')
+        self._repo.git.stash('pop', '--index')
 
     def pull_ff_only(self):
         self._repo.git.pull('--ff-only')
@@ -890,7 +890,7 @@ class _Pygit2Repo(GitRepo):
 
     def stash_pop(self):
         # `stash_pop` of pygit2 drops a stash that it applied with conflicts
-        self._repo.stash_apply()
+        self._repo.stash_apply(reinstate_index=True)
         if self._repo.index.conflicts is not None:
             raise GitCommandError("The stash does not fit the commit")
         self._repo.stash_drop()
