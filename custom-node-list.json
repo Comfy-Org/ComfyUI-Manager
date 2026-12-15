@@ -63204,6 +63204,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "lingozhi",
+            "title": "ComfyUI-Scenepond",
+            "id": "comfyui-scenepond",
+            "reference": "https://github.com/lingozhi/ComfyUI-Scenepond",
+            "files": [
+                "https://github.com/lingozhi/ComfyUI-Scenepond"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI video, keyframe image, and script-director nodes for Scenepond API: Seedance 2.5 voiced video, HappyWan 45s lip-sync long takes, 4K scene-preserving SKU retouch (Nano Banana 3, Seedream 5.5), free local IMAGE upload, and last_frame multi-shot chaining."
         }
     ]
 }
