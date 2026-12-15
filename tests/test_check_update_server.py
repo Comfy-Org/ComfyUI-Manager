@@ -796,12 +796,12 @@ def test_a_failed_uninstall_that_deleted_nothing_asks_for_a_restart(core, custom
     assert (custom_nodes / 'zz-pack/__init__.py').exists()
 
 
-def test_a_failed_update_that_changed_nothing_asks_for_a_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
+def test_a_failed_update_that_changed_nothing_asks_for_no_restart(core, custom_nodes, origins, monkeypatch):  # noqa: F811
     subprocess.run(['git', 'clone', '-q', origins('zz-local'), str(custom_nodes / 'zz-local')], check=True)
     subprocess.run(['git', 'checkout', '-q', '-b', 'zz-local-work'], cwd=custom_nodes / 'zz-local', check=True)
     before = core.git_utils.get_commit_hash(str(custom_nodes / 'zz-local'))
 
-    assert ended(core, monkeypatch, ('update', ('row', 'zz-local', 'unknown'))) == {'row': ['Not updatable branch: zz-local-work', True]}
+    assert ended(core, monkeypatch, ('update', ('row', 'zz-local', 'unknown'))) == {'row': ['Not updatable branch: zz-local-work', False]}
     assert core.git_utils.get_commit_hash(str(custom_nodes / 'zz-local')) == before
 
 
@@ -861,8 +861,18 @@ def test_an_update_of_a_nodepack_whose_fetch_fails_again_after_safe_directory_ha
 
     monkeypatch.setattr(core.git.Remote, 'fetch', dubious_once)
 
-    assert ended(core, monkeypatch, ('update', ('row', 'zz-gone', 'unknown'))) == {'row': [git_says_the_origin_is_gone(custom_nodes, tmp_path), True]}
+    assert ended(core, monkeypatch, ('update', ('row', 'zz-gone', 'unknown'))) == {'row': [git_says_the_origin_is_gone(custom_nodes, tmp_path), False]}
     assert subprocess.run(['git', 'config', '--global', '--get-all', 'safe.directory'], capture_output=True, text=True).stdout.splitlines() == [
         (custom_nodes / 'zz-gone').as_posix()]
     assert nothing_moved()
     assert core.unified_manager.execute_install_script.call_count == 0
+
+
+@pytest.mark.parametrize('ahead', [0, 1], ids=['last-fetch-at-the-commit', 'last-fetch-ahead-of-the-commit'])
+def test_an_update_of_a_row_whose_fetch_fails_asks_for_no_restart(core, custom_nodes, a_nodepack_whose_origin_is_gone, monkeypatch, ahead):  # noqa: F811
+    nothing_moved = a_nodepack_whose_origin_is_gone(ahead)
+
+    events = reports(core, monkeypatch, ('update', ('row', 'zz-gone', 'unknown')))
+
+    assert [event['restart_required'] for event in events if 'restart_required' in event] == [False, False]
+    assert nothing_moved()
