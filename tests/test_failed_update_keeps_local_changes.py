@@ -94,6 +94,19 @@ emit({'update': update(pack), **seen(pack)})
 
 
 @WHERE
+def test_a_failed_update_gives_back_a_staged_change_as_staged(where):
+    data = run(LOCAL_CHANGES + where + '''
+pack = a_clone('zz-pack')
+git(pack, 'branch', '--unset-upstream')
+(pack / '__init__.py').write_text('VERSION = 1\\nSTAGED = True\\n')
+git(pack, 'add', '__init__.py')
+change(pack)
+emit({'update': update(pack), **seen(pack), 'staged': git(pack, 'show', ':__init__.py')})
+''')
+    assert data == {**GIVEN_BACK, 'staged': 'VERSION = 1\nSTAGED = True\n'}
+
+
+@WHERE
 def test_an_update_that_succeeds_leaves_the_local_changes_in_the_stash(where):
     data = run(LOCAL_CHANGES + where + '''
 pack = a_clone('zz-pack')
