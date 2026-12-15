@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The result of Update ComfyUI is titled Update ComfyUI
+
+The result of **Update ComfyUI** in the Manager menu was shown in a dialog
+titled **Update All**. It is now titled **Update ComfyUI**. The result of
+**Update All** keeps its title.
+
 ### A failed update of a row that changed nothing asks for no restart
 
 An **Update** or **Try update** of a row in the Custom Nodes Manager that
