@@ -12,7 +12,8 @@ the page asked nothing: ComfyUI runs nodes inside the event loop of its prompt
 worker, and route handlers inside the event loop of the server. Only a call
 from a thread of the nodepack's own reached the page. The page is now asked
 from each of these places. The call returns at once, and the page is asked as
-soon as the list of nodepacks is read.
+soon as the list of nodepacks is read. When the list cannot be read, the
+server log says why in a line `[ComfyUI Manager API] Failed to try install`.
 
 ### A click whose request gets no answer says that ComfyUI does not answer
 
