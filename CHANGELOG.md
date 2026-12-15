@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A failed update of a row that changed nothing asks for no restart
+
+An **Update** or **Try update** of a row in the Custom Nodes Manager that
+failed, for example because the fetch of the nodepack failed, still marked the
+row `Restart Required`, and the end of the queue showed the Restart button and
+`To apply the installed/updated/disabled/enabled nodepack, please restart
+ComfyUI.`, though nothing had changed. Such an update now asks for a restart
+only when the installed nodepacks changed, as a failed install or disable
+already does: the row goes back to its button. A failed update that moved the
+nodepack to another commit, such as one whose install script failed after the
+pull, still asks for a restart, and so does an update that found nothing new,
+as before.
+
 ### A URL of GitHub is read one way for its key, its clone, its folder and its nodepack
 
 A URL of GitHub was read by its last two parts, and the address of a clone and
