@@ -1,6 +1,188 @@
 {
     "custom_nodes": [
         {
+            "author": "xWris3",
+            "title": "jus_multifruit_comfyui [REMOVED]",
+            "reference": "https://github.com/xWris3/jus_multifruit_comfyui",
+            "files": [
+                "https://github.com/xWris3/jus_multifruit_comfyui"
+            ],
+            "install_type": "git-clone",
+            "description": "Collection of custom nodes."
+        },
+        {
+            "author": "takoyaki1118",
+            "title": "ComfyUI_PromptExtractor [REMOVED]",
+            "reference": "https://github.com/takoyaki1118/ComfyUI_PromptExtractor",
+            "files": [
+                "https://github.com/takoyaki1118/ComfyUI_PromptExtractor"
+            ],
+            "install_type": "git-clone",
+            "description": "NODES: Custom Load Image With Path, Prompt Extractor Node"
+        },
+        {
+            "author": "takoyaki1118",
+            "title": "ComfyUI-Kakimoji-Layer [REMOVED]",
+            "reference": "https://github.com/takoyaki1118/ComfyUI-Kakimoji-Layer",
+            "files": [
+                "https://github.com/takoyaki1118/ComfyUI-Kakimoji-Layer"
+            ],
+            "install_type": "git-clone",
+            "description": "NODES: Kakimoji Editor (Live Preview)"
+        },
+        {
+            "author": "ProjectAtlantis-dev",
+            "title": "comfyui-atlantis-json [UNSAFE] [REMOVED]",
+            "reference": "https://github.com/ProjectAtlantis-dev/comfyui-atlantis-json",
+            "files": [
+                "https://github.com/ProjectAtlantis-dev/comfyui-atlantis-json"
+            ],
+            "install_type": "git-clone",
+            "description": "Custom ComfyUI nodes for JSON processing and transcription workflows, including text-to-JSON conversion, SRT subtitle parsing, and file saving. (Description by CC)[w/This nodepack contains a node that has a vulnerability allowing write to arbitrary file paths.]"
+        },
+        {
+            "author": "nicolabergamaschi",
+            "title": "ComfyUI_XLweb [UNSAFE] [REMOVED]",
+            "reference": "https://github.com/853587221/ComfyUI_XLweb",
+            "files": [
+                "https://github.com/853587221/ComfyUI_XLweb"
+            ],
+            "install_type": "git-clone",
+            "description": "An elegant web frontend for ComfyUI that simplifies complex node workflows.[w/This extension has a vulnerability that allows arbitrary access to local files from remote.]"
+        },
+        {
+            "author": "dcduanchao",
+            "title": "comfyui_video_http [REMOVED]",
+            "reference": "https://github.com/dcduanchao/comfyui_video_http",
+            "files": [
+                "https://github.com/dcduanchao/comfyui_video_http"
+            ],
+            "install_type": "git-clone",
+            "description": "NODES: Video Upload Node"
+        },
+        {
+            "author": "alexgenovese",
+            "title": "ComfyUI-Reica [REMOVED]",
+            "reference": "https://github.com/alexgenovese/ComfyUI-Reica",
+            "files": [
+                "https://github.com/alexgenovese/ComfyUI-Reica"
+            ],
+            "install_type": "git-clone",
+            "description": "NODES: 'Reica GCP: Read Image', 'Reica GCP: Write Image & Get URL', 'Reica Text Image Display', 'Reica Read Image URL', 'Reica URL Image Loader Filename', 'Reica API: Send HTTP Notification', 'Insert Anything'"
+        },
+        {
+            "author": "alexgenovese",
+            "title": "ComfyUI-Diffusion-4k [WIP] [REMOVED]",
+            "reference": "https://github.com/alexgenovese/ComfyUI-Diffusion-4k",
+            "files": [
+                "https://github.com/alexgenovese/ComfyUI-Diffusion-4k"
+            ],
+            "install_type": "git-clone",
+            "description": "A ComfyUI custom node implementation of the Diffusion 4K research paper.\nNOTE: The files in the repo are not organized."
+        },
+        {
+            "author": "78Ventures",
+            "title": "ComfyUI-Tortu [WIP/UNSAFE] [REMOVED]",
+            "reference": "https://github.com/78Ventures/ComfyUI-Tortu",
+            "files": [
+                "https://github.com/78Ventures/ComfyUI-Tortu"
+            ],
+            "install_type": "git-clone",
+            "description": "Opinionated custom nodes and ready-to-use workflows for dataset prep and portrait/headshot pipelines in ComfyUI.\nNOTE: The files in the repo are not organized.[w/This extension has a vulnerability that allows arbitrary access to local files from remote.]"
+        },
+        {
+            "author": "wwsmiao",
+            "title": "comfyui-wwdm-cystylediy [REMOVED]",
+            "reference": "https://github.com/wwsmiao/comfyui-wwdm-cystylediy",
+            "files": [
+                "https://github.com/wwsmiao/comfyui-wwdm-cystylediy"
+            ],
+            "install_type": "git-clone",
+            "description": "Comprehensive ComfyUI theme plugin with cyberpunk aesthetics, dynamic visual effects, multilingual support, and extensive customization features for workflows. (Description by CC)"
+        },
+        {
+            "author": "wwsmiao",
+            "title": "comfyui-wwdm-aicd [REMOVED]",
+            "reference": "https://github.com/wwsmiao/comfyui-wwdm-aicd",
+            "files": [
+                "https://github.com/wwsmiao/comfyui-wwdm-aicd"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom node collection providing text processing, regex extraction, JSON parsing, and AI chat capabilities with 22 nodes. (Description by CC)"
+        },
+        {
+            "author": "meareabc",
+            "title": "MiniMax H3 Spatial Guide [REMOVED]",
+            "reference": "https://github.com/meareabc/ComfyUI-MiniMaxH3-SpatialGuide",
+            "files": [
+                "https://github.com/meareabc/ComfyUI-MiniMaxH3-SpatialGuide"
+            ],
+            "install_type": "git-clone",
+            "description": "Native-size spatial guides and drag positioning for MiniMax H3 in ComfyUI"
+        },
+        {
+            "author": "Kebolder",
+            "title": "ComfyUI-Jax-Nodes [REMOVED]",
+            "reference": "https://github.com/Kebolder/ComfyUI-Jax-Nodes",
+            "files": [
+                "https://github.com/Kebolder/ComfyUI-Jax-Nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Some custom nodes for weird niche needs when working with Krita"
+        },
+        {
+            "author": "JonnyBeerain",
+            "title": "H3 LiteCa Preview [REMOVED]",
+            "id": "h3-liteca-preview",
+            "reference": "https://github.com/JonnyBeerain/ComfyUI-H3-LiteCa",
+            "files": [
+                "https://github.com/JonnyBeerain/ComfyUI-H3-LiteCa"
+            ],
+            "install_type": "git-clone",
+            "description": "Preview caching for native MiniMax H3 Ref2VA using LiteCa. Choose 12, 15 or 17 full passes with a 20-step res_multistep workflow."
+        },
+        {
+            "author": "Giky API",
+            "title": "Giky API Catalog Pricing [REMOVED]",
+            "id": "giky-api-comfyui-catalog",
+            "reference": "https://github.com/shisan12323/giky-api-comfyui-catalog",
+            "files": [
+                "https://github.com/shisan12323/giky-api-comfyui-catalog"
+            ],
+            "install_type": "git-clone",
+            "description": "Filter saved public https://gikyapi.com/ catalog JSON for image and video model prices. Optional live lookup may return HTTP 403 in some environments. No API key, generation, or extra dependencies."
+        },
+        {
+            "author": "caodidi804-bit",
+            "title": "ComfyUI-Seedance2-AllRef [REMOVED]",
+            "reference": "https://github.com/caodidi804-bit/ComfyUI-Seedance2-AllRef",
+            "files": [
+                "https://github.com/caodidi804-bit/ComfyUI-Seedance2-AllRef"
+            ],
+            "install_type": "git-clone",
+            "description": "Custom node for generating videos using ByteDance Seedance 2.0 API with support for person and background reference images."
+        },
+        {
+            "author": "Alex Genovese",
+            "title": "Huggingface Api Serverless [REMOVED]",
+            "reference": "https://github.com/alexgenovese/ComfyUI_HF_Servelress_Inference",
+            "files": [
+                "https://github.com/alexgenovese/ComfyUI_HF_Servelress_Inference"
+            ],
+            "install_type": "git-clone",
+            "description": "Huggingface Api Serverless request"
+        },
+        {
+            "author": "Alex Genovese",
+            "title": "ComfyUI UNO Nodes [REMOVED]",
+            "reference": "https://github.com/alexgenovese/ComfyUI-UNO-Flux",
+            "files": [
+                "https://github.com/alexgenovese/ComfyUI-UNO-Flux"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI UNO Nodes is a collection of nodes for ComfyUI that allows you to load and use UNO models."
+        },
+        {
             "author": "lunaaispace-eng",
             "title": "LLM_Prompt [WIP] [REMOVED]",
             "reference": "https://github.com/lunaaispace-eng/LLM_Prompt",

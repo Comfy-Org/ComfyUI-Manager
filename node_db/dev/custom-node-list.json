@@ -1408,16 +1408,6 @@
             "description": "Lightweight ComfyUI extension that automatically detects and matches your system's Light/Dark theme in real-time.\nNOTE: The files in the repo are not organized."
         },
         {
-            "author": "xWris3",
-            "title": "jus_multifruit_comfyui",
-            "reference": "https://github.com/xWris3/jus_multifruit_comfyui",
-            "files": [
-                "https://github.com/xWris3/jus_multifruit_comfyui"
-            ],
-            "install_type": "git-clone",
-            "description": "Collection of custom nodes."
-        },
-        {
             "author": "synthetai",
             "title": "ComfyUI-ToolBox [NAME CONFLICT]",
             "reference": "https://github.com/synthetai/ComfyUI-ToolBox",
@@ -2487,16 +2477,6 @@
             ],
             "install_type": "git-clone",
             "description": "ComfyUI nodes for MVDUST3R multi-view 3D reconstruction[w/This nodepack contains a node that has a vulnerability allowing write to arbitrary file paths.]"
-        },
-        {
-            "author": "ProjectAtlantis-dev",
-            "title": "comfyui-atlantis-json [UNSAFE]",
-            "reference": "https://github.com/ProjectAtlantis-dev/comfyui-atlantis-json",
-            "files": [
-                "https://github.com/ProjectAtlantis-dev/comfyui-atlantis-json"
-            ],
-            "install_type": "git-clone",
-            "description": "Custom ComfyUI nodes for JSON processing and transcription workflows, including text-to-JSON conversion, SRT subtitle parsing, and file saving. (Description by CC)[w/This nodepack contains a node that has a vulnerability allowing write to arbitrary file paths.]"
         },
         {
             "author": "Smyshnikof",
@@ -4242,16 +4222,6 @@
             "description": "NODES: Load Image by URL, Load Video by URL"
         },
         {
-            "author": "takoyaki1118",
-            "title": "ComfyUI-Kakimoji-Layer",
-            "reference": "https://github.com/takoyaki1118/ComfyUI-Kakimoji-Layer",
-            "files": [
-                "https://github.com/takoyaki1118/ComfyUI-Kakimoji-Layer"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: Kakimoji Editor (Live Preview)"
-        },
-        {
             "author": "ethanfel",
             "title": "ComfyUI-Mamad8 [WIP]",
             "reference": "https://github.com/ethanfel/ComfyUI-Mamad8-QwenEdit-fix",
@@ -4542,16 +4512,6 @@
             "description": "NODES: 'Return DateString', 'Sharpen, RealGrain & Autocontrast', 'Apply HaldClut'"
         },
         {
-            "author": "dcduanchao",
-            "title": "comfyui_video_http",
-            "reference": "https://github.com/dcduanchao/comfyui_video_http",
-            "files": [
-                "https://github.com/dcduanchao/comfyui_video_http"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: Video Upload Node"
-        },
-        {
             "author": "AIGCZero",
             "title": "AIGCZero-comfyui-Qwen_edit-zero",
             "reference": "https://github.com/AIGCZero/AIGCZero-comfyui-Qwen_edit-zero",
@@ -4580,16 +4540,6 @@
             ],
             "install_type": "git-clone",
             "description": "NODES: Light Scale to Side, Light Batch to List, Light List to Batch, Wan Latents Resize To Size, Wan Embeds Resize Spatial (Packed), Wan Latents Resize + Normalize + Noise"
-        },
-        {
-            "author": "78Ventures",
-            "title": "ComfyUI-Tortu [WIP/UNSAFE]",
-            "reference": "https://github.com/78Ventures/ComfyUI-Tortu",
-            "files": [
-                "https://github.com/78Ventures/ComfyUI-Tortu"
-            ],
-            "install_type": "git-clone",
-            "description": "Opinionated custom nodes and ready-to-use workflows for dataset prep and portrait/headshot pipelines in ComfyUI.\nNOTE: The files in the repo are not organized.[w/This extension has a vulnerability that allows arbitrary access to local files from remote.]"
         },
         {
             "author": "ches2010",
@@ -4720,16 +4670,6 @@
             ],
             "install_type": "git-clone",
             "description": "This plugin provides additional scheduler options for ComfyUI. Currently, it includes a smooth scheduler designed to optimize the quality and consistency of generated images."
-        },
-        {
-            "author": "nicolabergamaschi",
-            "title": "ComfyUI_XLweb [UNSAFE]",
-            "reference": "https://github.com/853587221/ComfyUI_XLweb",
-            "files": [
-                "https://github.com/853587221/ComfyUI_XLweb"
-            ],
-            "install_type": "git-clone",
-            "description": "An elegant web frontend for ComfyUI that simplifies complex node workflows.[w/This extension has a vulnerability that allows arbitrary access to local files from remote.]"
         },
         {
             "author": "nicolabergamaschi",
@@ -6565,16 +6505,6 @@
             "description": "NODES: Gemini-Image-To-Prompt, Gemini-Prompt-Builder, LLM-Prompt-Builder"
         },
         {
-            "author": "alexgenovese",
-            "title": "ComfyUI-Reica",
-            "reference": "https://github.com/alexgenovese/ComfyUI-Reica",
-            "files": [
-                "https://github.com/alexgenovese/ComfyUI-Reica"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: 'Reica GCP: Read Image', 'Reica GCP: Write Image & Get URL', 'Reica Text Image Display', 'Reica Read Image URL', 'Reica URL Image Loader Filename', 'Reica API: Send HTTP Notification', 'Insert Anything'"
-        },
-        {
             "author": "yichengup",
             "title": "ComfyUI-Transition",
             "reference": "https://github.com/yichengup/ComfyUI-Transition",
@@ -6663,16 +6593,6 @@
             ],
             "install_type": "git-clone",
             "description": "NODES: Kontext Text-to-Image (Official Max), Kontext Image Editing (Official Max)"
-        },
-        {
-            "author": "takoyaki1118",
-            "title": "ComfyUI_PromptExtractor",
-            "reference": "https://github.com/takoyaki1118/ComfyUI_PromptExtractor",
-            "files": [
-                "https://github.com/takoyaki1118/ComfyUI_PromptExtractor"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: Custom Load Image With Path, Prompt Extractor Node"
         },
         {
             "author": "littleowl",
@@ -7894,16 +7814,6 @@
             ],
             "install_type": "git-clone",
             "description": "A ComfyUI plugin that automatically assigns storyboard content to 9 storyboard nodes."
-        },
-        {
-            "author": "alexgenovese",
-            "title": "ComfyUI-Diffusion-4k [WIP]",
-            "reference": "https://github.com/alexgenovese/ComfyUI-Diffusion-4k",
-            "files": [
-                "https://github.com/alexgenovese/ComfyUI-Diffusion-4k"
-            ],
-            "install_type": "git-clone",
-            "description": "A ComfyUI custom node implementation of the Diffusion 4K research paper.\nNOTE: The files in the repo are not organized."
         },
         {
             "author": "KERRY-YUAN",

@@ -17722,26 +17722,6 @@
             "description": "A ComfyUI node for transforming images into descriptive text using templated visual question answering. Leverages Hugging Face's VQA models with transformers"
         },
         {
-            "author": "Alex Genovese",
-            "title": "Huggingface Api Serverless",
-            "reference": "https://github.com/alexgenovese/ComfyUI_HF_Servelress_Inference",
-            "files": [
-                "https://github.com/alexgenovese/ComfyUI_HF_Servelress_Inference"
-            ],
-            "install_type": "git-clone",
-            "description": "Huggingface Api Serverless request"
-        },
-        {
-            "author": "Alex Genovese",
-            "title": "ComfyUI UNO Nodes",
-            "reference": "https://github.com/alexgenovese/ComfyUI-UNO-Flux",
-            "files": [
-                "https://github.com/alexgenovese/ComfyUI-UNO-Flux"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI UNO Nodes is a collection of nodes for ComfyUI that allows you to load and use UNO models."
-        },
-        {
             "author": "freelifehacker",
             "title": "ComfyUI-ImgMask2PNG",
             "reference": "https://github.com/freelifehacker/ComfyUI-ImgMask2PNG",
@@ -40861,16 +40841,6 @@
             "description": "A fast and flexible random prompt generator with 12 columns (Empty / Pre-filled SFW / Pre-filled NSFW). Pre filled with text so that you can get started right away. Supports comma or newline output and always adds quality tags."
         },
         {
-            "author": "Kebolder",
-            "title": "ComfyUI-Jax-Nodes",
-            "reference": "https://github.com/Kebolder/ComfyUI-Jax-Nodes",
-            "files": [
-                "https://github.com/Kebolder/ComfyUI-Jax-Nodes"
-            ],
-            "install_type": "git-clone",
-            "description": "Some custom nodes for weird niche needs when working with Krita"
-        },
-        {
             "author": "TuonoMindCode",
             "title": "ComfyUI-MultiClip-Text-Script",
             "reference": "https://github.com/TuonoMindCode/ComfyUI-MultiClip-Text-Script",
@@ -48909,6 +48879,26 @@
             "description": "Magik Color Postpro"
         },
         {
+            "author": "IA-gyz",
+            "title": "Magik Empty Latent",
+            "reference": "https://github.com/IA-gyz/comfyui-magik-empty-latent",
+            "files": [
+                "https://github.com/IA-gyz/comfyui-magik-empty-latent"
+            ],
+            "install_type": "git-clone",
+            "description": "Magik Empty Latent"
+        },
+        {
+            "author": "IA-gyz",
+            "title": "Magik Downpad",
+            "reference": "https://github.com/IA-gyz/comfyui-magik-downpad",
+            "files": [
+                "https://github.com/IA-gyz/comfyui-magik-downpad"
+            ],
+            "install_type": "git-clone",
+            "description": "Magik Downpad"
+        },
+        {
             "author": "hassan-mb",
             "title": "HB ComfyUI Nodes",
             "reference": "https://github.com/HassanEclipse/comfyui-hb-party",
@@ -50562,26 +50552,6 @@
             ],
             "install_type": "git-clone",
             "description": "A ComfyUI custom node that removes spikes from masks and converts them to smooth elliptical masks with feathered edges."
-        },
-        {
-            "author": "wwsmiao",
-            "title": "comfyui-wwdm-cystylediy",
-            "reference": "https://github.com/wwsmiao/comfyui-wwdm-cystylediy",
-            "files": [
-                "https://github.com/wwsmiao/comfyui-wwdm-cystylediy"
-            ],
-            "install_type": "git-clone",
-            "description": "Comprehensive ComfyUI theme plugin with cyberpunk aesthetics, dynamic visual effects, multilingual support, and extensive customization features for workflows. (Description by CC)"
-        },
-        {
-            "author": "wwsmiao",
-            "title": "comfyui-wwdm-aicd",
-            "reference": "https://github.com/wwsmiao/comfyui-wwdm-aicd",
-            "files": [
-                "https://github.com/wwsmiao/comfyui-wwdm-aicd"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI custom node collection providing text processing, regex extraction, JSON parsing, and AI chat capabilities with 22 nodes. (Description by CC)"
         },
         {
             "author": "sheldongriffin",
@@ -57360,16 +57330,6 @@
             "description": "A ComfyUI custom node that automatically starts a local HTTPS proxy server, enabling web applications deployed on public HTTPS pages to securely connect to your local ComfyUI instance."
         },
         {
-            "author": "caodidi804-bit",
-            "title": "ComfyUI-Seedance2-AllRef",
-            "reference": "https://github.com/caodidi804-bit/ComfyUI-Seedance2-AllRef",
-            "files": [
-                "https://github.com/caodidi804-bit/ComfyUI-Seedance2-AllRef"
-            ],
-            "install_type": "git-clone",
-            "description": "Custom node for generating videos using ByteDance Seedance 2.0 API with support for person and background reference images."
-        },
-        {
             "author": "chikiu-san",
             "title": "preset_selector_custom_node",
             "reference": "https://github.com/chikiu-san/preset_selector_custom_node",
@@ -62492,16 +62452,6 @@
             "description": "Branch a rectified-flow sampling trajectory mid-flight and resume it with new settings, for ComfyUI (Anima family)"
         },
         {
-            "author": "meareabc",
-            "title": "MiniMax H3 Spatial Guide",
-            "reference": "https://github.com/meareabc/ComfyUI-MiniMaxH3-SpatialGuide",
-            "files": [
-                "https://github.com/meareabc/ComfyUI-MiniMaxH3-SpatialGuide"
-            ],
-            "install_type": "git-clone",
-            "description": "Native-size spatial guides and drag positioning for MiniMax H3 in ComfyUI"
-        },
-        {
             "author": "MaxNotorio",
             "title": "BFC Krea2 Edit V2 (Reference Position)",
             "reference": "https://github.com/MaxNotorio/comfyui-bfc-krea2edit-v2",
@@ -62961,17 +62911,6 @@
             "description": "Five ComfyUI nodes (GenMagicImage, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Veo 3.1, Seedance, Wan 3.0, Nano Banana, GPT Image, FLUX, Lyria 3, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image and image-to-video; requests are sent to genmagic.co/api/v1."
         },
         {
-            "author": "Giky API",
-            "title": "Giky API Catalog Pricing",
-            "id": "giky-api-comfyui-catalog",
-            "reference": "https://github.com/shisan12323/giky-api-comfyui-catalog",
-            "files": [
-                "https://github.com/shisan12323/giky-api-comfyui-catalog"
-            ],
-            "install_type": "git-clone",
-            "description": "Filter saved public https://gikyapi.com/ catalog JSON for image and video model prices. Optional live lookup may return HTTP 403 in some environments. No API key, generation, or extra dependencies."
-        },
-        {
             "author": "Fablun",
             "title": "Fablun AI Video & Image (H3 Pro Swap)",
             "id": "comfyui-fablun",
@@ -63036,6 +62975,16 @@
             ],
             "install_type": "git-clone",
             "description": "Official ComfyUI custom nodes for ClipRelay AI: Seedance 2.5, HappyWan (up to 45s), Kling 4.0, Wan 3.0, Seedream 5.5, Nano Banana Pro, and GPT Image 2.6 via one pay-as-you-go API key with 100% auto-refund on failed tasks."
+        },
+        {
+            "author": "ArcAnima",
+            "title": "SnapRef",
+            "reference": "https://github.com/ArcAnima/SnapRef",
+            "files": [
+                "https://github.com/ArcAnima/SnapRef"
+            ],
+            "install_type": "git-clone",
+            "description": "SnapRef: a reference adapter for Anima. Give Anima one picture of a character and write only the scene."
         },
         {
             "author": "ntdviet",
