@@ -1,5 +1,4 @@
-"""The glob server fails an update of a nodepack or of ComfyUI whose fetch fails, lists the local versions of ComfyUI, and
-prints the name of a nodepack it updates on a line of its own.
+"""The glob server fails an update of a nodepack or of ComfyUI whose fetch fails, and lists the local versions of ComfyUI.
 
 Each case runs the real `do_update`, `do_update_comfyui` and `comfyui_versions` of `glob/manager_server.py` on the real glob
 core and a clone.
