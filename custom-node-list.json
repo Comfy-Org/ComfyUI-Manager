@@ -62183,9 +62183,7 @@
             "author": "yourknife",
             "title": "ComfyUI_SaveJPEG",
             "reference": "https://github.com/yourknife/ComfyUI_SaveJPEG",
-            "files": [
-                "https://github.com/yourknife/ComfyUI_SaveJPEG"
-            ],
+            "files": ["https://github.com/yourknife/ComfyUI_SaveJPEG"],
             "install_type": "git-clone",
             "description": "Saves any input image as JPEG to the ComfyUI output directory (selectable .jpg/.jpeg extension, quality, background fill for transparent pixels, timestamp filename prefix)."
         },
@@ -62548,9 +62546,7 @@
             "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
             "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
-            "files": [
-                "https://github.com/statite-ai/ComfyUI-StrideAR"
-            ],
+            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
             "install_type": "git-clone",
             "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
@@ -63042,6 +63038,17 @@
             "description": "Unified AI video & image nodes via lxmone.xyz: Seedance 2.5 / 2.0 (即梦/豆包), Wan 3.0 (万相), MiniMax H3 (海螺), Kling 4.0 (可灵), Grok Video, GPT-Image-2 / GPT Image 2, Seedream 5.0 Pro, Nano Banana, live model catalog & shot chaining."
         },
         {
+            "author": "ClipRelay AI",
+            "title": "ClipRelay AI Video & Image Nodes",
+            "id": "cliprelay-comfyui-nodes",
+            "reference": "https://github.com/cliprelay-ai/cliprelay-comfyui-nodes",
+            "files": [
+                "https://github.com/cliprelay-ai/cliprelay-comfyui-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI custom nodes for ClipRelay AI: Seedance 2.5, HappyWan (up to 45s), Kling 4.0, Wan 3.0, Seedream 5.5, Nano Banana Pro, and GPT Image 2.6 via one pay-as-you-go API key with 100% auto-refund on failed tasks."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63259,17 +63266,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "ClipRelay AI",
-            "title": "ClipRelay AI Video & Image Nodes",
-            "id": "cliprelay-comfyui-nodes",
-            "reference": "https://github.com/cliprelay-ai/cliprelay-comfyui-nodes",
-            "files": [
-                "https://github.com/cliprelay-ai/cliprelay-comfyui-nodes"
-            ],
-            "install_type": "git-clone",
-            "description": "Official ComfyUI custom nodes for ClipRelay AI: Seedance 2.5, HappyWan (up to 45s), Kling 4.0, Wan 3.0, Seedream 5.5, Nano Banana Pro, and GPT Image 2.6 via one pay-as-you-go API key with 100% auto-refund on failed tasks."
         }
     ]
 }

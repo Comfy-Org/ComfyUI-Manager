@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "ClipRelay AI",
+            "title": "ClipRelay AI Video & Image Nodes",
+            "id": "cliprelay-comfyui-nodes",
+            "reference": "https://github.com/cliprelay-ai/cliprelay-comfyui-nodes",
+            "files": [
+                "https://github.com/cliprelay-ai/cliprelay-comfyui-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI custom nodes for ClipRelay AI: Seedance 2.5, HappyWan (up to 45s), Kling 4.0, Wan 3.0, Seedream 5.5, Nano Banana Pro, and GPT Image 2.6 via one pay-as-you-go API key with 100% auto-refund on failed tasks."
+        },
+        {
             "author": "wyun100",
             "title": "WanYou Video & Image API (Seedance 2.5, Wan 3.0, MiniMax H3, Kling 4.0, GPT-Image-2)",
             "id": "comfyui-wanyou-api",
