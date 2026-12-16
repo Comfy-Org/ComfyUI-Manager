@@ -149,6 +149,56 @@ def test_a_pull_of_the_glob_core_with_pygit2_that_fails_gives_the_local_changes_
     assert seen(pack) == GIVEN_BACK
 
 
+def a_clone_whose_pull_stops_halfway(folder, tmp_path, changed):
+    upstream = origin(tmp_path)
+    pack = a_clone(folder, upstream)
+    (upstream / '__init__.py').write_text('VERSION = 3\n')
+    for added in ('data/table.txt', 'extra/deep/module.py'):
+        (upstream / added).parent.mkdir(parents=True)
+        (upstream / added).write_text('NEW = True\n')
+    git(upstream, 'add', '.')
+    git(upstream, 'commit', '-q', '-m', 'version 3')
+    (pack / 'data').mkdir()
+    (pack / 'data').chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        (pack / 'data/probe').touch()
+    except PermissionError:
+        pass
+    else:
+        pytest.skip('a folder can be written here whatever its mode, as by root or on Windows')
+    (pack / 'notes.txt').write_text('of the user\n')
+    if changed:
+        (pack / '__init__.py').write_text('VERSION = 1\nMINE = True\n')
+    return pack
+
+
+def as_it_was(pack, changed):
+    return ({**seen(pack), 'on disk': sorted(p.relative_to(pack).as_posix() for p in pack.rglob('*') if '.git' not in p.parts)},
+            {'file': 'VERSION = 1\nMINE = True\n' if changed else 'VERSION = 1\n', 'commit': 'version 1', 'stashes': [],
+             'on disk': ['__init__.py', 'data', 'notes.txt']})
+
+
+CHANGED = pytest.mark.parametrize('changed', [True, False], ids=['a nodepack with local changes', 'a nodepack without local changes'])
+
+
+@CHANGED
+def test_a_pull_that_stops_halfway_leaves_the_files_as_they_were(core, where, custom_nodes, tmp_path, monkeypatch, changed):  # noqa: F811
+    pack = a_clone_whose_pull_stops_halfway(custom_nodes, tmp_path, changed)
+
+    assert update(core, monkeypatch, pack) == FAILED
+    now, before = as_it_was(pack, changed)
+    assert now == before
+
+
+@CHANGED
+def test_a_pull_of_the_glob_core_with_pygit2_that_stops_halfway_leaves_the_files_as_they_were(tmp_path, changed):
+    pack = a_clone_whose_pull_stops_halfway(tmp_path, tmp_path, changed)
+
+    assert pull_of_the_glob_core_with_pygit2(pack).returncode == 1
+    now, before = as_it_was(pack, changed)
+    assert now == before
+
+
 def a_clone_with_a_staged_change_whose_update_fails(folder, tmp_path):
     upstream = origin(tmp_path)
     pack = a_clone(folder, upstream)
