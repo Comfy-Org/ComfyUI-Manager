@@ -312,7 +312,39 @@ class GitRepo(ABC):
     def get_ref_object(self, ref_name: str): ...
 
     @abstractmethod
-    def stash(self): ...
+    def stash(self) -> bool:
+        """Stash the local changes. False when there was nothing that git stashes."""
+
+    @abstractmethod
+    def stash_pop(self): ...
+
+    @abstractmethod
+    def untracked_files(self) -> set: ...
+
+    @abstractmethod
+    def files_of(self, ref: str) -> set:
+        """The paths of the files of the commit `ref`. Empty when there is no such commit."""
+
+    def put_back(self, new_commit, untracked, stashed):
+        """Put the files back as they were before a pull of `new_commit` that failed: the committed ones, without the
+        files of `new_commit` that are on disk untracked and not in `untracked`, and with the stash popped when
+        `stashed`. A stash that does not fit stays, and the files are the committed ones."""
+        head = self.head_commit_hexsha
+        # a pull that stopped halfway leaves files of the new commit
+        self.reset_hard(head)
+        if new_commit:
+            for path in (self.untracked_files() & self.files_of(new_commit)) - untracked:
+                os.remove(os.path.join(self.working_dir, path))
+                folder = os.path.dirname(path)
+                while folder and not os.listdir(os.path.join(self.working_dir, folder)):
+                    os.rmdir(os.path.join(self.working_dir, folder))
+                    folder = os.path.dirname(folder)
+        if stashed:
+            try:
+                self.stash_pop()
+            except Exception:
+                self.reset_hard(head)
+                raise
 
     @abstractmethod
     def pull_ff_only(self): ...
@@ -503,7 +535,18 @@ class _GitPythonRepo(GitRepo):
         )
 
     def stash(self):
+        before = self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
         self._repo.git.stash()
+        return self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != before
+
+    def stash_pop(self):
+        self._repo.git.stash('pop', '--index')
+
+    def untracked_files(self):
+        return set(self._repo.untracked_files)
+
+    def files_of(self, ref):
+        return set(self._repo.git.ls_tree('-r', '--name-only', '-z', ref, with_exceptions=False).split('\0'))
 
     def pull_ff_only(self):
         self._repo.git.pull('--ff-only')
@@ -864,7 +907,27 @@ class _Pygit2Repo(GitRepo):
             self._repo.stash(sig)
         except KeyError:
             # nothing to stash, which is no error for git: a submodule that is at another commit makes the repository dirty
-            pass
+            return False
+        return True
+
+    def stash_pop(self):
+        # `stash_pop` of pygit2 drops a stash that it applied with conflicts
+        self._repo.stash_apply(reinstate_index=True)
+        if self._repo.index.conflicts is not None:
+            raise GitCommandError("The stash does not fit the commit")
+        self._repo.stash_drop()
+
+    def untracked_files(self):
+        return {path for path, flags in self._repo.status(untracked_files='all').items() if flags == _pygit2.GIT_STATUS_WT_NEW}
+
+    def files_of(self, ref):
+        try:
+            tree = self._repo.revparse_single(ref).peel(_pygit2.Tree)
+        except KeyError:
+            return set()
+        index = _pygit2.Index()
+        index.read_tree(tree)
+        return {entry.path for entry in index}
 
     def pull_ff_only(self):
         branch_name = self.active_branch_name

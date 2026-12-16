@@ -2512,31 +2512,43 @@ def git_pull(path):
         return __win_check_git_pull(path)
     else:
         with open_repo(path) as repo:
+            untracked = repo.untracked_files()
+            stashed = False
             if repo.is_dirty():
                 print(f"STASH: '{path}' is dirty.")
-                repo.stash()
+                stashed = repo.stash()
 
-            if repo.head_is_detached:
-                if not switch_to_default_branch(repo):
-                    raise ValueError(f"Failed to switch to default branch while pulling: {path}")
-
-            branch_name = repo.active_branch_name
-            commit_hash = repo.head_commit_hexsha
-            remote_name = repo.get_tracking_remote_name()
-
+            new_commit = None
             try:
-                repo.pull_ff_only()
-            except GitCommandError:
-                backup_name = get_backup_branch_name(repo)
-                repo.create_backup_branch(backup_name)
-                logging.info(f"[ComfyUI-Manager] Cannot fast-forward. Backup created: {backup_name}")
-                repo.reset_hard(f'{remote_name}/{branch_name}')
-                logging.info(f"[ComfyUI-Manager] Reset to {remote_name}/{branch_name}")
+                if repo.head_is_detached:
+                    if not switch_to_default_branch(repo):
+                        raise ValueError(f"Failed to switch to default branch while pulling: {path}")
 
-            try:
-                repo.submodule_update()
-            except Exception:
-                repo.undo_pull(commit_hash)
+                branch_name = repo.active_branch_name
+                commit_hash = repo.head_commit_hexsha
+                remote_name = repo.get_tracking_remote_name()
+                new_commit = f'{remote_name}/{branch_name}'
+
+                try:
+                    repo.pull_ff_only()
+                except GitCommandError:
+                    backup_name = get_backup_branch_name(repo)
+                    repo.create_backup_branch(backup_name)
+                    logging.info(f"[ComfyUI-Manager] Cannot fast-forward. Backup created: {backup_name}")
+                    repo.reset_hard(new_commit)
+                    logging.info(f"[ComfyUI-Manager] Reset to {new_commit}")
+
+                try:
+                    repo.submodule_update()
+                except Exception:
+                    repo.undo_pull(commit_hash)
+                    raise
+            except Exception as e:
+                try:
+                    repo.put_back(new_commit, untracked, stashed)
+                except Exception:
+                    if stashed:
+                        raise ValueError(f"{failure_reason(e)} / The local changes are in the git stash of '{path}'") from e
                 raise
 
     return True
