@@ -939,6 +939,97 @@ finally:
         self.assertEqual(p2['pulled'], p2['names'])
 
 
+
+# === Orphaned temp packs (issue #3732) ===
+
+    def _plant_pack_dir(self):
+        """A pack directory holding one orphaned temp pack of each backend
+        plus a real pack pair; returns the paths of all of them."""
+        pack_dir = os.path.join(self.repo_path, '.git', 'objects', 'pack')
+        os.makedirs(pack_dir, exist_ok=True)
+        temp_git2 = os.path.join(pack_dir, 'pack_git2_eb8b8ac535dc5069')
+        temp_cli = os.path.join(pack_dir, 'tmp_pack_CsF3uy')
+        real_pack = os.path.join(pack_dir, 'pack-abcdef0123456789abcdef0123456789abcdef.pack')
+        real_idx = os.path.join(pack_dir, 'pack-abcdef0123456789abcdef0123456789abcdef.idx')
+        for path, body in ((temp_git2, b'PACK\x00\x00\x00\x02'), (temp_cli, b'PACK\x00\x00\x00\x02'),
+                           (real_pack, b'PACK\x00\x00\x00\x02'), (real_idx, b'\xfftOc')):
+            with open(path, 'wb') as f:
+                f.write(body)
+        return pack_dir, temp_git2, temp_cli, real_pack, real_idx
+
+    def test_prune_removes_temp_packs_and_keeps_real_ones(self):
+        # the sweep mutates the repository, so each backend gets a freshly
+        # planted pack directory instead of the shared one _run_both uses
+        snippet = """
+import os
+from git_compat import prune_orphaned_temp_packs
+git_dir = os.path.join(REPO_PATH, '.git')
+removed = prune_orphaned_temp_packs(git_dir)
+print(json.dumps({"removed": removed, "left": sorted(os.listdir(os.path.join(git_dir, 'objects', 'pack')))}))
+"""
+        for label, use_pygit2 in (('gitpython', False), ('pygit2', True)):
+            with self.subTest(backend=label):
+                _pack_dir, temp_git2, temp_cli, real_pack, real_idx = self._plant_pack_dir()
+                result = _run_snippet(snippet, self.repo_path, use_pygit2=use_pygit2)
+                self.assertEqual(result['removed'], 2)
+                self.assertEqual(result['left'],
+                                 sorted([os.path.basename(real_pack), os.path.basename(real_idx)]))
+                self.assertFalse(os.path.exists(temp_git2))
+                self.assertFalse(os.path.exists(temp_cli))
+
+    def test_prune_without_a_pack_directory_is_a_noop(self):
+        import shutil
+        fresh = tempfile.mkdtemp(prefix='test_git_compat_prune_')  # mkdtemp creates it
+        self.addCleanup(shutil.rmtree, fresh, ignore_errors=True)
+        snippet = """
+import os
+from git_compat import prune_orphaned_temp_packs
+print(json.dumps({"removed": prune_orphaned_temp_packs(os.path.join(REPO_PATH, '.git'))}))
+"""
+        gp, p2 = _run_both(snippet, fresh)
+        self.assertEqual(gp['removed'], 0)
+        self.assertEqual(p2['removed'], 0)
+
+    def test_a_failed_fetch_sweeps_the_temp_pack_it_left(self):
+        # a clone of its own: a bogus remote is added to it and the fetch of
+        # that remote fails before any network, which is the failure the
+        # sweep belongs to. Working on a throwaway clone keeps the shared
+        # repository (and the tests that address its remotes) untouched.
+        snippet = """
+import os, tempfile, shutil
+from git_compat import open_repo, clone_repo
+dest = tempfile.mkdtemp()
+try:
+    work = os.path.join(dest, 'repo')
+    clone_repo(REPO_PATH, work)
+    pack_dir = os.path.join(work, '.git', 'objects', 'pack')
+    os.makedirs(pack_dir, exist_ok=True)
+    for name in ('pack_git2_eb8b8ac535dc5069', 'tmp_pack_CsF3uy'):
+        open(os.path.join(pack_dir, name), 'wb').write(b'PACK\\x00\\x00\\x00\\x02')
+    repo = open_repo(work)
+    raw = repo._repo
+    if USE_PYGIT2:
+        raw.remotes.create('bogus', os.path.join(dest, 'nope.git'))
+    else:
+        raw.create_remote('bogus', os.path.join(dest, 'nope.git'))
+    failed = False
+    try:
+        repo.get_remote('bogus').fetch()
+    except Exception:
+        failed = True
+    print(json.dumps({"failed": failed, "left": sorted(os.listdir(pack_dir))}))
+finally:
+    shutil.rmtree(dest, ignore_errors=True)
+"""
+        for label, use_pygit2 in (('gitpython', False), ('pygit2', True)):
+            with self.subTest(backend=label):
+                result = _run_snippet(snippet, self.repo_path, use_pygit2=use_pygit2)
+                self.assertTrue(result['failed'], 'the bogus remote fetch must fail')
+                # both orphaned temp packs are swept on the way out of the
+                # failed fetch, whichever backend wrote them
+                self.assertEqual(result['left'], [])
+
+
 class TestToHttpsUrl(unittest.TestCase):
     """Unit tests for the pure SSH→HTTPS URL rewrite helper."""
 

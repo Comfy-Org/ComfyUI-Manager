@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- A fetch that fails no longer leaves its temp pack behind. git writes what
+  it fetches into a temporary pack and renames it when the fetch succeeds;
+  libgit2 names it `pack_git2_<hex>`, the git CLI `tmp_pack_<random>`, and a
+  fetch that fails or is interrupted leaves the half-written file in
+  `objects/pack` forever. Nothing references it - git itself reports those
+  files as garbage - so they only filled the disk (issue #3732: 46 GB of
+  them in four days, from nothing but failed update checks). Every fetch
+  path of both backends now sweeps the pack directory of the repository it
+  fetched when the fetch fails, before the failure reaches the caller. The
+  sweep touches only files named like a temp pack, in that one repository's
+  own pack directory, never a real pack, index or `.keep`; a file another
+  process is still writing stays alive for that writer. A plain install
+  with no temp packs is untouched.
+
 ### Changed
 
 - **Update All** of the legacy UI shows its result in a dialog of its own. The

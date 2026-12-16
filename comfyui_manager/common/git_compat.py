@@ -11,6 +11,8 @@ Exports:
     clone_repo(url, dest, progress=None) — clone a repository
     get_comfyui_tag(repo_path) — get describe --tags output
     setup_git_environment(git_exe) — configure git executable path
+    prune_orphaned_temp_packs(git_dir) — remove the temp packs a failed
+        fetch leaves in a repo's object database
 """
 
 import os
@@ -471,7 +473,7 @@ class _GitPythonRepo(GitRepo):
 
     def get_remote(self, name):
         r = self._repo.remote(name=name)
-        return _RemoteProxy(r.name, r.url, r.fetch, getattr(r, 'pull', None))
+        return _RemoteProxy(r.name, r.url, self._fetch_with_sweep(r), self._pull_with_sweep(r))
 
     def has_ref(self, ref_name):
         return ref_name in self._repo.refs
@@ -483,7 +485,7 @@ class _GitPythonRepo(GitRepo):
         return self._repo.refs[ref_name].object.committed_datetime
 
     def list_remotes(self):
-        return [_RemoteProxy(r.name, r.url, r.fetch, getattr(r, 'pull', None))
+        return [_RemoteProxy(r.name, r.url, self._fetch_with_sweep(r), self._pull_with_sweep(r))
                 for r in self._repo.remotes]
 
     def get_remote_url(self, index_or_name):
@@ -574,13 +576,94 @@ class _GitPythonRepo(GitRepo):
         self._repo.git.clear_cache()
 
     def fetch_remote_by_index(self, index):
-        self._repo.remotes[index].fetch()
+        self._fetch_with_sweep(self._repo.remotes[index])()
 
     def pull_remote_by_index(self, index):
-        self._repo.remotes[index].pull()
+        self._pull_with_sweep(self._repo.remotes[index])()
+
+    def _fetch_with_sweep(self, remote):
+        """`remote.fetch` that sweeps the temp pack a failed fetch leaves.
+
+        Every caller of this backend fetches through a remote handed out by
+        `get_remote`/`list_remotes` (the manager core does), so the sweep
+        belongs HERE rather than in any one call site - the git CLI leaves
+        its `tmp_pack_*` behind exactly as libgit2 does (issue #3732).
+        """
+        def fetch():
+            try:
+                remote.fetch()
+            except BaseException:
+                prune_orphaned_temp_packs(self._repo.git_dir)
+                raise
+        return fetch
+
+    def _pull_with_sweep(self, remote):
+        """`remote.pull` with the same failure sweep (a pull fetches first)."""
+        def pull():
+            try:
+                remote.pull()
+            except BaseException:
+                prune_orphaned_temp_packs(self._repo.git_dir)
+                raise
+        return pull
 
     def close(self):
         self._repo.close()
+
+
+# ===================================================================
+# Orphaned temp packs
+# ===================================================================
+
+# What git itself names a fetch's half-written pack, in the object
+# database's `objects/pack` directory: libgit2 writes `pack_git2_<hex>` and
+# the git CLI `tmp_pack_<random>`, rename both to `pack-<sha>.pack` on
+# success. A fetch that fails or is interrupted leaves the temp name behind
+# and nothing ever references it - `git count-objects -v` reports those
+# files as `garbage` - so they accumulate until the disk fills (issue
+# #3732: 46 GB of them in four days, from nothing but failed update checks).
+_TEMP_PACK_PREFIXES = ('pack_git2_', 'tmp_pack_')
+
+# What a REAL pack is called. The temp names carry no suffix, so these are
+# never what a temp pack is named; they are checked anyway so a prefix can
+# never cost a live pack file, an index, a `.keep` or a bitmap.
+_REAL_PACK_SUFFIXES = ('.pack', '.idx', '.rev', '.keep', '.bitmap',
+                       '.mtimes', '.promisor', '.mailmap')
+
+
+def prune_orphaned_temp_packs(git_dir: str) -> int:
+    """Remove the temp packs failed fetches left under *git_dir*.
+
+    *git_dir* is a repository's git directory (`.git` for a normal clone,
+    the repo itself for a bare one - what both backends already hold, and
+    what `pygit2.Repository.path` and `git.Repo.git_dir` return). Only the
+    `objects/pack` directory of THAT repository is touched, and only files
+    whose name starts with a temp prefix and carries none of the real-pack
+    suffixes: git never references a temp pack by a ref or an index, which
+    is exactly why `git gc` reclaims them.
+
+    Every removal is best effort. A file another process is still writing
+    stays alive for that writer (POSIX keeps the inode; Windows refuses the
+    delete), and that fetch is already lost - its own failure sweep will
+    meet a gone file and move on. Returns the number of files removed.
+    """
+    pack_dir = os.path.join(git_dir, 'objects', 'pack')
+    try:
+        entries = os.listdir(pack_dir)
+    except OSError:
+        return 0  # no pack directory yet (a fresh clone), or unreadable
+    removed = 0
+    for name in entries:
+        if not name.startswith(_TEMP_PACK_PREFIXES):
+            continue
+        if name.endswith(_REAL_PACK_SUFFIXES):
+            continue
+        try:
+            os.unlink(os.path.join(pack_dir, name))
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 # ===================================================================
@@ -631,19 +714,30 @@ class _Pygit2Repo(GitRepo):
         origin would fail with an auth error. When the URL is SSH-form we fetch
         through an in-memory anonymous remote over HTTPS, leaving `.git/config`
         untouched (no on-disk rewrite).
+
+        A failed fetch leaves libgit2's half-written temp pack in the object
+        database, where nothing ever references it: sweep it on the way out
+        (issue #3732), before the failure reaches the caller.
         """
-        https_url = _to_https_url(remote.url)
-        if https_url != remote.url:
-            anon = self._repo.remotes.create_anonymous(https_url)
-            anon.fetch(
-                list(refspecs) if refspecs is not None
-                else list(remote.fetch_refspecs),
-                proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
-            )
-        elif refspecs is not None:
-            remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
-        else:
-            remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+        try:
+            https_url = _to_https_url(remote.url)
+            if https_url != remote.url:
+                anon = self._repo.remotes.create_anonymous(https_url)
+                anon.fetch(
+                    list(refspecs) if refspecs is not None
+                    else list(remote.fetch_refspecs),
+                    proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
+                )
+            elif refspecs is not None:
+                remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+            else:
+                remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+        except BaseException:
+            # BaseException, not Exception: an interrupted fetch (Ctrl-C on
+            # an update) leaves the same half-written pack as a failed one.
+            # Everything is re-raised - only the sweep happens on the way.
+            prune_orphaned_temp_packs(self._repo.path)
+            raise
 
     @property
     def working_dir(self):
