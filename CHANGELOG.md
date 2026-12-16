@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### The result of Update ComfyUI is titled Update ComfyUI
+
+The result of **Update ComfyUI** in the Manager menu was shown in a dialog
+titled **Update All**. It is now titled **Update ComfyUI**. The result of
+**Update All** keeps its title.
+
+### An update of a row that changed nothing asks for no restart
+
+An **Update** or **Try update** of a row in the Custom Nodes Manager that
+changed nothing, because it failed, for example because the fetch of the
+nodepack failed, or because the nodepack was already up to date, still marked
+the row `Restart Required`, and the end of the queue showed the Restart button
+and `To apply the installed/updated/disabled/enabled nodepack, please restart
+ComfyUI.`. Such an update now asks for a restart only when the installed
+nodepacks changed, as a failed install or disable already does: the row goes
+back to its button. An update that moved the nodepack to another commit still
+asks for a restart, as before, including one whose install script failed after
+the pull and one of a clone on a detached commit, which is moved to the tip
+and reported as having nothing to update.
+
 ### A URL of GitHub is read one way for its key, its clone, its folder and its nodepack
 
 A URL of GitHub was read by its last two parts, and the address of a clone and

@@ -306,7 +306,7 @@ MESSAGES = [
             QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL,
             "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
             answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
-    Message("update-all", ("comfyui-manager.js", '{ kind, title: "Update All"'), "Update All of the menu ends",
+    Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All of the menu ends",
             UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
             answers={route: {"json": answer} for route, answer in ANSWERS.items()}),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages refused by its own setting",

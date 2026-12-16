@@ -259,6 +259,21 @@ def test_a_link_and_a_list_of_the_result_look_like_one_under_the_stylesheet_of_c
     assert page.locator(RESULT + " li").evaluate_all(ROWS) == [["rgb(70, 80, 90)", True, True]] * 2
 
 
+@pytest.mark.parametrize("button, requests", [
+    ("Update ComfyUI", [["POST", UPDATE_COMFYUI, None], ["POST", START, None]]),
+    ("Update All", [["POST", UPDATE_COMFYUI, None], ["POST", UPDATE_ALL, {"mode": "cache"}], ["POST", START, None]]),
+], ids=["update-comfyui", "update-all"])
+def test_the_result_is_titled_with_the_button_that_was_clicked(page, button, requests):
+    open_menu(page)
+    page.get_by_role("button", name=button, exact=True).click()
+    assert queue_requests(page) == requests
+
+    finish(page, {"comfyui": "success-nightly"})
+    text, _ = result(page)
+    assert "ComfyUI was updated to the latest nightly version." in text
+    assert page.locator(RESULT + " h2").inner_text() == button
+
+
 def test_update_all_says_when_everything_is_up_to_date(page):
     open_menu(page)
     page.get_by_role("button", name="Update All", exact=True).click()
