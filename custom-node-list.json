@@ -53443,7 +53443,7 @@
                 "https://github.com/wiltodelta/ComfyUI-remove-ai-watermarks"
             ],
             "install_type": "git-clone",
-            "description": "Remove visible and invisible AI watermarks (Gemini / Nano Banana, ChatGPT, Stable Diffusion) and erase regions, inside ComfyUI."
+            "description": "Remove visible and invisible AI watermarks (Gemini / Nano Banana, ChatGPT, Stable Diffusion), erase regions, and run a 61 MB CPU-only AI image detector and 10-provider generator classifier inside ComfyUI."
         },
         {
             "author": "shommey",
