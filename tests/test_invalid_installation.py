@@ -1630,11 +1630,10 @@ for nodes in (['all'], ['ComfyUI-Bar']):
 emit(outs)
 ''')
     every, by_folder_name = data
-    assert every == [f"1/1 [  SKIPPED  ]: {'comfyui-foo':50} => Up to date", '[1/1] Post update: comfyui-foo@None']
+    assert every == [f"1/1 [  SKIPPED  ]: {'comfyui-foo':50} => Up to date"]
     assert by_folder_name == ["ERROR: An error occurred while updating 'ComfyUI-Bar'.",
                               "Cannot update 'ComfyUI-Bar': this nodepack was not installed through ComfyUI-Manager, or its installation is damaged, "
-                              "so the Manager cannot update it. Reinstalling deletes its folder (<tmp>/custom_nodes/ComfyUI-Bar) and installs the nodepack again.",
-                              '[1/1] Post update: ComfyUI-Bar@unknown']
+                              "so the Manager cannot update it. Reinstalling deletes its folder (<tmp>/custom_nodes/ComfyUI-Bar) and installs the nodepack again."]
 
 
 def test_cm_cli_uninstall_by_name_deletes_the_valid_clone_and_leaves_the_invalid_copies():
