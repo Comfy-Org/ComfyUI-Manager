@@ -1343,6 +1343,7 @@ class UnifiedManager:
 
         if url.endswith("/"):
             url = url[:-1]
+        clone_progress = None
         try:
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
@@ -1353,7 +1354,8 @@ class UnifiedManager:
                 if res != 0:
                     return result.fail(f"Failed to clone repo: {git_utils.url_without_credentials(clone_url)}")
             else:
-                repo = clone_repo(clone_url, repo_path, progress=GitProgress())
+                clone_progress = GitProgress()
+                repo = clone_repo(clone_url, repo_path, progress=clone_progress)
                 repo.clear_cache()
                 repo.close()
 
@@ -1371,7 +1373,7 @@ class UnifiedManager:
 
         except Exception as e:
             traceback.print_exc()
-            return result.fail(f"Install(git-clone) error[2]: {git_utils.url_without_credentials(url)} / {e}")
+            return result.fail(f"Install(git-clone) error[2]: {git_utils.url_without_credentials(url)} / {failure_reason(e, clone_progress)}")
 
         print("Installation was successful.")
         return result
@@ -1380,7 +1382,7 @@ class UnifiedManager:
         result = ManagedResult('update-git')
 
         if not os.path.exists(os.path.join(repo_path, '.git')):
-            return result.fail(f'Path not found: {repo_path}')
+            return result.fail(f'Not a git repository: {repo_path}')
 
         # version check
         with open_repo(repo_path) as repo:
@@ -1447,7 +1449,7 @@ class UnifiedManager:
                 return ManagedResult('skip').with_msg('Up to date')
 
     def unified_update(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
-        orig_print(f"\x1b[2K\rUpdating: {node_id}", end='')
+        orig_print(f"Updating: {node_id}")
 
         if version_spec is None:
             version_spec = self.resolve_unspecified_version(node_id, guess_mode='active')
@@ -2426,6 +2428,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
 
     if url.endswith("/"):
         url = url[:-1]
+    clone_progress = None
     try:
         cnr = unified_manager.get_cnr_by_repo(url)
         if cnr:
@@ -2474,7 +2477,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
                     if res != 0:
                         return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
                 else:
-                    repo = clone_repo(clone_url, repo_path, progress=GitProgress(), credentials=credentials)
+                    clone_progress = GitProgress()
+                    repo = clone_repo(clone_url, repo_path, progress=clone_progress, credentials=credentials)
                     try:
                         if commit_id!= "":
                             repo.checkout(commit_id)
@@ -2495,7 +2499,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
     except Exception as e:
         traceback.print_exc()
         print(f"Install(git-clone) error[1]: {url} / {e}", file=sys.stderr)
-        return result.fail(f"Install(git-clone)[1] error: {url} / {e}")
+        return result.fail(f"Install(git-clone)[1] error: {url} / {failure_reason(e, clone_progress)}")
 
 
 def git_pull(path):

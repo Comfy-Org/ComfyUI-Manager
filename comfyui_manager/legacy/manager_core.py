@@ -1335,7 +1335,7 @@ class UnifiedManager:
         result = ManagedResult('update-git')
 
         if not os.path.exists(os.path.join(repo_path, '.git')):
-            return result.fail(f'Path not found: {repo_path}')
+            return result.fail(f'Not a git repository: {repo_path}')
 
         # version check
         with git.Repo(repo_path) as repo:
@@ -1403,7 +1403,7 @@ class UnifiedManager:
                 return ManagedResult('skip').with_msg('Up to date')
 
     def unified_update(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
-        orig_print(f"\x1b[2K\rUpdating: {node_id}", end='')
+        orig_print(f"Updating: {node_id}")
 
         if version_spec is None:
             version_spec = self.resolve_unspecified_version(node_id, guess_mode='active')

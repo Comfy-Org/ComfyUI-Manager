@@ -129,3 +129,28 @@ def test_an_update_of_a_nodepack_whose_fetch_fails_has_the_message_of_git_as_its
     assert core.unified_manager.execute_install_script.call_count == 0
     assert subprocess.run(["git", "config", "--global", "--get-all", "safe.directory"], capture_output=True, text=True).stdout.splitlines() == (
         [clone.as_posix()] if dubious else [])
+
+
+def test_an_update_of_a_nodepack_prints_its_name_on_a_line_of_its_own(core, custom_nodes, tmp_path, monkeypatch, capsys):  # noqa: F811
+    origin, clone = tmp_path / "origins" / "zz-pack", custom_nodes / "zz-pack"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+    for version in range(2):
+        subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", f"version {version}"],
+                       cwd=origin, check=True)
+    subprocess.run(["git", "clone", "-q", origin.as_posix(), str(clone)], check=True)
+    subprocess.run(["git", "reset", "-q", "--hard", "HEAD~1"], cwd=clone, check=True)
+    asyncio.run(core.unified_manager.reload("cache"))
+    models = generated_models(monkeypatch)
+    do_update = handler("do_update", {
+        "logging": logging, "traceback": traceback, "os": os, "core": core,
+        "manager_util": SimpleNamespace(clear_pip_cache=lambda: None), "OperationResult": models.OperationResult,
+        "UpdatePackParams": models.UpdatePackParams,
+    })
+    params = models.UpdatePackParams(node_name="zz-pack", node_ver="unknown")
+
+    updated = asyncio.run(do_update(params))
+    subprocess.run(["git", "remote", "set-url", "origin", "gone"], cwd=clone, check=True)
+    failed = asyncio.run(do_update(params))
+
+    assert [updated["msg"], failed["msg"].split(" / ")[0]] == ["success", f"Failed to fetch: {clone}"]
+    assert capsys.readouterr().out.splitlines() == ["Updating: zz-pack", "Updating: zz-pack"]

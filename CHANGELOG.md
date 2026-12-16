@@ -123,6 +123,23 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- `cm-cli update` and both servers print `Updating: <name>` as a line of its
+  own. It had no line end, so the next line ran into it: `cm-cli update`
+  printed `Updating: <name>ERROR: An error occurred while updating '<name>'.`,
+  and the log of a server kept the updates of one run on one line, each after
+  the codes that clear a line of a terminal.
+  `[1/1] Post update: <name>` was printed for every nodepack, also one whose
+  update failed or that was already up to date; it is now printed only for a
+  nodepack that was updated, before its install script runs. An update of a
+  nodepack folder that has no `.git`, such as a link to a folder, said
+  `Path not found: <path>` of a folder that is there. It now says
+  `Not a git repository: <path>`, on both servers too.
+- `cm-cli install <url>` of a URL that git cannot clone gives the message of
+  git as the reason, such as `fatal: repository '<url>' not found`, without
+  the user and the password of an address. It gave
+  `Cmd('git') failed due to: exit code(128)` and the command line of git. The
+  same holds for the install of a nodepack by its URL on the default server.
+  The legacy server already gave the message of git.
 - The result of **Update ComfyUI** in the Manager menu of the legacy UI was
   shown in a dialog titled **Update All**. It is now titled **Update
   ComfyUI**. The result of **Update All** keeps its title.
