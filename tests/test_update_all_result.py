@@ -103,7 +103,12 @@ STAND_INS = {
             }
 
             show(html) {
-                this.textElement.innerHTML = html;
+                if(typeof html == 'string') {
+                    this.textElement.innerHTML = html;
+                }
+                else {
+                    this.textElement.replaceChildren(html);
+                }
                 this.element.style.display = 'flex';
             }
         }
