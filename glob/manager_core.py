@@ -2647,6 +2647,17 @@ def undo_pull(repo, commit):
         pass
 
 
+def remove_new_files(repo, commit, untracked):
+    """Remove the files of `commit` that are on disk untracked and not in `untracked`, and the folders that this empties."""
+    of_commit = set(repo.git.ls_tree('-r', '--name-only', '-z', commit, with_exceptions=False).split('\0'))
+    for path in (set(repo.untracked_files) & of_commit) - untracked:
+        os.remove(os.path.join(repo.working_dir, path))
+        folder = os.path.dirname(path)
+        while folder and not os.listdir(os.path.join(repo.working_dir, folder)):
+            os.rmdir(os.path.join(repo.working_dir, folder))
+            folder = os.path.dirname(folder)
+
+
 def git_pull(path):
     # Check if the path is a git repository
     if not os.path.exists(os.path.join(path, '.git')):
@@ -2657,33 +2668,54 @@ def git_pull(path):
         return __win_check_git_pull(path)
     else:
         repo = git.Repo(path)
+        untracked = set(repo.untracked_files)
 
+        stashed = False
         if repo.is_dirty():
             print(f"STASH: '{path}' is dirty.")
+            stash = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
             repo.git.stash()
+            # git stashes nothing when the only change is the commit of a submodule
+            stashed = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != stash
 
-        if repo.head.is_detached:
-            if not switch_to_default_branch(repo):
-                raise ValueError(f"Failed to switch to default branch while pulling: {path}")
-
-        current_branch = repo.active_branch
-        remote_name = current_branch.tracking_branch().remote_name
-        commit_hash = repo.head.commit.hexsha
-
+        new_commit = None
         try:
-            repo.git.pull('--ff-only')
-        except git.GitCommandError:
-            branch_name = current_branch.name
-            backup_name = f'backup_{time.strftime("%Y%m%d_%H%M%S")}'
-            repo.create_head(backup_name)
-            logging.info(f"[ComfyUI-Manager] Cannot fast-forward. Backup created: {backup_name}")
-            repo.git.reset('--hard', f'{remote_name}/{branch_name}')
-            logging.info(f"[ComfyUI-Manager] Reset to {remote_name}/{branch_name}")
+            if repo.head.is_detached:
+                if not switch_to_default_branch(repo):
+                    raise ValueError(f"Failed to switch to default branch while pulling: {path}")
 
-        try:
-            repo.git.submodule('update', '--init', '--recursive')
-        except Exception:
-            undo_pull(repo, commit_hash)
+            current_branch = repo.active_branch
+            remote_name = current_branch.tracking_branch().remote_name
+            commit_hash = repo.head.commit.hexsha
+            new_commit = f'{remote_name}/{current_branch.name}'
+
+            try:
+                repo.git.pull('--ff-only')
+            except git.GitCommandError:
+                backup_name = f'backup_{time.strftime("%Y%m%d_%H%M%S")}'
+                repo.create_head(backup_name)
+                logging.info(f"[ComfyUI-Manager] Cannot fast-forward. Backup created: {backup_name}")
+                repo.git.reset('--hard', new_commit)
+                logging.info(f"[ComfyUI-Manager] Reset to {new_commit}")
+
+            try:
+                repo.git.submodule('update', '--init', '--recursive')
+            except Exception:
+                undo_pull(repo, commit_hash)
+                raise
+        except Exception as e:
+            try:
+                # a pull that stopped halfway leaves files of the new commit
+                repo.git.reset('--hard')
+                if new_commit:
+                    remove_new_files(repo, new_commit, untracked)
+                if stashed:
+                    repo.git.stash('pop', '--index')
+            except (git.GitCommandError, OSError):
+                if stashed:
+                    # git keeps a stash that does not fit; this takes its conflict markers out of the files
+                    repo.git.reset('--hard')
+                    raise ValueError(f"{failure_reason(e)} / The local changes are in the git stash of '{path}'") from e
             raise
 
         repo.close()
