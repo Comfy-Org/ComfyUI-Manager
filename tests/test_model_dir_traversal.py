@@ -23,8 +23,11 @@ import pytest
 
 from manager_test_utils import GLOB_DIR
 
-MODELS = r"C:\ComfyUI\models"
-PACK_DIR = r"C:\ComfyUI\custom_nodes\mypack"
+# Native components: the fixtures run on every platform CI has, and a
+# Windows-shaped literal breaks os.path.dirname on POSIX (backslashes are
+# ordinary characters there, not separators).
+MODELS = os.path.join(os.path.sep, "ComfyUI", "models")
+PACK_DIR = os.path.join(os.path.sep, "ComfyUI", "custom_nodes", "mypack")
 
 
 def load():
@@ -69,8 +72,9 @@ def helpers():
 @pytest.mark.parametrize("save_path", [
     r"C:\temp\sub",            # drive-absolute
     r"\\192.0.2.10\share\sub",  # UNC
-    r"\rooted\sub",            # drive-rooted (current drive)
+    r"\rooted\sub",            # drive-rooted (current drive); not isabs() on 3.13+
     "/rooted/sub",             # posix-absolute
+    "//server/share",          # posix UNC-shaped
     "../escape",               # dot-dot
     "checkpoints/../escape",   # dot-dot inside
 ])
