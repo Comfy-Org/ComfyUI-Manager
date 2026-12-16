@@ -4,15 +4,19 @@
 
 ### A failed update gives back the local changes of a nodepack
 
-An update of a git nodepack, and of ComfyUI, stashes the changes of the
-tracked files before it pulls. When the update then failed, the changes stayed
-in the stash: the files were the committed ones again, the update said only
-that it failed, and nothing named the stash. A failed update now gives the
-changes back: the files are as they were before the update, at the commit the
-nodepack was at, a change that was staged is staged again, and no stash of the
-Manager is left. This holds when the update fails before the pull, in the
-pull, and after it, when the pull is undone because the submodules cannot be
-updated. A stash that the user made stays where it is. An update that succeeds
+An update of a git nodepack, and an update of ComfyUI that pulls its branch,
+stashes the changes of the tracked files before it pulls. An update of ComfyUI
+to a stable version checks out a tag without a stash and is not part of this.
+When the update then failed, the changes stayed in the stash: the files were
+the committed ones again, the update said only that it failed, and nothing
+named the stash. A failed update now gives the changes back: the files are as
+they were before the update, at the commit the nodepack was at, a change that
+was staged is staged again, and no stash of the Manager is left. This holds
+when the update fails before the pull, in the pull, and after it, when the
+pull is undone because the submodules cannot be updated. On Windows the pull
+runs in a helper process: when the branch of the nodepack is not on its
+remote, the helper ends without an error and the changes stay in the stash, as
+before. A stash that the user made stays where it is. An update that succeeds
 leaves the changes in the stash, as before, and the failure that is shown is
 the same as before.
 
@@ -20,7 +24,8 @@ A pull that stopped halfway left the nodepack between two commits: files of
 the new commit on disk while the commit was the old one, also in a nodepack
 without local changes. The tracked files are now the committed ones again, and
 the files that the new commit adds are removed, with the folders that this
-empties. A file of the user that git does not track stays.
+empties. A file of the user that git does not track stays, unless the new
+commit has a file of the same name: the pull replaces such a file, as before.
 
 When the changes cannot be given back, because the nodepack is no longer at
 the commit that they were made on, they stay in the stash, the files are the
