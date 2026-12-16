@@ -33,6 +33,10 @@ def post(handler, key, body):
     namespace = {
         "web": web, "routes": SimpleNamespace(post=lambda path: lambda function: function),
         "_reject_non_json_content_type": lambda request: None,
+        # the setting handlers are security-gated now; the harness drives the
+        # validation paths, so it supplies an allowing gate like the handlers'
+        # neighbours do (the gate itself is pinned in test_route_security_gates)
+        "is_allowed_security_level": lambda level: True,
         "core": SimpleNamespace(get_config=lambda: config, write_config=lambda: written.append(dict(config))),
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "<setting handlers>", "exec"), namespace)
