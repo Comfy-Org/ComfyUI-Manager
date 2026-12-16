@@ -245,6 +245,7 @@ function last_visited_gallery() {
 	return url === youml_gallery_url ? url : null;
 }
 var batch_id = null;
+var update_title = null;
 
 
 // copied style from https://github.com/pythongosssss/ComfyUI-Custom-Scripts
@@ -480,6 +481,7 @@ async function updateComfyUI() {
 	showTerminal();
 
 	batch_id = generateUUID();
+	update_title = "Update ComfyUI";
 
 	let batch = {};
 	batch['batch_id'] = batch_id;
@@ -745,11 +747,11 @@ async function onQueueStatus(event) {
 			summary = "You are already up to date.";
 		}
 
-		showUpdateResult({ kind: done + failed.length == 0 ? "info" : outcomeKind(failed.length, done + failed.length), summary, updated, failed, need_restart });
+		showUpdateResult({ title: update_title, kind: done + failed.length == 0 ? "info" : outcomeKind(failed.length, done + failed.length), summary, updated, failed, need_restart });
 	}
 }
 
-function showUpdateResult({ kind, summary, updated, failed, need_restart }) {
+function showUpdateResult({ title, kind, summary, updated, failed, need_restart }) {
 	const lists = [];
 	if(failed.length > 0) {
 		lists.push({ heading: "Not updated", kind: "error", items: failed });
@@ -757,7 +759,7 @@ function showUpdateResult({ kind, summary, updated, failed, need_restart }) {
 	if(updated.length > 0) {
 		lists.push({ heading: "Updated", kind: "done", items: updated });
 	}
-	show_message({ kind, title: "Update All", text: summary, lists, restart: need_restart && "Restart ComfyUI to apply the updates." });
+	show_message({ kind, title, text: summary, lists, restart: need_restart && "Restart ComfyUI to apply the updates." });
 }
 
 api.addEventListener("cm-queue-status", onQueueStatus);
@@ -773,6 +775,7 @@ async function updateAll(update_comfyui) {
 	showTerminal();
 
 	batch_id = generateUUID();
+	update_title = "Update All";
 
 	let batch = {};
 	batch['batch_id'] = batch_id;

@@ -237,6 +237,21 @@ def test_update_all_says_when_everything_is_up_to_date(page):
     assert restart_buttons(page).count() == 0
 
 
+@pytest.mark.parametrize("button, update_all", [("Update ComfyUI", None), ("Update All", "cache")], ids=["update-comfyui", "update-all"])
+def test_the_result_is_titled_with_the_button_that_was_clicked(page, button, update_all):
+    open_menu(page)
+    page.get_by_role("button", name=button, exact=True).click()
+
+    batch = sent_batch(page)
+    assert batch["update_comfyui"] is True
+    assert batch.get("update_all") == update_all
+
+    finish(page, {"comfyui": "success-nightly"})
+    text, _ = result(page)
+    assert "ComfyUI was updated to the latest nightly version." in text
+    assert page.locator(RESULT + " h2").inner_text() == button
+
+
 def test_a_nodepack_of_the_result_is_a_link_to_its_repository_or_its_id(page):
     url = "https://example.test/guide?q=O'Reilly&lang=en"
     closing = "https://example.test/x' onmouseover='window.__probe=1"

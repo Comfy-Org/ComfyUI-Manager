@@ -715,8 +715,8 @@ async def task_worker():
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
 
-        failure_shows_in_installed = kind in ('install', 'enable', 'disable')
-        installed = installed_folders() if failure_shows_in_installed else None
+        change_shows_in_installed = kind in ('install', 'enable', 'disable', 'update')
+        installed = installed_folders() if change_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):

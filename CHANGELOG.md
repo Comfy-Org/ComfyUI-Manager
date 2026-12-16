@@ -123,6 +123,22 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The result of **Update ComfyUI** in the Manager menu of the legacy UI was
+  shown in a dialog titled **Update All**. It is now titled **Update
+  ComfyUI**. The result of **Update All** keeps its title.
+- An update of a row in the Custom Nodes Manager of the legacy UI that
+  changed nothing asks for no restart. Such an update, one that failed, for
+  example because its fetch failed, or one of a nodepack that was already up
+  to date, still marked the row `Restart Required`, and the end of the batch
+  showed the Restart button and `To apply the
+  installed/updated/disabled/enabled nodepack, please restart ComfyUI.`,
+  though nothing had changed. The legacy server now asks for a restart after
+  an update that did not succeed only when the installed nodepacks changed,
+  as it does after a failed install, enable or disable: the row goes back to
+  its button. An update that moved the nodepack to another commit still asks
+  for a restart, as before, including one whose install script failed after
+  the pull and one of a clone on a detached commit, which is moved to the tip
+  and reported as having nothing to update.
 - An update of a nodepack whose fetch fails is reported as failed, on both
   servers and in `cm-cli update`. When the fetch failed, for example because
   the origin of the nodepack could not be reached, the update went on with
