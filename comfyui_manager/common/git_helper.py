@@ -238,12 +238,14 @@ def gitpull(path):
 
     # Pull the latest changes from the remote repository
     with open_repo(path) as repo:
+        untracked = repo.untracked_files()
         stashed = False
         if repo.is_dirty():
             print(f"STASH: '{path}' is dirty.")
             stashed = repo.stash()
 
         commit_hash = repo.head_commit_hexsha
+        new_commit = None
         try:
             if repo.head_is_detached:
                 switch_to_default_branch(repo)
@@ -257,6 +259,7 @@ def gitpull(path):
                 switch_to_default_branch(repo)
                 branch_name = repo.active_branch_name
 
+            new_commit = f'{remote_name}/{branch_name}'
             remote.fetch()
             if repo.has_ref(f'{remote_name}/{branch_name}'):
                 remote_commit_hash = repo.get_ref_commit_hexsha(f'{remote_name}/{branch_name}')
@@ -292,10 +295,10 @@ def gitpull(path):
                 print("CUSTOM NODE PULL: Fail")  # update fail
         except Exception as e:
             print(e)
-            if stashed:
-                try:
-                    repo.give_back_stash()
-                except Exception:
+            try:
+                repo.put_back(new_commit, untracked, stashed)
+            except Exception:
+                if stashed:
                     print(f"[ComfyUI-Manager] The local changes are in the git stash of '{path}'")
             print("CUSTOM NODE PULL: Fail")  # unknown git error
             sys.exit(1)

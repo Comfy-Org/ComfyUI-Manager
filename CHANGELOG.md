@@ -139,7 +139,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   because the nodepack is no longer at the commit that they were made on,
   they stay in the stash, the files are the committed ones without conflict
   markers, and the terminal log says
-  `The local changes are in the git stash of '<path>'`.
+  `The local changes are in the git stash of '<path>'`. A pull that stopped
+  halfway left the nodepack between two commits: files of the new commit on
+  disk while the commit was the old one, also in a nodepack without local
+  changes. The tracked files are now the committed ones again, and the files
+  that the new commit adds are removed, with the folders that this empties. A
+  file of the user that git does not track stays.
 - `cm-cli update` and both servers print `Updating: <name>` as a line of its
   own. It had no line end, so the next line ran into it: `cm-cli update`
   printed `Updating: <name>ERROR: An error occurred while updating '<name>'.`,
