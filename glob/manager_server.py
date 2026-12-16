@@ -2,6 +2,8 @@ import traceback
 
 import folder_paths
 import locale
+import ntpath
+import posixpath
 import subprocess  # don't remove this
 import concurrent
 import nodes
@@ -357,6 +359,26 @@ def _reject_non_json_content_type(request):
     return None
 
 
+def _is_absolute_save_path(save_path: str) -> bool:
+    """Whether a requested save_path would escape the directory it is joined to.
+
+    `os.path.join(base, save_path)` discards `base` when `save_path` is an
+    absolute component, and the components that count as absolute differ by
+    platform: '/x' on POSIX, but 'C:\\x', '\\\\share' and '\\x' (current drive)
+    on Windows. A request may carry its own separators, so both path flavours
+    are consulted; a relative 'C:evil' stays relative to the drive's working
+    directory and `ntpath.join` keeps the base (verified on Windows), so only
+    rooted or drive-rooted components escape.
+    """
+    if ntpath.isabs(save_path) or posixpath.isabs(save_path):
+        return True
+    stripped = save_path.strip()
+    return (
+        len(stripped) >= 2 and stripped[1] == ':' and stripped[0].isalpha()
+        and stripped[2:3] in ('\\', '/')
+    ) or stripped.startswith(('\\\\', '//'))
+
+
 def get_model_dir(data, show_log=False):
     if 'download_model_base' in folder_paths.folder_names_and_paths:
         models_base = folder_paths.folder_names_and_paths['download_model_base'][0][0]
@@ -370,8 +392,10 @@ def get_model_dir(data, show_log=False):
     def resolve_custom_node(save_path):
         save_path = save_path[13:] # remove 'custom_nodes/'
 
-        # NOTE: Validate to prevent path traversal.
-        if save_path.startswith(os.path.sep) or ':' in save_path:
+        # NOTE: Validate to prevent path traversal. Either separator counts,
+        # not just the host's: a '/x' would join onto the repository root on
+        # Windows too.
+        if save_path.startswith(('/', '\\')) or ':' in save_path:
             return None
 
         repo_name = save_path.replace('\\','/').split('/')[0] # get custom node repo name
@@ -385,7 +409,7 @@ def get_model_dir(data, show_log=False):
             return None
 
     if data['save_path'] != 'default':
-        if '..' in data['save_path'] or data['save_path'].startswith('/'):
+        if '..' in data['save_path'] or _is_absolute_save_path(data['save_path']):
             if show_log:
                 logging.info(f"[WARN] '{data['save_path']}' is not allowed path. So it will be saved into 'models/etc'.")
             base_model = os.path.join(models_base, "etc")
