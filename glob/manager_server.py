@@ -374,9 +374,13 @@ def _is_absolute_save_path(save_path: str) -> bool:
         return True
     stripped = save_path.strip()
     return (
-        len(stripped) >= 2 and stripped[1] == ':' and stripped[0].isalpha()
-        and stripped[2:3] in ('\\', '/')
-    ) or stripped.startswith(('\\\\', '//'))
+        stripped.startswith('\\')
+        or (
+            len(stripped) >= 2 and stripped[1] == ':' and stripped[0].isalpha()
+            and stripped[2:3] in ('\\', '/')
+        )
+        or stripped.startswith('//')
+    )
 
 
 def get_model_dir(data, show_log=False):
