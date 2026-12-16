@@ -16,6 +16,12 @@ updated. A stash that the user made stays where it is. An update that succeeds
 leaves the changes in the stash, as before, and the failure that is shown is
 the same as before.
 
+A pull that stopped halfway left the nodepack between two commits: files of
+the new commit on disk while the commit was the old one, also in a nodepack
+without local changes. The tracked files are now the committed ones again, and
+the files that the new commit adds are removed, with the folders that this
+empties. A file of the user that git does not track stays.
+
 When the changes cannot be given back, because the nodepack is no longer at
 the commit that they were made on, they stay in the stash, the files are the
 committed ones without conflict markers, and the terminal log says
