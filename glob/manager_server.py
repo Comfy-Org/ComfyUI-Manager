@@ -1504,6 +1504,11 @@ async def reset_queue(request):
     resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
+
     global task_queue
     task_queue = queue.Queue()
     return web.Response(status=200)
@@ -1841,6 +1846,10 @@ async def disable_node(request):
     if resp is not None:
         return resp
 
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
+
     json_data = await request.json()
 
     node_id = json_data.get('id')
@@ -1923,6 +1932,10 @@ async def set_preview_method_handler(request):
     if resp is not None:
         return resp
 
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
+
     if COMFYUI_HAS_PER_QUEUE_PREVIEW:
         return web.Response(text="DISABLED", status=403)
 
@@ -1942,6 +1955,10 @@ async def set_db_mode_handler(request):
     resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
 
     json_data = await request.json()
     try:
@@ -1965,6 +1982,10 @@ async def set_component_policy_handler(request):
     if resp is not None:
         return resp
 
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
+
     json_data = await request.json()
     try:
         set_component_policy(json_data['value'])
@@ -1986,6 +2007,10 @@ async def set_update_policy_handler(request):
     resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
 
     json_data = await request.json()
     try:
@@ -2019,6 +2044,10 @@ async def set_channel_url_list(request):
     resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
 
     json_data = await request.json()
     channels = core.get_channel_dict()
@@ -2148,6 +2177,10 @@ async def save_component(request):
     resp = _reject_non_json_content_type(request)
     if resp is not None:
         return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
 
     try:
         data = await request.json()
