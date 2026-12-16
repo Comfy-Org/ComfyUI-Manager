@@ -134,22 +134,25 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   were before the update, at the commit the nodepack was at, a change that was
   staged is staged again, and no stash of the Manager is left. This holds when
   the update fails before the pull, in the pull, and after it, when the pull
-  is undone because the submodules cannot be updated. On Windows the pull runs
-  in a helper process: when the branch of the nodepack is not on its remote,
-  the helper ends without an error and the changes stay in the stash, as
-  before. A stash that the user made stays where it is. An update that
-  succeeds leaves the changes in the stash, as before, and the failure that is
-  shown is the same as before. When the changes cannot be given back, because
-  the nodepack is no longer at the commit that they were made on, they stay in
-  the stash, the files are the committed ones without conflict markers, and
-  the terminal log says `The local changes are in the git stash of '<path>'`.
-  A pull that stopped halfway left the nodepack between two commits: files of
-  the new commit on disk while the commit was the old one, also in a nodepack
-  without local changes. The tracked files are now the committed ones again,
-  and the files that the new commit adds are removed, with the folders that
-  this empties. A file of the user that git does not track stays, unless the
-  new commit has a file of the same name: the pull replaces such a file, as
-  before.
+  is undone because the submodules cannot be updated. A clone on a detached
+  commit is moved to its default branch before the pull; when its update then
+  fails it stays on that branch, and the changes are given back there. On
+  Windows the pull runs in a helper process: when the branch of the nodepack
+  is not on its remote, the helper ends without an error and the changes stay
+  in the stash, as before. A stash that the user made stays where it is. An
+  update that succeeds leaves the changes in the stash, as before, and the
+  failure that is shown is the same as before. When the changes cannot be
+  given back, because the nodepack is no longer at the commit that they were
+  made on, they stay in the stash, the files are the committed ones without
+  conflict markers, and the terminal log says `The local changes are in the
+  git stash of '<path>'`. A pull that stopped halfway left the nodepack
+  between two commits: files of the new commit on disk while the commit was
+  the old one, also in a nodepack without local changes. The tracked files are
+  now the committed ones again, and the files that the new commit adds are
+  removed, with the folders that this empties, except files that the
+  `.gitignore` of the nodepack names. A file of the user that git does not
+  track stays, unless the new commit has a file of the same name: the pull
+  replaces such a file, as before.
 - `cm-cli update` and both servers print `Updating: <name>` as a line of its
   own. It had no line end, so the next line ran into it: `cm-cli update`
   printed `Updating: <name>ERROR: An error occurred while updating '<name>'.`,
