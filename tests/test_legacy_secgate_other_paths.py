@@ -38,8 +38,10 @@ no network I/O. No production code is touched.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -72,7 +74,9 @@ def _import_legacy_server():
     # at import (context.comfy_path derivation + check_invalid_nodes).
     fp = sys.modules["folder_paths"]
     if not hasattr(fp, "__file__"):
-        fp.__file__ = os.path.join(tempfile.mkdtemp(prefix="cm-fp-"), "folder_paths.py")
+        folder = tempfile.mkdtemp(prefix="cm-fp-")
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        fp.__file__ = os.path.join(folder, "folder_paths.py")
     if not hasattr(fp, "get_folder_paths"):
         fp.get_folder_paths = lambda *a, **k: []
 

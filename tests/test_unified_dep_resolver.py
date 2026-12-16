@@ -99,6 +99,11 @@ _TMP_PREFIX = _udr_module._TMP_PREFIX
 # Helpers
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def temp_folders_under_the_test(tmp_path_factory, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path_factory.mktemp("tmp")))
+
+
 def _make_node_pack(tmp: str, name: str, requirements: str | None = None) -> str:
     """Create a fake node pack directory with optional requirements.txt."""
     path = os.path.join(tmp, name)
