@@ -73,6 +73,41 @@ else:
     assert data == GIVEN_BACK
 
 
+HALFWAY = pytest.mark.parametrize('changed', ['change(pack)', ''], ids=['a nodepack with local changes', 'a nodepack without local changes'])
+
+
+@WHERE
+@HALFWAY
+def test_a_pull_that_stops_halfway_leaves_the_files_as_they_were(where, changed):
+    data = run(LOCAL_CHANGES + where + f'''
+pack = a_clone('zz-pack')
+upstream = origins / 'zz-pack'
+(upstream / '__init__.py').write_text('VERSION = 3\\n')
+for added in ('data/table.txt', 'extra/deep/module.py'):
+    (upstream / added).parent.mkdir(parents=True)
+    (upstream / added).write_text('NEW = True\\n')
+git(upstream, 'add', '.')
+git(upstream, 'commit', '-q', '-m', 'version 3')
+(pack / 'data').mkdir()
+(pack / 'data').chmod(stat.S_IRUSR | stat.S_IXUSR)
+(pack / 'notes.txt').write_text('of the user\\n')
+{changed}
+before = (pack / '__init__.py').read_text()
+try:
+    (pack / 'data/probe').touch()
+except PermissionError:
+    result = update(pack)
+    emit({{'update': result, **seen(pack), 'file as before': (pack / '__init__.py').read_text() == before,
+          'on disk': sorted(p.relative_to(pack).as_posix() for p in pack.rglob('*') if '.git' not in p.parts)}})
+else:
+    emit('a folder can be written here whatever its mode, as by root or on Windows')
+''')
+    if isinstance(data, str):
+        pytest.skip(data)
+    assert {key: data[key] for key in ('update', 'commit', 'stashes', 'file as before', 'on disk')} == {
+        'update': FAILED, 'commit': 'version 1', 'stashes': [], 'file as before': True, 'on disk': ['__init__.py', 'data', 'notes.txt']}
+
+
 @WHERE
 def test_an_update_that_fails_after_the_pull_gives_the_local_changes_back(where):
     data = run(LOCAL_CHANGES + where + '''
