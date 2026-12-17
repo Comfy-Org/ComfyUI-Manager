@@ -134,7 +134,13 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   asked from each of these places. The call returns at once, and the page is
   asked as soon as the list of nodepacks is read. When the list cannot be
   read, the server log says why in a line
-  `[ComfyUI Manager API] Failed to try install`.
+  `[ComfyUI Manager API] Failed to try install`. The question of the legacy UI
+  is a message of the Manager now, **Enable nodepack?**. It names the nodepack
+  that asks and the nodepack it needs, shows what the asking nodepack says,
+  and has the buttons **Cancel** and **Enable and restart**. It was the
+  confirm dialog of ComfyUI, with a title line of its own in the text. A
+  nodepack that is enabled but does not work is reported as **Nodepack not
+  working**, with where to look, instead of an alert.
 - A click of the legacy UI whose request gets no answer, for example because
   ComfyUI was stopped, shows **No connection to ComfyUI**: ComfyUI does not
   answer, so the action cannot be done now. The message is the same for every
