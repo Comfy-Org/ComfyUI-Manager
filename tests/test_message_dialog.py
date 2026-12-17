@@ -34,7 +34,7 @@ MEASURE = """(error) => {
 
 def show(page, message, size=(1280, 800)):
     page.set_viewport_size({"width": size[0], "height": size[1]})
-    page.evaluate("async ([module, message]) => (await import(module)).show_message(message)", [EXTENSION + "common.js", message])
+    page.evaluate("async ([module, message]) => { (await import(module)).show_message(message); }", [EXTENSION + "common.js", message])
     page.wait_for_function("() => [...document.styleSheets].some((sheet) => sheet.href?.endsWith('comfyui-gui-builder.css'))")
     page.evaluate("() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)))")
     return page.locator("#cm-message-dialog")
@@ -168,7 +168,8 @@ def test_copy_shows_no_check_mark_when_the_text_is_not_on_the_clipboard(page, cl
     ({"kind": "error", "title": "Model not installed"}, [["Close", True]]),
     ({"kind": "done", "title": "Nodepack installed", "restart": "Restart ComfyUI to load it."}, [["Close", False], ["Restart", True]]),
     ({"kind": "progress", "title": "Installing nodepack"}, [["Close", False]]),
-], ids=["close", "restart", "progress"])
+    ({"kind": "info", "title": "Enable nodepack?", "confirm": "Enable and restart"}, [["Cancel", False], ["Enable and restart", True]]),
+], ids=["close", "restart", "progress", "question"])
 def test_the_buttons_are_at_the_right_and_one_action_stands_out(page, message, buttons):
     box = show(page, message)
 
@@ -235,3 +236,32 @@ def test_a_long_text_without_a_place_to_break_wraps_inside_the_message(page, siz
     assert page.evaluate(MEASURE, ERROR)["buttons"] == [["Close", True], ["Restart", True]]
     assert box.locator(".cm-message-footer button").evaluate_all(
         "buttons => buttons.map((button) => [...button.getClientRects()].length == 1 && button.scrollWidth <= button.clientWidth)") == [True, True]
+
+
+def test_only_a_question_gives_its_caller_something_to_wait_for(page):
+    told, asked = page.evaluate("""async (module) => {
+        const { show_message } = await import(module);
+        const told = show_message({title: 'Nodepack installed'});
+        const asked = show_message({title: 'Enable nodepack?', confirm: 'Enable and restart'});
+        return [told === undefined, asked instanceof Promise];
+    }""", EXTENSION + "common.js")
+
+    assert (told, asked) == (True, True)
+
+
+@pytest.mark.parametrize("leave, answer", [
+    ("button('Enable and restart').click()", True),
+    ("button('Cancel').click()", False),
+    ("box.querySelector('.cm-ui-close').click()", False),
+    ("box.parentElement.click()", False),
+    ("show_message({title: 'Update All'})", False),
+], ids=["the button that agrees", "Cancel", "the x of the frame", "a click beside the message", "another message takes its place"])
+def test_a_question_is_answered_by_every_way_it_goes(page, leave, answer):
+    assert page.evaluate("""async (module) => {
+        const { show_message } = await import(module);
+        const answered = show_message({title: 'Enable nodepack?', confirm: 'Enable and restart'});
+        const box = document.querySelector('#cm-message-dialog');
+        const button = (name) => [...box.querySelectorAll('button')].find((button) => button.innerText.trim() == name);
+        %s;
+        return await Promise.race([answered, new Promise((resolve) => setTimeout(() => resolve('not answered'), 1000))]);
+    }""" % leave, EXTENSION + "common.js") is answer
