@@ -37425,6 +37425,17 @@
             "description": "Model-aware sigma schedules, sampler compatibility validation, and versioned inference profiles for ComfyUI."
         },
         {
+            "author": "rookiestar28",
+            "title": "ComfyUI-FilmHouse",
+            "id": "comfyui-filmhouse",
+            "reference": "https://github.com/rookiestar28/ComfyUI-FilmHouse",
+            "files": [
+                "https://github.com/rookiestar28/ComfyUI-FilmHouse"
+            ],
+            "install_type": "git-clone",
+            "description": "Pro-grade cinematic finishing for ComfyUI. 16 GPU-accelerated nodes for sharpening, color grading, tone mapping and film grain, each with a built-in live-preview editor and presets."
+        },
+        {
             "author": "MoonMoon82",
             "title": "ClipVision_Tools",
             "reference": "https://github.com/MoonMoon82/ClipVision_Tools",
