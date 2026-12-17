@@ -12,7 +12,7 @@ import {
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, customAlert, customPrompt,
-	infoToast, showTerminal, setNeedRestart, handle403Response, outcomeKind
+	infoToast, showTerminal, setNeedRestart, handle403Response, outcomeKind, show_no_connection
 } from "./common.js";
 import { ComponentBuilderDialog, getPureName, load_components, set_component_policy } from "./components-manager.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
@@ -490,12 +490,18 @@ async function updateComfyUI() {
 
 	set_inprogress_mode();
 
-	const response = await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+	try {
+		const response = await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
-	showTerminal();
+		showTerminal();
 
-	update_title = "Update ComfyUI";
-	await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		update_title = "Update ComfyUI";
+		await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+	}
+	catch(exception) {
+		reset_action_buttons();
+		show_no_connection(exception);
+	}
 }
 
 function showVersionSelectorDialog(versions, current, onSelect) {
@@ -626,10 +632,18 @@ async function switchComfyUI() {
 	switch_comfyui_button.disabled = true;
 	switch_comfyui_button.style.backgroundColor = "gray";
 	
-	let res = await api.fetchApi(`/comfyui_manager/comfyui_versions`, { cache: "no-store" });
-
-	switch_comfyui_button.disabled = false;
-	switch_comfyui_button.style.backgroundColor = "";
+	let res;
+	try {
+		res = await api.fetchApi(`/comfyui_manager/comfyui_versions`, { cache: "no-store" });
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
+	finally {
+		switch_comfyui_button.disabled = false;
+		switch_comfyui_button.style.backgroundColor = "";
+	}
 
 	if(res.status == 200) {
 		let obj = await res.json();
@@ -643,7 +657,14 @@ async function switchComfyUI() {
 		}
 
 		showVersionSelectorDialog(versions, obj.current, async (selected_version) => {
-			let response = await api.fetchApi('/comfyui_manager/comfyui_switch_version', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ver: selected_version }), cache: "no-store" });
+			let response;
+			try {
+				response = await api.fetchApi('/comfyui_manager/comfyui_switch_version', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ver: selected_version }), cache: "no-store" });
+			}
+			catch(exception) {
+				show_no_connection(exception);
+				return;
+			}
 			if (response.status == 200) {
 				const update_policy = selected_version == 'nightly' ? 'nightly-comfyui' : 'stable-comfyui';
 				update_policy_chosen = true;
@@ -771,24 +792,30 @@ async function updateAll(update_comfyui) {
 
 	showTerminal();
 
-	if(update_comfyui) {
-		update_all_button.innerText = "Updating ComfyUI...";
-		await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-	}
+	try {
+		if(update_comfyui) {
+			update_all_button.innerText = "Updating ComfyUI...";
+			await api.fetchApi('/manager/queue/update_comfyui', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		}
 
-	const response = await api.fetchApi('/manager/queue/update_all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: mode }) });
+		const response = await api.fetchApi('/manager/queue/update_all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: mode }) });
 
-	if (response.status == 403) {
-		await handle403Response(response);
-		reset_action_buttons();
+		if (response.status == 403) {
+			await handle403Response(response);
+			reset_action_buttons();
+		}
+		else if (response.status == 401) {
+			customAlert('Another task is already in progress. Please stop the ongoing task first.');
+			reset_action_buttons();
+		}
+		else if(response.status == 200) {
+			update_title = "Update All";
+			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		}
 	}
-	else if (response.status == 401) {
-		customAlert('Another task is already in progress. Please stop the ongoing task first.');
+	catch(exception) {
 		reset_action_buttons();
-	}
-	else if(response.status == 200) {
-		update_title = "Update All";
-		await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		show_no_connection(exception);
 	}
 }
 
