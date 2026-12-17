@@ -85,15 +85,15 @@ async function enableNodePack(target) {
 async function tryInstallCustomNode(event) {
 	const target = event.detail.target;
 	const { sender, msg } = event.detail;
-	const says = msg ? `\n'${sender}' says:` : "";
+	const says = msg ? `\n'${sender}' says: ${msg}` : "";
 
 	// The server sends this request only for a nodepack that is installed: it is disabled, or it is enabled and does not work.
 	if(target.installed != 'Disabled') {
-		show_message({ kind: "warning", title: "Nodepack not working", text: `'${sender}' needs the nodepack '${target.title}'. It is installed and enabled, so it may have failed to load, or it does not fit this version of ComfyUI.${says}`, detail: msg, hint: "Look for IMPORT FAILED on its row in the Custom Nodes Manager." });
+		show_message({ kind: "warning", title: "Nodepack not working", text: `'${sender}' needs the nodepack '${target.title}'. It is installed and enabled, so it may have failed to load, or it does not fit this version of ComfyUI.${says}`, hint: "Look for IMPORT FAILED on its row in the Custom Nodes Manager." });
 		return;
 	}
 
-	const agreed = await show_message({ kind: "info", title: "Enable nodepack?", text: `'${sender}' needs the nodepack '${target.title}', which is disabled.${says}`, detail: msg, hint: "ComfyUI restarts after it is enabled.", confirm: "Enable and restart" });
+	const agreed = await show_message({ kind: "info", title: "Enable nodepack?", text: `'${sender}' needs the nodepack '${target.title}', which is disabled.${says}`, hint: "ComfyUI restarts after it is enabled.", confirm: "Enable and restart" });
 	if(agreed) {
 		const title = String(target.title);
 
