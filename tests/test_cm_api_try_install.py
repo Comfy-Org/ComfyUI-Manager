@@ -124,25 +124,43 @@ def answers(install=None, reboot=None, packs=PACKS, getlist=None, status=None):
     }
 
 
-def ask(page, answers, target=TARGET):
+def ask(page, answers, target=TARGET, msg="needed for the detector nodes"):
     """Deliver the request an extension makes for `target`."""
-    page.evaluate("""async ({answers, target, module}) => {
+    page.evaluate("""async ({answers, target, msg, module}) => {
         window.requested = [];
         window.answers = answers;
         await import(module);
         const { api } = await import('/scripts/api.js');
-        api.dispatchEvent(new CustomEvent('cm-api-try-install-customnode', {detail: {
-            sender: 'Some Pack', msg: 'needed for the detector nodes', target,
-        }}));
-    }""", {"answers": answers, "target": target, "module": EXTENSION + "cm-api.js"})
+        api.dispatchEvent(new CustomEvent('cm-api-try-install-customnode', {detail: {sender: 'Some Pack', msg, target}}));
+    }""", {"answers": answers, "target": target, "msg": msg, "module": EXTENSION + "cm-api.js"})
+
+
+def question(page):
+    """The message of the Manager that asks whether to enable the pack and restart."""
+    box = page.locator("#cm-message-dialog")
+    box.get_by_role("heading", name="Enable nodepack?").wait_for(timeout=5000)
+    return box
 
 
 def confirm(page):
-    """Confirm the dialog that asks whether to enable the pack and restart."""
-    question = page.get_by_text("Would you like to enable it and reboot?")
-    question.wait_for()
-    assert "'Some Pack' extension requires the installation of the 'Other Pack' extension" in question.inner_text()
-    page.get_by_role("button", name="Confirm").click()
+    question(page).get_by_role("button", name="Enable and restart").click()
+
+
+def paragraphs(box):
+    return box.locator(".cm-message-body > p").all_inner_texts()
+
+
+def buttons(box):
+    return box.locator(".cm-message-footer button").evaluate_all(
+        "buttons => buttons.map((button) => [button.innerText.trim(), button.classList.contains('cm-message-primary')])")
+
+
+def only_the_message_of_the_manager_is_on_the_page(page):
+    return page.evaluate("[...document.body.children].filter((box) => box.checkVisibility()).map((box) => box.firstElementChild?.id)") == ["cm-message-dialog"]
+
+
+def kind_of(box):
+    return box.evaluate("box => [...box.classList].find((name) => /^cm-message-(error|warning|done|info|progress)$/.test(name)).slice('cm-message-'.length)")
 
 
 def shown(page, text):
@@ -284,9 +302,12 @@ def test_a_request_that_gets_no_answer_is_reported(page, failing, requests):
 def test_text_from_the_node_list_and_the_queue_is_shown_as_text(page):
     markup = '<img src="/bad.png" onerror="window.__probe=1">'
     target = {**TARGET, "title": "Other " + markup}
-    ask(page, answers(install={"result": "failed " + markup}), target)
-    page.get_by_text("Would you like to enable it and reboot?").wait_for()
-    page.get_by_role("button", name="Confirm").click()
+    ask(page, answers(install={"result": "failed " + markup}), target, msg="needed " + markup)
+    box = question(page)
+    assert paragraphs(box)[0] == f"'Some Pack' needs the nodepack 'Other {markup}', which is disabled."
+    assert box.locator(".cm-message-detail pre").text_content() == "needed " + markup
+    assert box.locator("img").count() == 0
+    confirm(page)
 
     shown(page, "failed " + markup)
     assert "Other " + markup in page.locator("#cm-message-dialog .cm-message-list li").inner_text()
@@ -294,14 +315,39 @@ def test_text_from_the_node_list_and_the_queue_is_shown_as_text(page):
     assert page.evaluate("window.__probe === undefined")
 
 
-def test_nothing_is_requested_when_the_user_declines(page):
+def test_the_question_is_a_message_of_the_manager_with_both_nodepacks_and_what_the_asking_one_says(page):
     ask(page, answers())
-    page.get_by_text("Would you like to enable it and reboot?").wait_for()
-    page.get_by_role("button", name="Cancel").click()
+
+    box = question(page)
+    assert kind_of(box) == "info"
+    assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "'Some Pack' says:",
+                               "ComfyUI restarts after it is enabled."]
+    assert box.locator(".cm-message-detail pre").text_content() == "needed for the detector nodes"
+    assert buttons(box) == [["Cancel", False], ["Enable and restart", True]]
+    assert only_the_message_of_the_manager_is_on_the_page(page)
+    assert requested(page) == []
+
+
+def test_a_request_that_says_nothing_shows_no_empty_box(page):
+    ask(page, answers(), msg="")
+
+    box = question(page)
+    assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "ComfyUI restarts after it is enabled."]
+    assert box.locator(".cm-message-detail").count() == 0
+
+
+@pytest.mark.parametrize("decline", [
+    lambda box: box.get_by_role("button", name="Cancel").click(),
+    lambda box: box.locator(".cm-ui-close").click(),
+], ids=["Cancel", "the x of the frame"])
+def test_nothing_is_requested_when_the_user_declines(page, decline):
+    ask(page, answers())
+    decline(question(page))
 
     page.wait_for_timeout(500)
     assert requested(page) == []
     assert page.locator("#cm-message-dialog").count() == 0
+    assert page.errors == []
 
 
 def test_a_pack_that_is_installed_but_did_not_load_is_only_reported(page):
@@ -310,7 +356,14 @@ def test_a_pack_that_is_installed_but_did_not_load_is_only_reported(page):
 
     ask(page, answers(), {**TARGET, "installed": "True"})
 
-    page.wait_for_timeout(500)
-    assert len(alerts) == 1
-    assert "it seems that the extension is in an import-fail state" in alerts[0]
+    box = page.locator("#cm-message-dialog")
+    box.get_by_role("heading", name="Nodepack not working").wait_for(timeout=5000)
+    assert kind_of(box) == "warning"
+    assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack'. It is installed and enabled, so it may have failed to load, "
+                               "or it does not fit this version of ComfyUI.", "'Some Pack' says:",
+                               "Look for IMPORT FAILED on its row in the Custom Nodes Manager."]
+    assert box.locator(".cm-message-detail pre").text_content() == "needed for the detector nodes"
+    assert buttons(box) == [["Close", True]]
+    assert only_the_message_of_the_manager_is_on_the_page(page)
+    assert alerts == []
     assert requested(page) == []
