@@ -15,6 +15,13 @@ from each of these places. The call returns at once, and the page is asked as
 soon as the list of nodepacks is read. When the list cannot be read, the
 server log says why in a line `[ComfyUI Manager API] Failed to try install`.
 
+The question is a message of the Manager now, **Enable nodepack?**. It names
+the nodepack that asks and the nodepack it needs, shows what the asking
+nodepack says, and has the buttons **Cancel** and **Enable and restart**. It
+was the confirm dialog of ComfyUI, with a title line of its own in the text.
+A nodepack that is enabled but does not work is reported as **Nodepack not
+working**, with where to look, instead of an alert.
+
 ### A click whose request gets no answer says that ComfyUI does not answer
 
 When a request of a click got no answer, for example because ComfyUI was

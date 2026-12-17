@@ -105,8 +105,13 @@ const MESSAGE_ICONS = {
 	progress: "mdi-loading",
 };
 
-export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart }) {
-	document.getElementById("cm-message-dialog")?.parentElement.remove();
+let close_message = () => {};
+
+// With `confirm`, the message is a question: its buttons are Cancel and one named by `confirm`, and it
+// returns a promise that is true for that one and false for any other way the message goes.
+// A message that asks nothing returns nothing.
+export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart, confirm }) {
+	close_message();
 
 	const body = [];
 	if(text) {
@@ -144,7 +149,13 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 		body.push($el("p.cm-message-hint", [$el("i.mdi.mdi-information-outline", { ariaHidden: "true" }), $el("span", { textContent: hint })]));
 	}
 
-	const close = () => frame.remove();
+	let answer = () => {};
+	const answered = confirm && new Promise((resolve) => answer = resolve);
+	const close = () => {
+		frame.remove();
+		answer(false);
+	};
+	close_message = close;
 	const footer = [];
 	if(restart) {
 		const reboot = async () => {
@@ -157,6 +168,16 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 			$el("span.cm-message-restart", { textContent: restart }),
 			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Close", onclick: close }),
 			$el("button.cm-ui-button.cm-message-primary", { type: "button", onclick: reboot }, [$el("i.mdi.mdi-restart", { ariaHidden: "true" }), $el("span", { textContent: "Restart" })])
+		);
+	}
+	else if(confirm) {
+		const agree = () => {
+			answer(true);
+			close();
+		};
+		footer.push(
+			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Cancel", onclick: close }),
+			$el("button.cm-ui-button.cm-message-primary", { type: "button", textContent: confirm, onclick: agree })
 		);
 	}
 	else {
@@ -175,6 +196,7 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	if(detail?.trimEnd().includes("\n")) {
 		frame.firstChild.classList.add("cm-message-wide");
 	}
+	return answered;
 }
 
 export const NO_CONNECTION = "No connection to ComfyUI";
