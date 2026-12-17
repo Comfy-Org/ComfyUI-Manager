@@ -11,7 +11,7 @@ import {
 } from "./comfyui-share-common.js";
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
-	rebootAPI, setManagerInstance, show_message, customAlert, customPrompt,
+	rebootAPI, setManagerInstance, show_message, show_no_connection, customAlert, customPrompt,
 	infoToast, showTerminal, setNeedRestart, generateUUID, outcomeKind, handle403Response
 } from "./common.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
@@ -487,11 +487,17 @@ async function updateComfyUI() {
 	batch['batch_id'] = batch_id;
 	batch['update_comfyui'] = true;
 
-	const res = await api.fetchApi(`/v2/manager/queue/batch`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(batch)
-	});
+	try {
+		await api.fetchApi(`/v2/manager/queue/batch`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(batch)
+		});
+	}
+	catch(exception) {
+		reset_action_buttons();
+		show_no_connection(exception);
+	}
 }
 
 function showVersionSelectorDialog(versions, current, onSelect) {
@@ -622,10 +628,18 @@ async function switchComfyUI() {
 	switch_comfyui_button.disabled = true;
 	switch_comfyui_button.style.backgroundColor = "gray";
 	
-	let res = await api.fetchApi(`/v2/comfyui_manager/comfyui_versions`, { cache: "no-store" });
-
-	switch_comfyui_button.disabled = false;
-	switch_comfyui_button.style.backgroundColor = "";
+	let res;
+	try {
+		res = await api.fetchApi(`/v2/comfyui_manager/comfyui_versions`, { cache: "no-store" });
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
+	finally {
+		switch_comfyui_button.disabled = false;
+		switch_comfyui_button.style.backgroundColor = "";
+	}
 
 	if(res.status == 200) {
 		let obj = await res.json();
@@ -639,16 +653,23 @@ async function switchComfyUI() {
 		}
 
 		showVersionSelectorDialog(versions, obj.current, async (selected_version) => {
-			let response = await api.fetchApi('/v2/comfyui_manager/comfyui_switch_version', {
-				method: 'POST',
-				cache: "no-store",
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					ver: selected_version,
-					client_id: api.clientId,
-					ui_id: api.clientId,
-				}),
-			});
+			let response;
+			try {
+				response = await api.fetchApi('/v2/comfyui_manager/comfyui_switch_version', {
+					method: 'POST',
+					cache: "no-store",
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						ver: selected_version,
+						client_id: api.clientId,
+						ui_id: api.clientId,
+					}),
+				});
+			}
+			catch(exception) {
+				show_no_connection(exception);
+				return;
+			}
 			if (response.status == 200) {
 				const update_policy = selected_version == 'nightly' ? 'nightly-comfyui' : 'stable-comfyui';
 				update_policy_chosen = true;
@@ -786,11 +807,17 @@ async function updateAll(update_comfyui) {
 
 	batch['update_all'] = mode;
 
-	const res = await api.fetchApi(`/v2/manager/queue/batch`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(batch)
-	});
+	try {
+		await api.fetchApi(`/v2/manager/queue/batch`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(batch)
+		});
+	}
+	catch(exception) {
+		reset_action_buttons();
+		show_no_connection(exception);
+	}
 }
 
 /**

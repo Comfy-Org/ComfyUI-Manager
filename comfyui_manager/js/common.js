@@ -177,6 +177,13 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	}
 }
 
+export const NO_CONNECTION = "No connection to ComfyUI";
+
+// For a request of a click that got no answer: ComfyUI is stopped, or this page cannot reach it.
+export function show_no_connection(exception) {
+	show_message({ kind: "error", title: NO_CONNECTION, text: "ComfyUI does not answer, so this cannot be done now.", hint: "Check that ComfyUI is running, then try again.", detail: exception.message });
+}
+
 const REFUSED_BY = {
 	security_level: { kind: "warning", reason: "The security level of the Manager does not allow this action.", hint: "security_level in config.ini of the Manager decides what is allowed." },
 	allow_git_url_install: flagRefusal("Install via Git URL", "allow_git_url_install"),
@@ -351,11 +358,18 @@ export async function install_pip(packages) {
 		return;
 	}
 
-	const res = await api.fetchApi("/v2/customnode/install/pip", {
-		method: "POST",
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ packages: packages }),
-	});
+	let res;
+	try {
+		res = await api.fetchApi("/v2/customnode/install/pip", {
+			method: "POST",
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ packages: packages }),
+		});
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
 
 	if(res.status == 403) {
 		await handle403Response(res);
@@ -382,11 +396,18 @@ export async function install_via_git_url(url) {
 
 	show_message({ kind: "progress", title: "Installing nodepack", text: "Cloning the repository. This can take a minute.", detail: url });
 
-	const res = await api.fetchApi("/v2/customnode/install/git_url", {
-		method: "POST",
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ url: url }),
-	});
+	let res;
+	try {
+		res = await api.fetchApi("/v2/customnode/install/git_url", {
+			method: "POST",
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ url: url }),
+		});
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
 
 	if(res.status == 403) {
 		await handle403Response(res);

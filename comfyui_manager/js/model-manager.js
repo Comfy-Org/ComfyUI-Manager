@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { $el } from "../../scripts/ui.js";
 import { 
 	manager_instance, rebootAPI, 
-	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
+	fetchData, md5, icons, show_message, show_no_connection, NO_CONNECTION, failureReason, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, generateUUID,
 	sanitizeHTML, sanitizeUrl, getDialogTheme, textOfHTML, outcomeKind, refusedMessage
 } from  "./common.js";
@@ -477,20 +477,28 @@ export class ModelManager {
 		batch['batch_id'] = batch_id;
 		this.install_contexts.set(batch_id, {btn: btn, targets: target_items, queued: false});
 
-		let failed, reasons;
+		let failed, reasons, answered;
 		try {
-			const { data, error } = await fetchData(`/v2/manager/queue/batch`, {
+			const res = await api.fetchApi(`/v2/manager/queue/batch`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(batch)
 			});
-			if (error) throw error;
+			answered = true;
+			if (res.status != 200) throw new Error(await failureReason(res));
+			const data = await res.json();
 			if (!Array.isArray(data?.failed)) throw new Error('Invalid batch response.');
 			({ failed, reasons = {} } = data);
 		} catch (error) {
-			errorMsg = `Failed to submit installation request: ${sanitizeHTML(String(error))}`;
+			if (answered) {
+				errorMsg = `Request to the queue failed: ${sanitizeHTML(error.message)}`;
+				show_message({ kind: "error", title: "Request to the queue failed", text: "The queue may still have taken it.", hint: "Check the list before you try again.", detail: error.message });
+			}
+			else {
+				errorMsg = NO_CONNECTION;
+				show_no_connection(error);
+			}
 			this.showError(errorMsg);
-			show_message({ kind: "error", title: "Request to the queue failed", text: "The queue may still have taken it.", hint: "Check the list before you try again.", detail: error.message });
 			this.endInstall(batch_id);
 			return;
 		}

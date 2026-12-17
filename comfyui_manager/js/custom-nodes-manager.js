@@ -5,7 +5,7 @@ import { buildGuiFrameCustomHeader,  createSettingsCombo } from "./comfyui-gui-b
 
 import {
 	manager_instance, rebootAPI, install_via_git_url,
-	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
+	fetchData, md5, icons, show_message, show_no_connection, NO_CONNECTION, customConfirm, customAlert, customPrompt,
 	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
 	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind, refusedMessage
@@ -771,11 +771,18 @@ export class CustomNodesManager {
 			};
 		}
 
-		const response = await api.fetchApi(`/v2/customnode/import_fail_info`, {
-									method: 'POST',
-									headers: { 'Content-Type': 'application/json' },
-									body: JSON.stringify(info)
-								});
+		let response;
+		try {
+			response = await api.fetchApi(`/v2/customnode/import_fail_info`, {
+										method: 'POST',
+										headers: { 'Content-Type': 'application/json' },
+										body: JSON.stringify(info)
+									});
+		}
+		catch(exception) {
+			show_no_connection(exception);
+			return;
+		}
 
 		const name = textOfHTML(rowItem.title ?? '');
 		if(response.status == 400) {
@@ -1546,13 +1553,21 @@ export class CustomNodesManager {
 
 		this.showLoading();
 		let res;
-		if(is_enable) {
-			res = await api.fetchApi(`/v2/customnode/disabled_versions/${node_id}`, { cache: "no-store" });
+		try {
+			if(is_enable) {
+				res = await api.fetchApi(`/v2/customnode/disabled_versions/${node_id}`, { cache: "no-store" });
+			}
+			else {
+				res = await api.fetchApi(`/v2/customnode/versions/${node_id}`, { cache: "no-store" });
+			}
 		}
-		else {
-			res = await api.fetchApi(`/v2/customnode/versions/${node_id}`, { cache: "no-store" });
+		catch(exception) {
+			show_no_connection(exception);
+			return;
 		}
-		this.hideLoading();
+		finally {
+			this.hideLoading();
+		}
 
 		if(res.status == 200) {
 			let obj = await res.json();
@@ -1690,20 +1705,28 @@ export class CustomNodesManager {
 			this.batch_id = generateUUID();
 			batch['batch_id'] = this.batch_id;
 
-			let failed, reasons;
+			let failed, reasons, answered;
 			try {
-				const { data, error } = await fetchData(`/v2/manager/queue/batch`, {
+				const res = await api.fetchApi(`/v2/manager/queue/batch`, {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify(batch)
 				});
-				if (error) throw error;
+				answered = true;
+				if (res.status != 200) throw new Error(await failureReason(res));
+				const data = await res.json();
 				if (!Array.isArray(data?.failed)) throw new Error('Invalid batch response.');
 				({ failed, reasons = {} } = data);
 			} catch (error) {
-				errorMsg = `Failed to submit installation request: ${sanitizeHTML(String(error))}`;
+				if (answered) {
+					errorMsg = `Request to the queue failed: ${sanitizeHTML(error.message)}`;
+					show_message({ kind: "error", title: "Request to the queue failed", text: "The queue may still have taken it.", hint: "Check the list before you try again.", detail: error.message });
+				}
+				else {
+					errorMsg = NO_CONNECTION;
+					show_no_connection(error);
+				}
 				this.showError(errorMsg);
-				show_message({ kind: "error", title: "Request to the queue failed", text: "The queue may still have taken it.", hint: "Check the list before you try again.", detail: error.message });
 				target.classList.remove("cn-btn-loading");
 				this.element.querySelectorAll(".cn-btn-loading").forEach(button => {
 					button.classList.remove("cn-btn-loading");

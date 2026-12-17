@@ -11,6 +11,7 @@ from test_update_all_result import ERROR_COLOR, EXTENSION, JS, REBOOT, ROWS, TOK
 playwright = pytest.importorskip("playwright.sync_api")
 
 MESSAGE = "#cm-message-dialog"
+NO_CONNECTION = "No connection to ComfyUI"
 GIT_URL = "/v2/customnode/install/git_url"
 PIP = "/v2/customnode/install/pip"
 BATCH = "/v2/manager/queue/batch"
@@ -470,6 +471,10 @@ def in_snapshot_manager(button):
     return drive
 
 
+def click_in_menu(name):
+    return lambda page: page.get_by_role("button", name=name, exact=True).click()
+
+
 def update_all(page):
     page.get_by_role("button", name="Update All", exact=True).click()
     finish(page, {"comfyui-techstoolz": UPDATED})
@@ -512,6 +517,10 @@ MESSAGES = [
     Message("pip-failed", ("common.js", '{ kind: "error", title: "Pip packages not scheduled"'), "Install PIP packages, any other answer",
             lambda page: install_pip(page, "verify-package"), "error", "Pip packages not scheduled", ("verify-package", "the packages are not valid"),
             answers={PIP: {"status": 400, "json": "the packages are not valid", **PLAIN_TEXT}}),
+    Message("no-connection", ("common.js", '{ kind: "error", title: NO_CONNECTION'), "a click whose request gets no answer, here Install PIP packages",
+            lambda page: install_pip(page, "verify-package"), "error", NO_CONNECTION,
+            ("ComfyUI does not answer, so this cannot be done now.", "Check that ComfyUI is running, then try again.", "Failed to fetch"),
+            answers={PIP: {"fails": True}}),
     Message("git-url-invalid", ("common.js", '{ kind: "error", title: "Invalid Git URL"'), "Install via Git URL with an address that is not one",
             lambda page: install_by_git_url(page, "not an address"), "error", "Invalid Git URL", ("Enter the address of a Git repository", "not an address")),
     Message("git-url-wait", ("common.js", '{ kind: "progress", title: "Installing nodepack"'), "Install via Git URL, while the server works",
@@ -670,20 +679,19 @@ def test_each_message_says_what_happened_to_what_and_why(page, row):
 
 
 @pytest.mark.parametrize("drive", [disable_broken_pack, install_model], ids=["nodepack", "model"])
-@pytest.mark.parametrize("how", [{"fails": True}, {"status": 500}, {"json": {}}], ids=["no-answer", "an-error-status", "no-failed-list"])
+@pytest.mark.parametrize("how", [{"status": 500}, {"json": {}}], ids=["an-error-status", "no-failed-list"])
 def test_a_request_to_the_queue_that_failed_says_so_and_not_what_became_of_the_rows(page, drive, how):
     open_menu(page)
-    if how.get("fails"):
-        page.evaluate("(path) => (window.unreachable ??= []).push(path)", BATCH)
-    else:
-        answer(page, BATCH, how.get("json", ""), how.get("status", 200))
+    answer(page, BATCH, how.get("json", ""), how.get("status", 200))
     drive(page)
 
     box = message(page, "Request to the queue failed")
     assert kind_of(box) == "error"
     assert box.locator(".cm-message-body > p:not(.cm-message-hint)").all_inner_texts() == ["The queue may still have taken it."]
     assert box.locator(".cm-message-hint").inner_text() == "Check the list before you try again."
-    assert box.locator(".cm-message-detail pre").text_content().strip() != ""
+    detail = box.locator(".cm-message-detail pre").text_content().strip()
+    assert detail != ""
+    assert page.locator(".cn-manager-message, .cmm-manager-message").filter(visible=True).inner_text() == f"Request to the queue failed: {detail}"
     assert page.locator(".cn-btn-loading, .cmm-btn-loading").count() == 0
 
 
@@ -746,6 +754,47 @@ INSTALLS = [
 
 def sentences_of(box):
     return box.locator(".cm-message-body > p:not(.cm-message-hint)").all_inner_texts()
+
+
+def the_list_is_usable(page):
+    assert page.locator(".cn-manager-keywords").is_enabled()
+
+
+def the_red_line_says_it_and_no_button_is_busy(page):
+    assert page.locator(".cn-manager-message, .cmm-manager-message").filter(visible=True).inner_text() == NO_CONNECTION
+    assert page.locator(".cn-btn-loading, .cmm-btn-loading").count() == 0
+
+
+def the_buttons_of_the_menu_are_as_they_were(page):
+    assert {"Update All", "Update ComfyUI", "Switch ComfyUI"} <= set(page.locator("#cm-manager-dialog button:enabled").all_inner_texts())
+
+
+@pytest.mark.parametrize("drive, route, left", [
+    pytest.param(lambda page: install_pip(page, "verify-package"), PIP, None, id="install-pip-packages"),
+    pytest.param(lambda page: install_by_git_url(page, URL), GIT_URL, None, id="install-via-git-url"),
+    pytest.param(click_in_custom_nodes_manager(".cn-btn-import-failed"), "/v2/customnode/import_fail_info", None, id="import-failed-of-a-row"),
+    pytest.param(click_in_custom_nodes_manager(".cn-manager-grid button[mode='install']", NEW_PACK), "/v2/customnode/versions/comfyui-new",
+                 the_list_is_usable, id="install-of-a-registry-row"),
+    pytest.param(disable_broken_pack, BATCH, the_red_line_says_it_and_no_button_is_busy, id="disable-of-a-row"),
+    pytest.param(install_model, BATCH, the_red_line_says_it_and_no_button_is_busy, id="install-of-a-model"),
+    pytest.param(click_in_menu("Update ComfyUI"), BATCH, the_buttons_of_the_menu_are_as_they_were, id="update-comfyui"),
+    pytest.param(click_in_menu("Update All"), BATCH, the_buttons_of_the_menu_are_as_they_were, id="update-all"),
+    pytest.param(click_in_menu("Switch ComfyUI"), "/v2/comfyui_manager/comfyui_versions", the_buttons_of_the_menu_are_as_they_were,
+                 id="switch-comfyui"),
+    pytest.param(switch_comfyui, "/v2/comfyui_manager/comfyui_switch_version", None, id="switch-comfyui-to-a-version"),
+])
+def test_a_click_whose_request_gets_no_answer_says_that_comfyui_does_not_answer(page, drive, route, left):
+    open_menu(page)
+    page.evaluate("(path) => (window.unreachable ??= []).push(path)", route)
+    drive(page)
+
+    box = message(page, NO_CONNECTION)
+    assert kind_of(box) == "error"
+    assert sentences_of(box) == ["ComfyUI does not answer, so this cannot be done now."]
+    assert box.locator(".cm-message-hint").inner_text() == "Check that ComfyUI is running, then try again."
+    assert box.locator(".cm-message-detail pre").text_content() == "Failed to fetch"
+    if left:
+        left(page)
 
 
 @pytest.mark.parametrize("drive, route", [pytest.param(drive, route, id=id) for drive, route, id in WINDOWS])
