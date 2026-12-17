@@ -62143,7 +62143,9 @@
             "author": "yourknife",
             "title": "ComfyUI_SaveJPEG",
             "reference": "https://github.com/yourknife/ComfyUI_SaveJPEG",
-            "files": ["https://github.com/yourknife/ComfyUI_SaveJPEG"],
+            "files": [
+                "https://github.com/yourknife/ComfyUI_SaveJPEG"
+            ],
             "install_type": "git-clone",
             "description": "Saves any input image as JPEG to the ComfyUI output directory (selectable .jpg/.jpeg extension, quality, background fill for transparent pixels, timestamp filename prefix)."
         },
@@ -62496,7 +62498,9 @@
             "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
             "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
-            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
+            "files": [
+                "https://github.com/statite-ai/ComfyUI-StrideAR"
+            ],
             "install_type": "git-clone",
             "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
@@ -63204,6 +63208,50 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI-APIMODELS (Kling 4.5, PixVerse V7, HappyWan, Seedance, Wan Spicy & Nano Banana 3)",
+            "id": "comfyui-apimodels",
+            "reference": "https://github.com/apimodels/ComfyUI-APIMODELS",
+            "files": [
+                "https://github.com/apimodels/ComfyUI-APIMODELS"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-VRAM ComfyUI custom nodes (APIMODELSUnifiedVideoNode, APIMODELSKling45DraftUpgrade, APIMODELSPixVerseV7MultiRef, APIMODELSKeyframeImageNode) for Kling 4.5 (3-45s video & 480p-to-1080p draft upgrade), PixVerse V7 (3-60s 2K multi-reference), HappyWan, Seedance 2.5, Wan 3.0 Spicy automatic moderation fallback, and Nano Banana 3 (1K-8K RGBA keyframes) via api.apimodels.app. Requires an APIMODELS_API_KEY via environment variable, node input, or ~/.apimodels/credentials.json."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI-Kling-4-5 (45s Video, 2D Anime Sakuga & Draft-to-1080p)",
+            "id": "comfyui-kling-4-5",
+            "reference": "https://github.com/apimodels/ComfyUI-Kling-4-5",
+            "files": [
+                "https://github.com/apimodels/ComfyUI-Kling-4-5"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for Kuaishou Kling 4.5: 3-45s single-pass video with native stereo audio, First/Last Frame IMAGE tensor I2V, 2D Anime 4-Beat Sakuga prompt builder, and 480p-to-1080p frame-locked draft_task_id upgrade via api.apimodels.app. Requires an APIMODELS_API_KEY."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI-HappyWan (Wan 4.0 45s Video & 1080P Edit)",
+            "id": "comfyui-happywan",
+            "reference": "https://github.com/apimodels/ComfyUI-HappyWan",
+            "files": [
+                "https://github.com/apimodels/ComfyUI-HappyWan"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI custom nodes for HappyWan (Wan 4.0): 2-45s single-pass native-audio video, First/Last-Frame control, multi-asset omni-reference (@Image1/@Video1/@Audio1), and 1080P localized video edit/extend via api.apimodels.app. Requires an APIMODELS_API_KEY."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI Nano Banana 3 (0.5K-8K, Layer Split, Mask & SVG)",
+            "id": "comfyui-nano-banana-3",
+            "reference": "https://github.com/apimodels/comfyui-nano-banana-3",
+            "files": [
+                "https://github.com/apimodels/comfyui-nano-banana-3"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-VRAM ComfyUI custom nodes for Nano Banana 3: 0.5K-8K image generation, native 4-channel RGBA transparent PNGs, 3-6 RGBA layer decomposition, ComfyUI Mask Editor binary mask inpainting, and layered SVG export via api.apimodels.app. Requires an APIMODELS_API_KEY."
         }
     ]
 }
