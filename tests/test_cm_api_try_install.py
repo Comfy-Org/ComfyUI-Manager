@@ -100,7 +100,7 @@ def page(browser):  # noqa: F811
         if url == "http://manager.test/":
             request.fulfill(body="<body></body>", content_type="text/html")
         elif url.startswith(EXTENSION) and (JS / name).is_file():
-            request.fulfill(path=str(JS / name), content_type="text/javascript")
+            request.fulfill(path=str(JS / name), content_type="text/css" if name.endswith(".css") else "text/javascript")
         elif url == "http://manager.test/scripts/" + name and name in SCRIPTS:
             request.fulfill(body=SCRIPTS[name], content_type="text/javascript")
         else:
@@ -305,7 +305,7 @@ def test_text_from_the_node_list_and_the_queue_is_shown_as_text(page):
     ask(page, answers(install={"result": "failed " + markup}), target, msg="needed " + markup)
     box = question(page)
     assert paragraphs(box)[0] == f"'Some Pack' needs the nodepack 'Other {markup}', which is disabled."
-    assert box.locator(".cm-message-detail pre").text_content() == "needed " + markup
+    assert paragraphs(box)[1] == "'Some Pack' says: needed " + markup
     assert box.locator("img").count() == 0
     confirm(page)
 
@@ -320,20 +320,30 @@ def test_the_question_is_a_message_of_the_manager_with_both_nodepacks_and_what_t
 
     box = question(page)
     assert kind_of(box) == "info"
-    assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "'Some Pack' says:",
+    assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "'Some Pack' says: needed for the detector nodes",
                                "ComfyUI restarts after it is enabled."]
-    assert box.locator(".cm-message-detail pre").text_content() == "needed for the detector nodes"
     assert buttons(box) == [["Cancel", False], ["Enable and restart", True]]
     assert only_the_message_of_the_manager_is_on_the_page(page)
     assert requested(page) == []
 
 
-def test_a_request_that_says_nothing_shows_no_empty_box(page):
+def test_a_request_that_says_nothing_adds_no_line(page):
     ask(page, answers(), msg="")
 
-    box = question(page)
-    assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "ComfyUI restarts after it is enabled."]
-    assert box.locator(".cm-message-detail").count() == 0
+    assert paragraphs(question(page)) == ["'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "ComfyUI restarts after it is enabled."]
+
+
+@pytest.mark.parametrize("installed", ["Disabled", "True"], ids=["in the question", "in the report"])
+def test_a_long_sentence_of_the_asking_nodepack_is_read_whole_without_scrolling(page, installed):
+    says = "To use the nodes 'Detector Loader' and 'Segment Anything Pipe', the nodepack 'Other Pack' is required. Enable it first."
+    ask(page, answers(), {**TARGET, "installed": installed}, msg=says + "\nIts README says more.")
+
+    box = page.locator("#cm-message-dialog")
+    box.wait_for(timeout=5000)
+    page.wait_for_function("() => [...document.styleSheets].some((sheet) => sheet.href?.endsWith('comfyui-gui-builder.css'))")
+    assert paragraphs(box)[1:3] == ["'Some Pack' says: " + says, "Its README says more."]
+    assert box.locator(".cm-message-body, .cm-message-body *").evaluate_all(
+        "pieces => pieces.filter((piece) => piece.scrollWidth > piece.clientWidth + 1).map((piece) => piece.className)") == []
 
 
 @pytest.mark.parametrize("decline", [
@@ -360,9 +370,8 @@ def test_a_pack_that_is_installed_but_did_not_load_is_only_reported(page):
     box.get_by_role("heading", name="Nodepack not working").wait_for(timeout=5000)
     assert kind_of(box) == "warning"
     assert paragraphs(box) == ["'Some Pack' needs the nodepack 'Other Pack'. It is installed and enabled, so it may have failed to load, "
-                               "or it does not fit this version of ComfyUI.", "'Some Pack' says:",
+                               "or it does not fit this version of ComfyUI.", "'Some Pack' says: needed for the detector nodes",
                                "Look for IMPORT FAILED on its row in the Custom Nodes Manager."]
-    assert box.locator(".cm-message-detail pre").text_content() == "needed for the detector nodes"
     assert buttons(box) == [["Close", True]]
     assert only_the_message_of_the_manager_is_on_the_page(page)
     assert alerts == []
