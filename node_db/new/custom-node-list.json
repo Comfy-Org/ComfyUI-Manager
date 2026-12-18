@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "expen",
+            "title": "ComfyUI-Expen",
+            "reference": "https://github.com/expen7766-art/ComfyUI-Expen",
+            "files": [
+                "https://github.com/expen7766-art/ComfyUI-Expen"
+            ],
+            "install_type": "git-clone",
+            "description": "Quality-of-life workflow tools for ComfyUI: Run Button, Open Folder, Clear Previews, Revert to Saved, plus tile helpers for tiled upscaling."
+        },
+        {
             "author": "LatrixLabs",
             "title": "ComfyUI-ObsSplat",
             "id": "comfyui-obssplat",

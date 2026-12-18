@@ -63009,6 +63009,16 @@
             "description": "Continuous space-time video super-resolution nodes for ObsSplat (20.21M params): simultaneous 2x/4x/6x/8x upscaling and 1x-8x frame interpolation, VRAM-aware auto-tiling, ROI zoom, LoRA adapters, and Linux/Windows support."
         },
         {
+            "author": "expen",
+            "title": "ComfyUI-Expen",
+            "reference": "https://github.com/expen7766-art/ComfyUI-Expen",
+            "files": [
+                "https://github.com/expen7766-art/ComfyUI-Expen"
+            ],
+            "install_type": "git-clone",
+            "description": "Quality-of-life workflow tools for ComfyUI: Run Button, Open Folder, Clear Previews, Revert to Saved, plus tile helpers for tiled upscaling."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63180,16 +63190,6 @@
             "install_type": "copy",
             "description": "This is an extension script for Stable Diffusion WebUI, modified based on the original functionality. It now supports fixing FLUX panorama seams. It allows users to independently configure seamless image tiling for both the X and Y axes while also being capable of handling FLUX panorama seam issues."
         },
-            {
-      "author": "expen",
-      "title": "ComfyUI-Expen",
-      "reference": "https://github.com/expen7766-art/ComfyUI-Expen",
-      "files": [
-        "https://github.com/expen7766-art/ComfyUI-Expen"
-      ],
-      "install_type": "git-clone",
-      "description": "Quality-of-life workflow tools for ComfyUI: Run Button, Open Folder, Clear Previews, Revert to Saved, plus tile helpers for tiled upscaling."
-    },
         {
             "author": "theally",
             "title": "TheAlly's Custom Nodes",
