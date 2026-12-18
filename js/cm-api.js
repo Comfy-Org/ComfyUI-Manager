@@ -1,5 +1,5 @@
 import { api } from "../../scripts/api.js";
-import { sleep, handle403Response, show_message, md5, failureOf } from "./common.js";
+import { sleep, handle403Response, show_message, md5, failureOf, setNeedRestart } from "./common.js";
 
 // Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
 // in the node list, put it in the queue, and wait until the queue has finished it.
@@ -121,6 +121,14 @@ async function tryInstallCustomNode(event) {
 		await sleep(300);
 
 		show_message({ kind: "progress", title: "Restarting ComfyUI", text: "This page reconnects when ComfyUI is back." });
+
+		// This restart is also the one that an earlier install or update waits for: the page is asked once, here.
+		setNeedRestart(false);
+		api.addEventListener("reconnected", async () => {
+			if(await show_message({ kind: "done", title: "Nodepack enabled", text: `'${title}' is enabled, and ComfyUI is back.`, hint: "Reload this page to load what it adds to the page.", confirm: "Reload" })) {
+				window.location.reload();
+			}
+		}, { once: true });
 	}
 }
 
