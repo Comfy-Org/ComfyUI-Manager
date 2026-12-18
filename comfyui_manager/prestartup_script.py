@@ -917,6 +917,25 @@ if script_executed:
         os.execv(sys.executable, cmds)
 
 
+def remove_temp_packs_that_fetches_left():
+    """Remove the temporary packs that fetches which are over left in ComfyUI and in the nodepacks, as when their process ended."""
+    folders = [os.path.dirname(folder_paths.__file__)]
+    for custom_nodes_dir in folder_paths.get_folder_paths('custom_nodes'):
+        for parent in (custom_nodes_dir, os.path.join(custom_nodes_dir, '.disabled')):
+            try:
+                with os.scandir(parent) as entries:
+                    folders += [entry.path for entry in entries]
+            except OSError:
+                pass
+
+    count, size = git_compat.remove_stale_temp_packs(folders)
+    if count:
+        print(f"[ComfyUI-Manager] Removed {count} temporary pack file(s) that fetches left behind ({size / 1024 ** 2:.1f} MB).", file=sys.stderr)
+
+
+threading.Thread(target=remove_temp_packs_that_fetches_left, daemon=True).start()
+
+
 def check_windows_event_loop_policy():
     try:
         import configparser

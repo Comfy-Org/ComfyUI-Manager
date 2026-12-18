@@ -11,14 +11,18 @@ Exports:
     clone_repo(url, dest, progress=None) — clone a repository
     get_comfyui_tag(repo_path) — get describe --tags output
     setup_git_environment(git_exe) — configure git executable path
+    remove_stale_temp_packs(paths) — remove the temporary packs that fetches left in the clones
 """
 
+import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from abc import ABC, abstractmethod
 from collections import deque
 from datetime import datetime, timezone, timedelta
@@ -436,6 +440,92 @@ class _RemoteProxy:
 
 
 # ===================================================================
+# Temporary packs
+# ===================================================================
+
+# A fetch writes the pack it receives to a temporary file in objects/pack and renames it when it is done: tmp_pack_<random> for
+# git, pack_git2_<hex> for libgit2. git leaves its file when the fetch fails in the middle of the pack, and both leave it when
+# their process ends during the fetch. `git gc` removes git's after two weeks and never libgit2's.
+_TEMP_PACK_PREFIXES = ('tmp_pack_', 'pack_git2_')
+# A fetch that runs keeps writing to its file, so one that nothing wrote to for this long is taken for the file of a fetch that is over.
+_STALE_TEMP_PACK_SECONDS = 3600
+_SECONDS_A_RUNNING_FETCH_WRITES_WITHIN = 2
+
+
+def _pack_folders(path):
+    """objects/pack of the clone at the path and of its submodules."""
+    git_dir = objects_in = os.path.join(path, '.git')
+    if os.path.isfile(git_dir):  # a submodule or a linked worktree: the file names the git folder
+        with open(git_dir, encoding='utf-8', errors='surrogateescape') as file:
+            git_dir = objects_in = os.path.join(path, file.read().strip().removeprefix('gitdir: '))
+        if os.path.isfile(os.path.join(git_dir, 'commondir')):  # a linked worktree has its objects in the clone it is of
+            with open(os.path.join(git_dir, 'commondir'), encoding='utf-8', errors='surrogateescape') as file:
+                objects_in = os.path.join(git_dir, file.read().strip())
+
+    folders = [os.path.join(objects_in, 'objects', 'pack')]
+    for folder, subfolders, files in os.walk(os.path.join(git_dir, 'modules')):
+        if 'HEAD' in files:  # the git folder of a submodule: below it are only those of its own submodules
+            folders.append(os.path.join(folder, 'objects', 'pack'))
+            subfolders[:] = [name for name in subfolders if name == 'modules']
+
+    return folders
+
+
+def _temp_packs(path):
+    """The temporary packs in the clone at the path and in its submodules; none when the path is no clone."""
+    try:
+        return {os.path.join(folder, name) for folder in _pack_folders(path) for name in os.listdir(folder) if name.startswith(_TEMP_PACK_PREFIXES)}
+    except OSError:
+        return set()
+
+
+def _remove_temp_packs(files, written_before):
+    """Remove those of the temporary packs that nothing wrote to since the time given.
+
+    Returns the number of files removed and their size in bytes.
+    """
+    count = size = 0
+    for file in files:
+        try:
+            status = os.stat(file)
+            if status.st_mtime < written_before:
+                try:
+                    os.unlink(file)
+                except PermissionError:  # git and libgit2 make the file read-only, and Windows does not delete such a file
+                    os.chmod(file, stat.S_IWRITE)
+                    os.unlink(file)
+                count += 1
+                size += status.st_size
+        except OSError:
+            continue
+
+    return count, size
+
+
+def remove_stale_temp_packs(paths):
+    """Remove the temporary packs that fetches which are over left in the clones at the paths; a path that is no clone is skipped.
+
+    Returns the number of files removed and their size in bytes.
+    """
+    return _remove_temp_packs(set().union(*map(_temp_packs, paths)), written_before=time.time() - _STALE_TEMP_PACK_SECONDS)
+
+
+@contextlib.contextmanager
+def _fetch_into(path):
+    """Around a fetch or a pull into the clone at the path: when it fails, the temporary pack it wrote does not stay."""
+    before = _temp_packs(path)
+    _remove_temp_packs(before, written_before=time.time() - _STALE_TEMP_PACK_SECONDS)
+    try:
+        yield
+    except BaseException:
+        came, failed_at = _temp_packs(path) - before, time.time()
+        if came:
+            time.sleep(_SECONDS_A_RUNNING_FETCH_WRITES_WITHIN)
+            _remove_temp_packs(came, written_before=failed_at)
+        raise
+
+
+# ===================================================================
 # GitPython wrapper — 1:1 pass-throughs
 # ===================================================================
 
@@ -470,8 +560,7 @@ class _GitPythonRepo(GitRepo):
         return self._repo.active_branch.tracking_branch().remote_name
 
     def get_remote(self, name):
-        r = self._repo.remote(name=name)
-        return _RemoteProxy(r.name, r.url, r.fetch, getattr(r, 'pull', None))
+        return self._remote(self._repo.remote(name=name))
 
     def has_ref(self, ref_name):
         return ref_name in self._repo.refs
@@ -483,8 +572,17 @@ class _GitPythonRepo(GitRepo):
         return self._repo.refs[ref_name].object.committed_datetime
 
     def list_remotes(self):
-        return [_RemoteProxy(r.name, r.url, r.fetch, getattr(r, 'pull', None))
-                for r in self._repo.remotes]
+        return [self._remote(r) for r in self._repo.remotes]
+
+    def _remote(self, r):
+        def into_the_clone(run):
+            def run_inside_fetch_into(*args, **kwargs):
+                with _fetch_into(self._repo.working_dir):
+                    return run(*args, **kwargs)
+
+            return run_inside_fetch_into
+
+        return _RemoteProxy(r.name, r.url, into_the_clone(r.fetch), into_the_clone(r.pull))
 
     def get_remote_url(self, index_or_name):
         if isinstance(index_or_name, int):
@@ -549,7 +647,8 @@ class _GitPythonRepo(GitRepo):
         return set(self._repo.git.ls_tree('-r', '--name-only', '-z', ref, with_exceptions=False).split('\0'))
 
     def pull_ff_only(self):
-        self._repo.git.pull('--ff-only')
+        with _fetch_into(self._repo.working_dir):
+            self._repo.git.pull('--ff-only')
 
     def reset_hard(self, ref):
         self._repo.git.reset('--hard', ref)
@@ -568,16 +667,17 @@ class _GitPythonRepo(GitRepo):
         self._repo.git.checkout('-b', branch_name, start_point)
 
     def submodule_update(self, init=True):
-        self._repo.git.submodule('update', *(['--init'] if init else []), '--recursive')
+        with _fetch_into(self._repo.working_dir):
+            self._repo.git.submodule('update', *(['--init'] if init else []), '--recursive')
 
     def clear_cache(self):
         self._repo.git.clear_cache()
 
     def fetch_remote_by_index(self, index):
-        self._repo.remotes[index].fetch()
+        self._remote(self._repo.remotes[index]).fetch()
 
     def pull_remote_by_index(self, index):
-        self._repo.remotes[index].pull()
+        self._remote(self._repo.remotes[index]).pull()
 
     def close(self):
         self._repo.close()
@@ -633,17 +733,18 @@ class _Pygit2Repo(GitRepo):
         untouched (no on-disk rewrite).
         """
         https_url = _to_https_url(remote.url)
-        if https_url != remote.url:
-            anon = self._repo.remotes.create_anonymous(https_url)
-            anon.fetch(
-                list(refspecs) if refspecs is not None
-                else list(remote.fetch_refspecs),
-                proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
-            )
-        elif refspecs is not None:
-            remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
-        else:
-            remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+        with _fetch_into(self._working_dir):
+            if https_url != remote.url:
+                anon = self._repo.remotes.create_anonymous(https_url)
+                anon.fetch(
+                    list(refspecs) if refspecs is not None
+                    else list(remote.fetch_refspecs),
+                    proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
+                )
+            elif refspecs is not None:
+                remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+            else:
+                remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
 
     @property
     def working_dir(self):
