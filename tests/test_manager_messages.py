@@ -367,6 +367,7 @@ class Message:
     says: tuple = ()
     unsaid: tuple = ()
     restart: bool = False
+    confirm: str = ""
     answers: dict = field(default_factory=dict)
 
 
@@ -395,15 +396,20 @@ def last_batch(page):
     return page.evaluate("requested.filter((request) => request.path == '%s').at(-1).body" % BATCH)
 
 
-def ask_to_enable(page):
-    page.evaluate("""async (module) => {
+def ask(page, installed="Disabled"):
+    """An extension asks for a nodepack, which the server found in this state."""
+    page.evaluate("""async ([module, installed]) => {
         await import(module);
         const { api } = await import('/scripts/api.js');
         api.dispatchEvent(new CustomEvent('cm-api-try-install-customnode', {detail: {
             sender: 'Some Extension', msg: 'it needs Off Pack',
-            target: {title: 'Off Pack', installed: 'Disabled', files: ['https://example.test/off']}}}));
-    }""", EXTENSION + "cm-api.js")
-    page.get_by_role("button", name="Confirm").click()
+            target: {title: 'Off Pack', installed, files: ['https://example.test/off']}}}));
+    }""", [EXTENSION + "cm-api.js", installed])
+
+
+def ask_to_enable(page):
+    ask(page)
+    page.locator(MESSAGE).get_by_role("button", name="Enable and restart").click()
 
 
 def ask_for(packs, remaining=None):
@@ -416,6 +422,12 @@ def ask_for(packs, remaining=None):
             report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": remaining,
                                 "nodepack_result": {batch["install"][0]["ui_id"]: "success"}, "model_result": {}})
     return drive
+
+
+def back_after_the_restart(page):
+    ask_for(OFF_PACK, remaining=1)(page)
+    page.wait_for_function("shown.some((seen) => seen.title == 'Restarting ComfyUI')")
+    page.evaluate("async () => (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'))")
 
 
 def custom_nodes_manager_with(page, *packs):
@@ -491,9 +503,17 @@ def install_missing(page):
 
 
 IMPORT_FAIL_INFO = {"/v2/customnode/import_fail_info": {"json": {"msg": "Traceback (most recent call last):\nImportError: no module named gguf"}}}
-ENABLE = "an extension asks for a disabled nodepack; Confirm"
+ENABLE = "an extension asks for a disabled nodepack; Enable and restart"
 REFUSED = {"status": 400, "json": "Invalid target", **PLAIN_TEXT}
 MESSAGES = [
+    Message("ask-to-enable", ("cm-api.js", '{ kind: "info", title: "Enable nodepack?"'), "an extension asks for a disabled nodepack",
+            ask, "info", "Enable nodepack?",
+            ("'Some Extension' needs the nodepack 'Off Pack', which is disabled.", "'Some Extension' says: it needs Off Pack",
+             "ComfyUI restarts after it is enabled."), confirm="Enable and restart"),
+    Message("needed-not-working", ("cm-api.js", '{ kind: "warning", title: "Nodepack not working"'), "an extension asks for a nodepack that is enabled",
+            lambda page: ask(page, "True"), "warning", "Nodepack not working",
+            ("'Some Extension' needs the nodepack 'Off Pack'. It is installed and enabled, so it may have failed to load, or it does not fit this version of ComfyUI.",
+             "'Some Extension' says: it needs Off Pack", "Look for IMPORT FAILED on its row in the Custom Nodes Manager.")),
     Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), f"{ENABLE}; while the queue enables it",
             ask_for(OFF_PACK), "progress", "Enabling nodepack", ("Enabling 'Off Pack'. ComfyUI restarts when it is done.",)),
     Message("enable-failed", ("cm-api.js", '{ kind: "error", title: "Nodepack not enabled"'), f"{ENABLE}; the list has no such disabled nodepack",
@@ -503,6 +523,9 @@ MESSAGES = [
             ("'Off Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.", "Restart ComfyUI when they are done.")),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), f"{ENABLE}; the restart is sent",
             ask_for(OFF_PACK, remaining=1), "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",)),
+    Message("enabled-back", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), f"{ENABLE}; ComfyUI is back after the restart",
+            back_after_the_restart, "done", "Nodepack enabled",
+            ("'Off Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload"),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All, when the queue ends",
             update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages, refused by its own setting",
@@ -675,7 +698,8 @@ def test_each_message_says_what_happened_to_what_and_why(page, row):
     assert [piece for piece in row.unsaid if piece in seen["body"]] == [], seen
     buttons = dict(seen["buttons"])
     assert ("Restart" in buttons) == row.restart, buttons
-    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else ["Restart" if row.restart else "Close"]), buttons
+    assert ("Cancel" in buttons) == bool(row.confirm), buttons
+    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else [row.confirm or ("Restart" if row.restart else "Close")]), buttons
 
 
 @pytest.mark.parametrize("drive", [disable_broken_pack, install_model], ids=["nodepack", "model"])
