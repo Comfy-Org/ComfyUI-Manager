@@ -109,7 +109,10 @@ let close_message = () => {};
 
 // With `confirm`, the message is a question: its buttons are Cancel and one named by `confirm`, and it
 // returns a promise that is true for that one and false for any other way the message goes.
-// A message that asks nothing returns nothing.
+// A question takes the keys: the focus goes to Cancel and stays in the message, Tab goes round its buttons,
+// and Escape pressed in the message answers no.
+// A message that asks nothing returns nothing and leaves the focus where it is.
+// A message that goes gives the focus back to where it was, unless something outside it has the focus by then.
 export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart, confirm }) {
 	close_message();
 
@@ -151,7 +154,11 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 
 	let answer = () => {};
 	const answered = confirm && new Promise((resolve) => answer = resolve);
+	const focused = document.activeElement;
 	const close = () => {
+		if(frame.contains(document.activeElement) || document.activeElement == document.body) {
+			focused?.focus();
+		}
 		frame.remove();
 		answer(false);
 	};
@@ -195,6 +202,25 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	frame.firstChild.classList.add(`cm-message-${kind}`);
 	if(detail?.trimEnd().includes("\n")) {
 		frame.firstChild.classList.add("cm-message-wide");
+	}
+	if(confirm) {
+		const box = frame.firstChild;
+		// A click on the text of the question leaves the focus in the question.
+		box.tabIndex = -1;
+		frame.addEventListener("keydown", (event) => {
+			if(event.key == "Escape") {
+				close();
+			}
+			else if(event.key == "Tab") {
+				const buttons = [...box.querySelectorAll("button")];
+				const [last, next] = event.shiftKey ? [buttons[0], buttons.at(-1)] : [buttons.at(-1), buttons[0]];
+				if(document.activeElement == last || event.shiftKey && document.activeElement == box) {
+					event.preventDefault();
+					next.focus();
+				}
+			}
+		});
+		footer[0].focus();
 	}
 	return answered;
 }

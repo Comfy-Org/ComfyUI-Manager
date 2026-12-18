@@ -140,7 +140,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   and has the buttons **Cancel** and **Enable and restart**. It was the
   confirm dialog of ComfyUI, with a title line of its own in the text. A
   nodepack that is enabled but does not work is reported as **Nodepack not
-  working**, with where to look, instead of an alert.
+  working**, with where to look, instead of an alert. The question takes the
+  focus, on **Cancel**, keeps it while it is open, and gives it back; Escape
+  answers no. When ComfyUI is back after **Enable and restart**, the message
+  **Nodepack enabled** takes the place of **Restarting ComfyUI**, which used
+  to stay, and offers to load the page again.
 - A click of the legacy UI whose request gets no answer, for example because
   ComfyUI was stopped, shows **No connection to ComfyUI**: ComfyUI does not
   answer, so the action cannot be done now. The message is the same for every
