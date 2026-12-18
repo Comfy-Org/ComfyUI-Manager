@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "femanzo",
+            "title": "ComfyUI User Profiles",
+            "id": "comfyui-user-profiles",
+            "reference": "https://github.com/femanzo/comfyui-user-profiles",
+            "files": [
+                "https://github.com/femanzo/comfyui-user-profiles"
+            ],
+            "install_type": "git-clone",
+            "description": "Private profiles with their own input and output folders. Files of password-protected profiles are encrypted (AES-256-GCM) while the profile is locked, with a lock screen, automatic locking and crash recovery."
+        },
+        {
             "author": "ArcAnima",
             "title": "SnapRef",
             "reference": "https://github.com/ArcAnima/SnapRef",
