@@ -105,8 +105,16 @@ const MESSAGE_ICONS = {
 	progress: "mdi-loading",
 };
 
-export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart }) {
-	document.getElementById("cm-message-dialog")?.parentElement.remove();
+let close_message = () => {};
+
+// With `confirm`, the message is a question: its buttons are Cancel and one named by `confirm`, and it
+// returns a promise that is true for that one and false for any other way the message goes.
+// A question takes the keys: the focus goes to Cancel and stays in the message, Tab goes round its buttons,
+// and Escape pressed in the message answers no.
+// A message that asks nothing returns nothing and leaves the focus where it is.
+// A message that goes gives the focus back to where it was, unless something outside it has the focus by then.
+export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart, confirm }) {
+	close_message();
 
 	const body = [];
 	if(text) {
@@ -144,7 +152,17 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 		body.push($el("p.cm-message-hint", [$el("i.mdi.mdi-information-outline", { ariaHidden: "true" }), $el("span", { textContent: hint })]));
 	}
 
-	const close = () => frame.remove();
+	let answer = () => {};
+	const answered = confirm && new Promise((resolve) => answer = resolve);
+	const focused = document.activeElement;
+	const close = () => {
+		if(frame.contains(document.activeElement) || document.activeElement == document.body) {
+			focused?.focus();
+		}
+		frame.remove();
+		answer(false);
+	};
+	close_message = close;
 	const footer = [];
 	if(restart) {
 		const reboot = async () => {
@@ -157,6 +175,16 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 			$el("span.cm-message-restart", { textContent: restart }),
 			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Close", onclick: close }),
 			$el("button.cm-ui-button.cm-message-primary", { type: "button", onclick: reboot }, [$el("i.mdi.mdi-restart", { ariaHidden: "true" }), $el("span", { textContent: "Restart" })])
+		);
+	}
+	else if(confirm) {
+		const agree = () => {
+			answer(true);
+			close();
+		};
+		footer.push(
+			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Cancel", onclick: close }),
+			$el("button.cm-ui-button.cm-message-primary", { type: "button", textContent: confirm, onclick: agree })
 		);
 	}
 	else {
@@ -175,6 +203,26 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	if(detail?.trimEnd().includes("\n")) {
 		frame.firstChild.classList.add("cm-message-wide");
 	}
+	if(confirm) {
+		const box = frame.firstChild;
+		// A click on the text of the question leaves the focus in the question.
+		box.tabIndex = -1;
+		frame.addEventListener("keydown", (event) => {
+			if(event.key == "Escape") {
+				close();
+			}
+			else if(event.key == "Tab") {
+				const buttons = [...box.querySelectorAll("button")];
+				const [last, next] = event.shiftKey ? [buttons[0], buttons.at(-1)] : [buttons.at(-1), buttons[0]];
+				if(document.activeElement == last || event.shiftKey && document.activeElement == box) {
+					event.preventDefault();
+					next.focus();
+				}
+			}
+		});
+		footer[0].focus();
+	}
+	return answered;
 }
 
 export const NO_CONNECTION = "No connection to ComfyUI";

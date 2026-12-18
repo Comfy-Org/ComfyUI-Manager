@@ -187,18 +187,27 @@ class Message:
     title: str
     says: tuple = ()
     restart: bool = False
+    confirm: str = ""
     answers: dict = field(default_factory=dict)
 
 
 PACK_URL = "https://github.com/someone/Other-Pack"
 OTHER_PACK = {"id": "other-pack", "title": "Other Pack", "version": "nightly", "state": "disabled", "files": [PACK_URL],
               "repository": PACK_URL}
-TRY_INSTALL = """
+ENABLE_AND_RESTART = "Enable and restart"
+
+
+def asked(installed):
+    """An extension asks for the nodepack, which the server found in this state."""
+    return """
     await mod('cm-api.js');
     api.dispatchEvent(new CustomEvent('cm-api-try-install-customnode', {detail: {
         sender: 'Some Pack', msg: 'needed for the detector nodes',
-        target: {title: 'Other Pack', installed: 'Disabled', files: ['%s'], id: 'other-pack'}}}));
-""" % PACK_URL
+        target: {title: 'Other Pack', installed: '%s', files: ['%s'], id: 'other-pack'}}}));
+""" % (installed, PACK_URL)
+
+
+TRY_INSTALL = asked("Disabled") + "await until(() => button('%s')); button('%s').click();" % (ENABLE_AND_RESTART, ENABLE_AND_RESTART)
 QUEUE_IDLE = {"/manager/queue/status": {"json": {"is_processing": False}}}
 UNINSTALL = """
     const { uninstallNodes } = await mod('common.js');
@@ -268,6 +277,7 @@ QUEUE_ENDS = """
     window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() =>
         api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', %s}})), 50);
 """
+ENABLED_BY_THE_QUEUE = QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL
 MODEL = {"name": "Model A", "type": "checkpoint", "base": "SD1.5", "save_path": "default", "filename": "a.safetensors",
          "url": "https://example.test/a.safetensors", "size": "1KB", "installed": "False", "description": "a model",
          "reference": "https://example.test/a"}
@@ -312,6 +322,14 @@ DOWNLOAD_FAILED = "[Errno 13] Permission denied: '/models/vae_approx/a.pth'"
 
 
 MESSAGES = [
+    Message("ask-to-enable", ("cm-api.js", '{ kind: "info", title: "Enable nodepack?"'), "an extension asks for a disabled nodepack",
+            asked("Disabled"), "info", "Enable nodepack?",
+            ("'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "'Some Pack' says: needed for the detector nodes",
+             "ComfyUI restarts after it is enabled."), confirm=ENABLE_AND_RESTART),
+    Message("needed-not-working", ("cm-api.js", '{ kind: "warning", title: "Nodepack not working"'), "an extension asks for a nodepack that is enabled",
+            asked("True"), "warning", "Nodepack not working",
+            ("'Some Pack' needs the nodepack 'Other Pack'. It is installed and enabled, so it may have failed to load, or it does not fit this version of ComfyUI.",
+             "'Some Pack' says: needed for the detector nodes", "Look for IMPORT FAILED on its row in the Custom Nodes Manager.")),
     Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), "an extension asks for a disabled nodepack; the user agrees to enable it",
             TRY_INSTALL, "progress", "Enabling nodepack", ("Enabling 'Other Pack'. ComfyUI restarts when it is done.",),
             answers={"/customnode/getlist": {"status": 500}}),
@@ -319,8 +337,11 @@ MESSAGES = [
             TRY_INSTALL, "error", "Nodepack not enabled", ("Other Pack", "The nodepack list could not be read: HTTP 500"),
             answers={"/customnode/getlist": {"status": 500}}),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), "the same, and the queue enables the nodepack",
-            QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL,
-            "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
+            ENABLED_BY_THE_QUEUE, "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
+            answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
+    Message("enabled-back", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), "the same, and ComfyUI is back",
+            ENABLED_BY_THE_QUEUE + "await until(() => shown.some((seen) => seen.title == 'Restarting ComfyUI')); api.dispatchEvent(new CustomEvent('reconnected'));",
+            "done", "Nodepack enabled", ("'Other Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload",
             answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All of the menu ends",
             UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
@@ -553,7 +574,8 @@ def test_each_message_says_what_happened_to_what_and_why(page, row):
     assert [piece for piece in row.says if piece not in seen["body"]] == [], seen
     buttons = dict(seen["buttons"])
     assert ("Restart" in buttons) == row.restart, buttons
-    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else ["Restart" if row.restart else "Close"]), buttons
+    assert ("Cancel" in buttons) == bool(row.confirm), buttons
+    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else [row.confirm or ("Restart" if row.restart else "Close")]), buttons
 
 
 @pytest.mark.parametrize("install, route, feature, flag", [
