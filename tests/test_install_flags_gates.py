@@ -42,6 +42,7 @@ MANAGER_SERVER_PATH = REPO_ROOT / "glob" / "manager_server.py"
 
 _WANTED_FUNCS = {
     "is_loopback",
+    "is_loopback_request",
     "is_dedicated_install_allowed",
     "is_allowed_security_level",
     "security_403_response",
@@ -159,6 +160,13 @@ class _TrackingFlags(dict):
         return super().__getitem__(key)
 
 
+class _StubRequest:
+    """Minimal stand-in for an aiohttp request: only `.remote` is read."""
+
+    def __init__(self, remote):
+        self.remote = remote
+
+
 class GateEnv:
     """Injectable per-row environment for the mirror app."""
 
@@ -219,8 +227,9 @@ def _make_sc_install(env):
         if risky_level is None:
             risky_level = env.get_risky_level(git_url, json_data.get("pip", []))
         if risky_level == "high":
-            # unknown-URL arm -> dedicated predicate (flag AND loopback)
-            if not PREDICATE(env.flags["allow_git_url_install"], env.listen):
+            # unknown-URL arm -> dedicated predicate (flag AND loopback,
+            # listener OR loopback peer — the request is passed through)
+            if not PREDICATE(env.flags["allow_git_url_install"], env.listen, request):
                 logging.error(NS["SECURITY_MESSAGE_FLAG_GIT_URL"])
                 return web.Response(status=404, text=_SC_DENY_TEXT)
         elif not IAS(risky_level):
@@ -308,20 +317,18 @@ class SCInstallGateMirrorTest(unittest.TestCase):
         self.assertTrue(self._has(logs, "SECURITY_MESSAGE_FLAG_GIT_URL"))
         self.assertFalse(self._has(logs, "SECURITY_MESSAGE_NORMAL_MINUS"))
 
-    def test_load_bearing_public_canary(self):
-        """Entry gate passes on a public listener; the deny MUST come from
-        the predicate's loopback term (the 'middle' set has no network
-        term). 404 (risky deny), not 403 (entry deny)."""
+    def test_public_listener_loopback_peer_allowed(self):
+        """Public listener (0.0.0.0, ComfyUI Desktop default) + a loopback
+        peer: the install is ALLOWED. The TestClient connects over
+        127.0.0.1, so its request carries a loopback peer — this is the
+        #2854 fix at the handler level. The deny for a remote peer is
+        pinned at the predicate level (test_install_flag_predicate)."""
         env = GateEnv(git=True, listen="0.0.0.0", security_level="normal")
         with _capture_logs() as logs:
             status, _ = self._post(env, _body_unknown())
-        self.assertEqual(status, 404)
-        self.assertEqual(self._installs(env), [])
-        self.assertFalse(
-            self._has(logs, "SECURITY_MESSAGE_MIDDLE_OR_BELOW"),
-            "entry gate must PASS here — deny must come from the predicate",
-        )
-        self.assertTrue(self._has(logs, "SECURITY_MESSAGE_FLAG_GIT_URL"))
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self._installs(env)), 1)
+        self.assertFalse(self._has(logs, "SECURITY_MESSAGE_FLAG_GIT_URL"))
 
     def test_unknown_pip_block_unconditional(self):
         """Unknown-pip 'block' stays unconditional regardless of both flags
@@ -366,6 +373,38 @@ class SCInstallGateMirrorTest(unittest.TestCase):
         self.assertEqual(len(self._installs(env)), 1)
         self.assertEqual(env.risky_calls, 1)
         self.assertEqual(env.flags.reads, [], "flags must NOT be consulted on the middle arm")
+
+
+class HighArmRequestTest(unittest.TestCase):
+    """is_allowed_security_level('high') with a request: a loopback peer
+    counts as local even when the listener is public (0.0.0.0)."""
+
+    def test_loopback_peer_allows_on_public_listener(self):
+        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal-"))
+        self.assertFalse(NS["is_local_mode"])
+        self.assertTrue(IAS("high", _StubRequest("127.0.0.1")))
+        self.assertTrue(IAS("high", _StubRequest("::1")))
+
+    def test_remote_peer_denies_on_public_listener(self):
+        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal-"))
+        self.assertFalse(NS["is_local_mode"])
+        self.assertFalse(IAS("high", _StubRequest("192.168.1.5")))
+        self.assertFalse(IAS("high"))
+        self.assertFalse(IAS("high", None))
+
+    def test_loopback_listener_unchanged(self):
+        """Loopback-bound server keeps the old allow, request or not."""
+        _apply_env(GateEnv(listen="127.0.0.1", security_level="normal-"))
+        self.assertTrue(NS["is_local_mode"])
+        self.assertTrue(IAS("high"))
+        self.assertTrue(IAS("high", _StubRequest("192.168.1.5")))
+
+    def test_weak_only_without_locality(self):
+        """No locality at all: only security_level weak passes 'high'."""
+        _apply_env(GateEnv(listen="0.0.0.0", security_level="weak"))
+        self.assertTrue(IAS("high", _StubRequest("192.168.1.5")))
+        _apply_env(GateEnv(listen="0.0.0.0", security_level="normal"))
+        self.assertFalse(IAS("high", _StubRequest("192.168.1.5")))
 
 
 class DenialConstantsTest(unittest.TestCase):
@@ -434,7 +473,7 @@ class BindingProofTest(unittest.TestCase):
 
     def test_handlers_bind_predicate(self):
         """S-A, S-B, S-C all gate via is_dedicated_install_allowed with the
-        right flag + args.listen (request-time); S-C keeps the 'middle'
+        right flag + args.listen + the request (request-time); S-C keeps the 'middle'
         entry gate and a variable-arg retained is_allowed_security_level path."""
         for name, flag in (
             ("install_custom_node_git_url", "allow_git_url_install"),
@@ -445,7 +484,7 @@ class BindingProofTest(unittest.TestCase):
                 src = ast.unparse(HANDLERS[name])
                 self.assertIn("is_dedicated_install_allowed(", src)
                 self.assertIn(flag, src)
-                self.assertIn("args.listen", src)
+                self.assertIn("args.listen, request)", src)
         sc_literals = self._ias_literal_calls(HANDLERS["_queue_node_install"])
         self.assertIn("middle", sc_literals, "entry gate must stay UNCHANGED")
         self.assertIn(None, sc_literals, "a variable-arg retained path must remain")
@@ -459,6 +498,17 @@ class BindingProofTest(unittest.TestCase):
                     "high", self._ias_literal_calls(HANDLERS[name]),
                     "%s still gates via is_allowed_security_level('high')" % name,
                 )
+
+    def test_high_ias_calls_pass_request(self):
+        """Every is_allowed_security_level('high') call site passes the
+        request, so the loopback-peer term is live everywhere the arm runs."""
+        import re
+
+        src = MANAGER_SERVER_PATH.read_text()
+        calls = re.findall(r"is_allowed_security_level\('high'([^)]*)\)", src)
+        self.assertTrue(calls, "no 'high' call sites found")
+        for args in calls:
+            self.assertIn("request", args, "a 'high' call site drops the request: %r" % args)
 
 
 if __name__ == "__main__":

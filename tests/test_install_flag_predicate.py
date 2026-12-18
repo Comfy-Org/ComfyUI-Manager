@@ -1,10 +1,13 @@
 """Unit tests for the dedicated-install-flag predicate.
 
-Covers `is_dedicated_install_allowed(flag_value, listen_address)` in
-glob/manager_server.py:
+Covers `is_dedicated_install_allowed(flag_value, listen_address, request=None)`
+in glob/manager_server.py:
 
-  - Truth table: allowed iff flag is true AND the listener is loopback.
-  - REPLACE-by-construction: the 2-arg signature has no security_level /
+  - Truth table: allowed iff flag is true AND (the listener is loopback
+    OR the request arrived from a loopback peer). A server bound to
+    0.0.0.0 (ComfyUI Desktop default) still serves local callers; a
+    remote peer keeps the deny.
+  - REPLACE-by-construction: the signature has no security_level /
     network_mode parameter and the body references no config machinery,
     so security_level cannot influence the outcome in either direction.
   - Cross-flag isolation: a single flag_value input cannot consult the
@@ -26,7 +29,14 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANAGER_SERVER_PATH = REPO_ROOT / "glob" / "manager_server.py"
 
-_WANTED = {"is_loopback", "is_dedicated_install_allowed"}
+_WANTED = {"is_loopback", "is_loopback_request", "is_dedicated_install_allowed"}
+
+
+class _StubRequest:
+    """Minimal stand-in for an aiohttp request: only `.remote` is read."""
+
+    def __init__(self, remote):
+        self.remote = remote
 
 
 def _load_predicates():
@@ -49,6 +59,7 @@ def _load_predicates():
 
 _NS, _NODES = _load_predicates()
 IS_LOOPBACK: Any = _NS["is_loopback"]
+IS_LOOPBACK_REQUEST: Any = _NS["is_loopback_request"]
 PREDICATE: Any = _NS["is_dedicated_install_allowed"]
 PREDICATE_NODE = _NODES["is_dedicated_install_allowed"]
 
@@ -71,36 +82,76 @@ class IsLoopbackBehaviorTest(unittest.TestCase):
         self.assertFalse(IS_LOOPBACK(""))
 
 
+class IsLoopbackRequestBehaviorTest(unittest.TestCase):
+    """Pins the loopback-peer term the predicate composes."""
+
+    def test_none_request_reads_false(self):
+        self.assertFalse(IS_LOOPBACK_REQUEST(None))
+
+    def test_request_without_remote_reads_false(self):
+        self.assertFalse(IS_LOOPBACK_REQUEST(object()))
+
+    def test_none_remote_reads_false(self):
+        self.assertFalse(IS_LOOPBACK_REQUEST(_StubRequest(None)))
+
+    def test_ipv4_loopback_peer(self):
+        self.assertTrue(IS_LOOPBACK_REQUEST(_StubRequest("127.0.0.1")))
+
+    def test_ipv6_loopback_peer(self):
+        self.assertTrue(IS_LOOPBACK_REQUEST(_StubRequest("::1")))
+
+    def test_remote_peer_reads_false(self):
+        self.assertFalse(IS_LOOPBACK_REQUEST(_StubRequest("192.168.1.10")))
+
+    def test_invalid_peer_reads_false(self):
+        self.assertFalse(IS_LOOPBACK_REQUEST(_StubRequest("not-an-ip")))
+
+
 class DedicatedInstallPredicateTest(unittest.TestCase):
     """P-direct truth table + REPLACE-by-construction."""
 
     def test_truth_table(self):
-        """allowed iff flag AND loopback."""
+        """allowed iff flag AND (loopback listener OR loopback peer)."""
         cases = [
-            # (flag_value, listen_address, expected)
-            (True, "127.0.0.1", True),
-            (False, "127.0.0.1", False),
-            (True, "0.0.0.0", False),
-            (False, "0.0.0.0", False),
-            (True, "::1", True),
-            (True, "not-an-ip", False),  # invalid listen -> deny
+            # (flag_value, listen_address, request, expected)
+            (True, "127.0.0.1", None, True),
+            (False, "127.0.0.1", None, False),
+            (True, "0.0.0.0", None, False),
+            (False, "0.0.0.0", None, False),
+            (True, "::1", None, True),
+            (True, "not-an-ip", None, False),  # invalid listen -> deny
+            # loopback peer on a public listener (ComfyUI Desktop default)
+            (True, "0.0.0.0", _StubRequest("127.0.0.1"), True),
+            (True, "0.0.0.0", _StubRequest("::1"), True),
+            # remote peer on a public listener stays denied
+            (True, "0.0.0.0", _StubRequest("192.168.1.10"), False),
+            (True, "0.0.0.0", _StubRequest("10.0.0.5"), False),
+            # flag still gates the loopback-peer allow
+            (False, "0.0.0.0", _StubRequest("127.0.0.1"), False),
         ]
-        for flag_value, listen, expected in cases:
-            with self.subTest(flag=flag_value, listen=listen):
-                result = PREDICATE(flag_value, listen)
+        for flag_value, listen, request, expected in cases:
+            with self.subTest(flag=flag_value, listen=listen, remote=getattr(request, "remote", None)):
+                result = PREDICATE(flag_value, listen, request)
                 self.assertIsInstance(result, bool)
                 self.assertEqual(result, expected)
+
+    def test_request_defaults_to_none(self):
+        """Old 2-arg calls keep the bind-only behavior."""
+        self.assertTrue(PREDICATE(True, "127.0.0.1"))
+        self.assertFalse(PREDICATE(True, "0.0.0.0"))
 
     def test_falsy_flag_values_deny(self):
         """Secure-by-default: any falsy flag never allows."""
         for falsy in (False, None, 0, ""):
             with self.subTest(flag=falsy):
                 self.assertFalse(PREDICATE(falsy, "127.0.0.1"))
+                self.assertFalse(PREDICATE(falsy, "0.0.0.0", _StubRequest("127.0.0.1")))
 
     def test_signature_has_no_security_level(self):
-        """Exactly (flag_value, listen_address) — no security_level term."""
-        params = list(inspect.signature(PREDICATE).parameters)
-        self.assertEqual(params, ["flag_value", "listen_address"])
+        """(flag_value, listen_address, request=None) — no security_level term."""
+        params = inspect.signature(PREDICATE).parameters
+        self.assertEqual(list(params), ["flag_value", "listen_address", "request"])
+        self.assertIsNone(params["request"].default)
         for name in params:
             self.assertNotIn("security", name)
             self.assertNotIn("network_mode", name)

@@ -35,7 +35,8 @@ Per-row map (goal60-scenarios.md, 24 rows — spec §3 BINDING):
   SC-33  collection safety by construction: stdlib + pytest + requests
          (via pytest.importorskip) ONLY — no glob/ imports, no server imports,
          HTTP only at test time
-  SC-40  TestPublicListener (opt-in E2E_PUBLIC_LISTEN=1; L-P @ 0.0.0.0)
+  SC-40  TestPublicListener (opt-in E2E_PUBLIC_LISTEN=1; L-P @ 0.0.0.0,
+         loopback peer -> ALLOW, non-loopback peer -> 403)
   SC-41  batch S-C/S-C' E2E — DEFERRED (Q-5; spec FREEZE item 3; recorded here)
   SC-42  TestAllowArms.test_06_requirements_watchdog (L-A launch log)
 
@@ -487,9 +488,20 @@ def public_server(mount_worktree):
         _stop_server(holder)
     finally:
         try:
-            _reservation_guard()
+            # SC-40 rows now ALLOW from a loopback peer, so the L-P launch
+            # leaves the same residue classes as L-A: sweep them here so
+            # the SC-24 zero-residual sweep stays green.
+            _remove_pack(PACK_NAME)  # defensive re-sweep (primary assert is SC-40)
+            _pip_uninstall()         # defensive (primary assert is SC-40)
+            # Amendment A2: sweep the S-A fixture's transitive-dep residual
+            # class (python-slugify + text-unidecode ride the git
+            # transaction; verified NOT in ComfyUI's own requirements).
+            _run([str(VENV_PY), "-m", "pip", "uninstall", "-y", *TRANSITIVE_DEPS])
         finally:
-            _restore_config()
+            try:
+                _reservation_guard()
+            finally:
+                _restore_config()
 
 
 # ---------------------------------------------------------------------------
@@ -689,28 +701,124 @@ class TestAllowArms:
         )
 
 
+def _non_loopback_base_url():
+    """First non-loopback IPv4 address for this host, or None.
+
+    The public-listener server binds 0.0.0.0, so it accepts connections
+    on the host's LAN address too; a request arriving there carries a
+    non-loopback peer, which is the remote-caller arm of the predicate.
+    Reads local state only, sends no traffic.
+    """
+    try:
+        for _family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
+            socket.gethostname(), None, socket.AF_INET
+        ):
+            ip = sockaddr[0]
+            if not ip.startswith("127."):
+                return f"http://{ip}:{PORT}"
+    except OSError:
+        pass
+    return None
+
+
 @pytest.mark.skipif(
     not os.environ.get("E2E_PUBLIC_LISTEN"),
     reason="public-listener row is opt-in (E2E_PUBLIC_LISTEN=1) — Q-7 default-off",
 )
 class TestPublicListener:
-    """E2E-SC-40 (opt-in): flags=true + 0.0.0.0 -> still 403 on both surfaces.
-    Live proof of invariant 2 (predicate = flag AND loopback at REQUEST time)."""
+    """E2E-SC-40 (opt-in): flags=true + 0.0.0.0 listener.
+
+    New contract after the loopback-peer fix (#2854): the gate reads the
+    request peer, not the bind address. A loopback peer (127.0.0.1) is
+    ALLOWED on both surfaces; a non-loopback peer keeps the 403. The
+    allow half is pinned at handler level by
+    test_install_flags_gates.SCInstallGateMirrorTest
+    .test_public_listener_loopback_peer_allowed; this class proves the
+    same over live HTTP, plus the remote arm."""
 
     def test_00_smoke_manager_version(self, public_server):
         _smoke(public_server)
 
-    def test_01_sa_public_deny(self, public_server):
+    @needs_network
+    def test_01_sa_public_allow(self, public_server):
+        """E2E-SC-40: S-A allow from a loopback peer on a public listener —
+        200 + real clone + clone-target proof. The pack is removed at the
+        end of the row so the SC-24 zero-residual sweep stays green."""
         _require_smoke(public_server)
         r = requests.post(f"{BASE_URL}/customnode/install/git_url",
+                          json={"url": NODEPACK_URL}, timeout=120)
+        assert r.status_code == 200, f"S-A public allow expected 200, got {r.status_code}: {r.text!r}"
+        assert _wait_for(lambda: _pack_exists(PACK_NAME)), (
+            f"{PACK_NAME} not cloned within {POLL_TIMEOUT}s (SC-40)"
+        )
+        git_dir = _pack_dir() / ".git"
+        assert git_dir.is_dir(), "no .git DIRECTORY — not a real clone (SC-40)"
+        # Donor clone-target proof: .git/config [remote "origin"] url matches
+        # the requested URL modulo the .git suffix.
+        cp = configparser.ConfigParser()
+        cp.read(git_dir / "config")
+        section = 'remote "origin"'
+        assert section in cp, f'[{section}] missing from .git/config: {cp.sections()!r}'
+        remote_url = cp[section].get("url", "").rstrip("/")
+        expected = NODEPACK_URL.rstrip("/")
+        assert remote_url in (expected, expected + ".git"), (
+            f"clone targeted the WRONG repo: {remote_url!r} != {expected!r} (SC-40)"
+        )
+        # Cleanup: the public fixture has no allow-style sweep of its own
+        # beyond the defensive teardown, so remove the pack here — a
+        # leftover clone would fail SC-24 (TestZeroResidual).
+        _remove_pack(PACK_NAME)
+        assert not _pack_exists(PACK_NAME), "clone dir still present after SC-40 cleanup"
+
+    @needs_network
+    def test_02_sb_public_allow(self, public_server):
+        """E2E-SC-40: S-B allow from a loopback peer on a public listener —
+        200 = RESERVED, NOT INSTALLED (same VERBATIM oracle as SC-13).
+        The reservation line is cleared by the fixture teardown guard
+        (SC-23), so no restart is needed in this row."""
+        _require_smoke(public_server)
+        r = requests.post(f"{BASE_URL}/customnode/install/pip",
+                          json={"packages": PIP_URL}, timeout=30)
+        assert r.status_code == 200, f"S-B public allow expected 200, got {r.status_code}: {r.text!r}"
+        assert SCRIPTS_FILE.is_file(), "no reservation file after S-B public allow (SC-40)"
+        content = SCRIPTS_FILE.read_text(errors="ignore")
+        reserved_lines = [
+            ln for ln in content.splitlines()
+            if "'#FORCE'" in ln and PIP_PKG in ln
+        ]
+        assert reserved_lines, (
+            f"no reservation line with '#FORCE' + {PIP_PKG!r} in {SCRIPTS_FILE}:\n{content}"
+        )
+        # MANDATORY: the package is NOT installed at this point.
+        assert _pip_import_rc() != 0, (
+            "pip fixture importable right after the 200 — reservation semantics "
+            "violated, or a previous run leaked state (SC-40 anti-false-PASS)"
+        )
+
+    def test_03_public_remote_deny(self, public_server):
+        """Non-loopback peer on a public listener: 403 on both surfaces,
+        no artifact, no reservation. Skipped when this host exposes no
+        non-loopback address or the address is unreachable here."""
+        _require_smoke(public_server)
+        remote_base = _non_loopback_base_url()
+        if remote_base is None:
+            pytest.skip("no non-loopback address on this host (SC-40 remote arm)")
+        try:
+            probe = requests.get(f"{remote_base}/manager/version", timeout=10)
+        except requests.RequestException:
+            pytest.skip("non-loopback address unreachable in this env (SC-40 remote arm)")
+        assert probe.status_code == 200, "non-loopback smoke failed (SC-40 remote arm)"
+        # Clear the allow half's residue so the deny assertions read clean
+        # (test_01 already removed the pack; the reservation line from
+        # test_02 is cleared here, teardown also guards it).
+        _remove_pack(PACK_NAME)
+        _reservation_guard()
+        r = requests.post(f"{remote_base}/customnode/install/git_url",
                           json={"url": NODEPACK_URL}, timeout=30)
         assert r.status_code == 403
         assert r.json() == {"error": "allow_git_url_install"}
         assert not _pack_exists(PACK_NAME)
-
-    def test_02_sb_public_deny(self, public_server):
-        _require_smoke(public_server)
-        r = requests.post(f"{BASE_URL}/customnode/install/pip",
+        r = requests.post(f"{remote_base}/customnode/install/pip",
                           json={"packages": PIP_URL}, timeout=30)
         assert r.status_code == 403
         assert r.json() == {"error": "allow_pip_install"}
