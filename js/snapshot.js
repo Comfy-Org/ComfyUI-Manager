@@ -1,6 +1,6 @@
 import { api } from "../../scripts/api.js"
 import { ComfyDialog, $el } from "../../scripts/ui.js";
-import { manager_instance, rebootAPI, show_message, handle403Response, failureReason, loadCss, sanitizeHTML } from  "./common.js";
+import { manager_instance, rebootAPI, show_message, handle403Response, failureReason, loadCss, sanitizeHTML, askAfterRestart } from  "./common.js";
 import { buildGuiFrame } from "./comfyui-gui-builder.js";
 
 loadCss("./snapshot.css");
@@ -22,6 +22,7 @@ async function restore_snapshot(target) {
 			}
 
 			success = true;
+			askAfterRestart();
 			return true;
 		}
 		catch(exception) {

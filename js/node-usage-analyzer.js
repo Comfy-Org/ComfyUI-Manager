@@ -5,7 +5,7 @@ import {
 	fetchData, md5, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, uninstallNodes,
 	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager,
-	sanitizeHTML, safeHref, getDialogTheme, failureOf, outcomeKind
+	sanitizeHTML, safeHref, getDialogTheme, failureOf, outcomeKind, askAfterRestart
 } from "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -405,6 +405,7 @@ export class NodeUsageAnalyzer {
 			},
 			onSuccess: (targets) => {
 				this.showStatus(`Uninstalled ${targets.length} nodepack(s) successfully`);
+				askAfterRestart();
 				this.showMessage(`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");
 				// Update the grid to reflect changes
 				for (let item of targets) {
