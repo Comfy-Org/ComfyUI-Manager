@@ -237,6 +237,130 @@ def test_a_long_text_without_a_place_to_break_wraps_inside_the_message(page, siz
         "buttons => buttons.map((button) => [...button.getClientRects()].length == 1 && button.scrollWidth <= button.clientWidth)") == [True, True]
 
 
+def test_a_question_takes_the_focus_to_cancel(page):
+    page.evaluate("() => { const input = document.createElement('input'); document.body.append(input); input.focus(); }")
+    show(page, {"title": "Enable nodepack?", "confirm": "Enable and restart"})
+
+    assert page.evaluate("[document.activeElement.tagName, document.activeElement.innerText.trim()]") == ["BUTTON", "Cancel"]
+
+
+ASK = """async (module) => {
+    const { show_message } = await import(module);
+    window.answered = undefined;
+    show_message({title: 'Enable nodepack?', confirm: 'Enable and restart'}).then((answer) => window.answered = answer);
+}"""
+
+
+@pytest.mark.parametrize("keys, answer", [(["Escape"], False), (["Enter"], False), (["Tab", "Enter"], True)],
+                         ids=["Escape", "Enter, on Cancel", "Tab to the button that agrees, Enter"])
+def test_a_question_is_answered_from_the_keyboard(page, keys, answer):
+    page.evaluate(ASK, EXTENSION + "common.js")
+    for key in keys:
+        page.keyboard.press(key)
+
+    page.wait_for_function("window.answered !== undefined", timeout=2000)
+    assert page.evaluate("window.answered") is answer
+    assert page.locator("#cm-message-dialog").count() == 0
+
+
+FIELD = "() => { const field = document.createElement('input'); field.id = 'field'; document.body.append(field); field.focus(); }"
+
+
+def test_escape_that_is_pressed_elsewhere_leaves_the_question(page):
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog").wait_for()
+    page.evaluate(FIELD)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+
+    assert page.locator("#cm-message-dialog h2").inner_text().strip() == "Enable nodepack?"
+    assert page.evaluate("window.answered") is None
+
+
+@pytest.mark.parametrize("answer", [
+    lambda page: page.keyboard.press("Escape"),
+    lambda page: page.keyboard.press("Enter"),
+    lambda page: page.locator("#cm-message-dialog").get_by_role("button", name="Enable and restart").click(),
+    lambda page: page.locator("#cm-message-dialog .cm-ui-close").click(),
+], ids=["Escape", "Enter, on Cancel", "the button that agrees", "the x of the frame"])
+def test_typing_goes_on_in_its_field_after_a_question_is_answered(page, answer):
+    page.evaluate(FIELD)
+    page.keyboard.type("a photo of ")
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog").wait_for()
+    answer(page)
+    page.wait_for_function("window.answered !== undefined", timeout=2000)
+    page.keyboard.type("a cat")
+
+    assert page.locator("#field").input_value() == "a photo of a cat"
+
+
+def test_a_question_that_ends_leaves_the_focus_that_something_else_took(page):
+    page.evaluate(FIELD)
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog").wait_for()
+    page.evaluate("() => { const other = document.createElement('input'); other.id = 'other'; document.body.append(other); other.focus(); }")
+    page.evaluate("[...document.querySelectorAll('#cm-message-dialog button')].find((button) => button.innerText.trim() == 'Cancel').click()")
+    page.wait_for_function("window.answered !== undefined", timeout=2000)
+
+    assert page.evaluate("document.activeElement.id") == "other"
+
+
+def test_typing_goes_on_in_its_field_after_a_click_beside_the_question(page):
+    page.evaluate(FIELD)
+    page.keyboard.type("a photo of ")
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog").wait_for()
+    # what the press of the mouse beside the message does before its click: the focus is on nothing
+    page.evaluate("() => { document.activeElement.blur(); document.querySelector('#cm-message-dialog').parentElement.click(); }")
+    page.wait_for_function("window.answered !== undefined", timeout=2000)
+    page.keyboard.type("a cat")
+
+    assert page.locator("#field").input_value() == "a photo of a cat"
+
+
+def test_shift_tab_after_a_click_on_the_text_of_the_question_stays_in_it(page):
+    page.evaluate(FIELD)
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog h2").click()
+    page.keyboard.press("Shift+Tab")
+
+    assert page.evaluate("document.activeElement.innerText.trim()") == "Enable and restart"
+
+
+def test_escape_answers_no_after_a_click_on_the_text_of_the_question(page):
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog h2").click()
+    page.keyboard.press("Escape")
+
+    page.wait_for_function("window.answered !== undefined", timeout=2000)
+    assert page.evaluate("window.answered") is False
+
+
+@pytest.mark.parametrize("keys, button", [(["Tab"], "Enable and restart"), (["Tab", "Tab"], "Close"), (["Tab", "Tab", "Tab"], "Cancel"),
+                                          (["Shift+Tab"], "Close"), (["Shift+Tab", "Shift+Tab"], "Enable and restart")],
+                         ids=["Tab", "Tab twice", "Tab three times", "Shift+Tab", "Shift+Tab twice"])
+def test_tab_goes_round_the_buttons_of_a_question(page, keys, button):
+    page.evaluate(FIELD)
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog").wait_for()
+    for key in keys:
+        page.keyboard.press(key)
+
+    assert page.evaluate("document.activeElement.innerText.trim() || document.activeElement.ariaLabel") == button
+    assert page.evaluate("!!document.activeElement.closest('#cm-message-dialog')")
+
+
+def test_escape_leaves_a_message_that_asks_nothing(page):
+    page.evaluate(ASK, EXTENSION + "common.js")
+    page.locator("#cm-message-dialog").get_by_role("button", name="Cancel").click()
+    box = show(page, {"title": "Nodepack installed"})
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+
+    assert box.locator("h2").inner_text().strip() == "Nodepack installed"
+
+
 def test_only_a_question_gives_its_caller_something_to_wait_for(page):
     told, asked = page.evaluate("""async (module) => {
         const { show_message } = await import(module);

@@ -184,6 +184,85 @@ def test_the_pack_is_enabled_through_the_queue_and_then_comfyui_restarts(page):
     assert page.errors == []
 
 
+def test_the_question_is_answered_from_the_keyboard(page):
+    ask(page, answers())
+    question(page)
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+
+    shown(page, "Restarting ComfyUI")
+    assert requested(page)[-1] == ("POST", REBOOT)
+    assert page.errors == []
+
+
+def reconnect(page):
+    """ComfyUI is back: the page has its connection again."""
+    page.evaluate("async () => (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'))")
+
+
+def enabled(page):
+    """The message of the Manager that says the nodepack is enabled and offers to load the page again."""
+    box = page.locator("#cm-message-dialog")
+    box.get_by_role("heading", name="Nodepack enabled").wait_for(timeout=5000)
+    return box
+
+
+def test_when_comfyui_is_back_the_page_says_the_nodepack_is_enabled_and_offers_to_load_again(page):
+    ask(page, answers())
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page)
+
+    box = enabled(page)
+    assert kind_of(box) == "done"
+    assert paragraphs(box) == ["'Other Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."]
+    assert buttons(box) == [["Cancel", False], ["Reload", True]]
+    assert only_the_message_of_the_manager_is_on_the_page(page)
+    with page.expect_navigation():
+        box.get_by_role("button", name="Reload").click()
+    assert page.evaluate("window.requested === undefined")
+
+
+def test_a_restart_that_an_earlier_install_waits_for_is_asked_about_once(page):
+    ask(page, answers())
+    page.evaluate("""async (module) => {
+        window.app = {extensionManager: {dialog: {confirm: async () => { window.askedByComfyUI = true; return false; }}}};
+        (await import(module)).setNeedRestart(true);
+    }""", EXTENSION + "common.js")
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page)
+
+    enabled(page)
+    page.wait_for_timeout(300)
+    assert page.evaluate("window.askedByComfyUI") is None
+    assert page.errors == []
+
+
+def test_the_page_stays_when_the_user_does_not_load_it_again(page):
+    ask(page, answers())
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page)
+    enabled(page).get_by_role("button", name="Cancel").click()
+    reconnect(page)
+
+    page.wait_for_timeout(300)
+    assert page.locator("#cm-message-dialog").count() == 0
+    assert page.evaluate("window.requested !== undefined")
+    assert page.errors == []
+
+
+def test_a_reconnection_after_a_question_that_was_declined_shows_nothing(page):
+    ask(page, answers())
+    question(page).get_by_role("button", name="Cancel").click()
+    reconnect(page)
+
+    page.wait_for_timeout(300)
+    assert page.locator("#cm-message-dialog").count() == 0
+    assert page.errors == []
+
+
 def test_a_report_that_arrives_while_the_install_request_is_handled_is_not_missed(page):
     ask(page, answers(install={"result": "success", "during": True}))
     confirm(page)
@@ -206,6 +285,9 @@ def test_a_refused_restart_is_reported(page):
 
     shown(page, "The security level of the Manager does not allow this action.")
     assert requested(page)[-1] == ("POST", REBOOT)
+    reconnect(page)
+    page.wait_for_timeout(300)
+    assert page.locator("#cm-message-dialog h2").inner_text().strip() != "Nodepack enabled"
     assert page.errors == []
 
 
@@ -349,7 +431,8 @@ def test_a_long_sentence_of_the_asking_nodepack_is_read_whole_without_scrolling(
 @pytest.mark.parametrize("decline", [
     lambda box: box.get_by_role("button", name="Cancel").click(),
     lambda box: box.locator(".cm-ui-close").click(),
-], ids=["Cancel", "the x of the frame"])
+    lambda box: box.page.keyboard.press("Escape"),
+], ids=["Cancel", "the x of the frame", "Escape"])
 def test_nothing_is_requested_when_the_user_declines(page, decline):
     ask(page, answers())
     decline(question(page))

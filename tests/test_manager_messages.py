@@ -277,6 +277,7 @@ QUEUE_ENDS = """
     window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() =>
         api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', %s}})), 50);
 """
+ENABLED_BY_THE_QUEUE = QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL
 MODEL = {"name": "Model A", "type": "checkpoint", "base": "SD1.5", "save_path": "default", "filename": "a.safetensors",
          "url": "https://example.test/a.safetensors", "size": "1KB", "installed": "False", "description": "a model",
          "reference": "https://example.test/a"}
@@ -336,8 +337,11 @@ MESSAGES = [
             TRY_INSTALL, "error", "Nodepack not enabled", ("Other Pack", "The nodepack list could not be read: HTTP 500"),
             answers={"/customnode/getlist": {"status": 500}}),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), "the same, and the queue enables the nodepack",
-            QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL,
-            "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
+            ENABLED_BY_THE_QUEUE, "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
+            answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
+    Message("enabled-back", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), "the same, and ComfyUI is back",
+            ENABLED_BY_THE_QUEUE + "await until(() => shown.some((seen) => seen.title == 'Restarting ComfyUI')); api.dispatchEvent(new CustomEvent('reconnected'));",
+            "done", "Nodepack enabled", ("'Other Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload",
             answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All of the menu ends",
             UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
