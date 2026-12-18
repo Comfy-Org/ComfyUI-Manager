@@ -41,7 +41,7 @@ from ..common import manager_util
 from ..common import manager_security
 from ..common import git_utils
 from ..common import workflow_deps
-from ..common.git_compat import environment_with_credentials
+from ..common.git_compat import environment_with_credentials, fetch_into
 from ..common.git_utils import failure_reason
 from ..common import manager_downloader
 from ..common.node_package import InstalledNodePackage, InvalidInstallation, is_link
@@ -52,6 +52,45 @@ from ..common import context
 def print(*objects, sep=" ", end="\n", file=None, style=None):
     console = rich.get_console() if file is None else Console(file=file)
     console.print(*objects, sep=sep, end=end, style=style, highlight=style is None, markup=False, emoji=False, soft_wrap=True)
+
+
+class Git(git.Git):
+    def pull(self, *args, **kwargs):
+        with fetch_into(self.working_dir):
+            return self._call_process('pull', *args, **kwargs)
+
+    def submodule(self, *args, **kwargs):
+        with fetch_into(self.working_dir):
+            return self._call_process('submodule', *args, **kwargs)
+
+
+class Remote(git.Remote):
+    # Remote.fetch and Remote.pull start git as a process and read how it ended themselves, so they fail here and not in repo.git
+    def fetch(self, *args, **kwargs):
+        with fetch_into(self.repo.working_dir):
+            return super().fetch(*args, **kwargs)
+
+    def pull(self, *args, **kwargs):
+        with fetch_into(self.repo.working_dir):
+            return super().pull(*args, **kwargs)
+
+    @classmethod
+    def iter_items(cls, repo, *args, **kwargs):
+        for remote in super().iter_items(repo, *args, **kwargs):
+            yield cls(repo, remote.name)
+
+
+class Repo(git.Repo):
+    """The clone as the legacy code opens it: a fetch or a pull of a remote that `remote(name)` or `remotes` gives, a `git.pull` and a
+    `git.submodule` that fail leave no temporary pack."""
+    GitCommandWrapperType = Git
+
+    def remote(self, name='origin'):
+        return Remote(self, super().remote(name).name)
+
+    @property
+    def remotes(self):
+        return Remote.list_items(self)
 
 
 try:
@@ -1307,7 +1346,7 @@ class UnifiedManager:
                     return result.fail(f"Failed to clone repo: {git_utils.url_without_credentials(clone_url)}")
             else:
                 clone_progress = GitProgress()
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
+                repo = Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
                 repo.git.clear_cache()
                 repo.close()
 
@@ -1338,7 +1377,7 @@ class UnifiedManager:
             return result.fail(f'Not a git repository: {repo_path}')
 
         # version check
-        with git.Repo(repo_path) as repo:
+        with Repo(repo_path) as repo:
             if repo.head.is_detached:
                 if not switch_to_default_branch(repo):
                     return result.fail(f"Failed to switch to default branch: {repo_path}")
@@ -2216,7 +2255,7 @@ def git_repo_update_check_with(path):
         return __win_check_git_update(path)
     else:
         # Fetch the latest commits from the remote repository
-        repo = git.Repo(path)
+        repo = Repo(path)
 
         remote_name = get_remote_name(repo)
 
@@ -2354,7 +2393,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
                         return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
                 else:
                     clone_progress = GitProgress()
-                    repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=environment_with_credentials(credentials))
+                    repo = Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=environment_with_credentials(credentials))
                     try:
                         if commit_id != "":
                             repo.git.checkout(commit_id)
@@ -2407,7 +2446,7 @@ def git_pull(path):
     if platform.system() == "Windows":
         return __win_check_git_pull(path)
     else:
-        repo = git.Repo(path)
+        repo = Repo(path)
         untracked = set(repo.untracked_files)
 
         stashed = False
@@ -2650,7 +2689,7 @@ def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefi
 
 
 def update_to_stable_comfyui(repo_path):
-    repo = git.Repo(repo_path)
+    repo = Repo(repo_path)
     repo.remote(get_remote_name(repo)).fetch()
 
     versions, current_tag, latest_tag = get_comfyui_versions(repo)
@@ -2674,7 +2713,7 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
         raise ValueError('Not a git repository')
 
     # version check
-    repo = git.Repo(repo_path)
+    repo = Repo(repo_path)
 
     is_switched = False
     if repo.head.is_detached:
@@ -2848,7 +2887,7 @@ async def get_current_snapshot(custom_nodes_only = False):
     comfyui_commit_hash = None
     if not custom_nodes_only:
         if os.path.exists(os.path.join(repo_path, '.git')):
-            repo = git.Repo(repo_path)
+            repo = Repo(repo_path)
             comfyui_commit_hash = repo.head.commit.hexsha
         
     git_custom_nodes = {}
@@ -3661,7 +3700,7 @@ def get_comfyui_versions(repo):
 
 
 def switch_comfyui(tag):
-    repo = git.Repo(context.comfy_path)
+    repo = Repo(context.comfy_path)
 
     if tag == 'nightly':
         repo.git.checkout('master')
@@ -3704,7 +3743,7 @@ def repo_switch_commit(repo_path, commit_hash):
         return False
 
     try:
-        repo = git.Repo(repo_path)
+        repo = Repo(repo_path)
         if repo.head.commit.hexsha != commit_hash:
             repo.git.checkout(commit_hash)
             repo.git.submodule('update', '--init', '--recursive')

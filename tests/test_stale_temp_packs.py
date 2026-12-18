@@ -2,8 +2,10 @@
 the clone or the next start when the process of the fetch ended.
 """
 import ast
+import contextlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -12,11 +14,15 @@ import time
 import types
 from pathlib import Path
 
+import git as gitpython
 import pytest
 
+from _install_flags_testutil import import_reader
+import test_legacy_failure_answers as legacy_server
 from test_git_compat import COMPAT_DIR, _run_snippet
 
 PRESTARTUP = Path(COMPAT_DIR).parent / 'prestartup_script.py'
+LEGACY = Path(COMPAT_DIR).parent / 'legacy'
 HOURS = 3600
 
 FETCH_THAT_DIES = """
@@ -99,6 +105,29 @@ FETCHES_OF_GITPYTHON = [
     "repo.fetch_remote_by_index(0)",
     "repo.pull_remote_by_index(0)",
     "repo.pull_ff_only()",
+]
+
+FETCHES_OF_THE_LEGACY_CORE = [
+    pytest.param(lambda repo: repo.remote('origin').fetch()[0].commit.hexsha, id="repo.remote('origin').fetch()"),
+    pytest.param(lambda repo: repo.remote('origin').pull()[0].commit.hexsha, id="repo.remote('origin').pull()"),
+    pytest.param(lambda repo: repo.remotes['origin'].pull()[0].commit.hexsha, id="repo.remotes['origin'].pull()"),
+    pytest.param(lambda repo: repo.git.pull('--ff-only'), id="repo.git.pull('--ff-only')"),
+]
+
+RUNS_GIT_IN_ANOTHER_PROCESS_ON_WINDOWS = pytest.mark.skipif(platform.system() == 'Windows', reason='on Windows the legacy core runs this git in another process, git_helper.py')
+
+UPDATES_OF_THE_LEGACY_CORE = [
+    pytest.param(lambda core, path: core.git_repo_update_check_with(str(path)), id='git_repo_update_check_with', marks=RUNS_GIT_IN_ANOTHER_PROCESS_ON_WINDOWS),
+    pytest.param(lambda core, path: core.update_path(str(path)), id='update_path'),
+    pytest.param(lambda core, path: core.update_to_stable_comfyui(str(path)), id='update_to_stable_comfyui'),
+    pytest.param(lambda core, path: core.git_pull(str(path)), id='git_pull', marks=RUNS_GIT_IN_ANOTHER_PROCESS_ON_WINDOWS),
+    pytest.param(lambda core, path: core.unified_manager.repo_update(str(path)), id='UnifiedManager.repo_update'),
+    pytest.param(lambda core, path: core.switch_comfyui('nightly'), id="switch_comfyui('nightly')"),
+]
+
+UPDATES_OF_SUBMODULES_OF_THE_LEGACY_CORE = [
+    pytest.param(lambda core, path, commit: core.git_pull(str(path)), id='git_pull', marks=RUNS_GIT_IN_ANOTHER_PROCESS_ON_WINDOWS),
+    pytest.param(lambda core, path, commit: core.repo_switch_commit(str(path), commit), id='repo_switch_commit'),
 ]
 
 FETCH_THAT_FAILS = """
@@ -320,13 +349,26 @@ def test_a_fetch_of_the_manager_that_fails_leaves_no_pack(clone_whose_origin_sto
     assert git(clone_path, 'rev-parse', 'origin/master') == head_of_origin
 
 
-def test_an_update_of_the_submodules_that_fails_leaves_no_pack(clone_with_a_submodule, origin_that_stops, monkeypatch):
+@pytest.fixture
+def clone_whose_submodule_origin_stops(clone_with_a_submodule, origin_that_stops, monkeypatch):
+    """The clone with a submodule, whose update fetches a commit for it and fails in the middle of the pack, and a function that lets it
+    succeed again and tells that commit."""
     outer, head_of_origin = clone_with_a_submodule
     inner_at_a_commit_it_has_yet_to_fetch = f'160000,{head_of_origin},inner'
     git(outer, 'update-index', '--cacheinfo', inner_at_a_commit_it_has_yet_to_fetch)
     git(outer / 'inner', 'config', 'remote.origin.uploadpack', origin_that_stops)
     for name, value in (('COUNT', '1'), ('KEY_0', 'protocol.file.allow'), ('VALUE_0', 'always')):  # git fetches a submodule from a folder only when it is told so
         monkeypatch.setenv(f'GIT_CONFIG_{name}', value)
+
+    def answer_again():
+        git(outer / 'inner', 'config', '--unset', 'remote.origin.uploadpack')
+        return head_of_origin
+
+    return outer, answer_again
+
+
+def test_an_update_of_the_submodules_that_fails_leaves_no_pack(clone_whose_submodule_origin_stops):
+    outer, _ = clone_whose_submodule_origin_stops
 
     result = _run_snippet(FETCH_THAT_FAILS.format(fetch='repo.submodule_update()'), str(outer), use_pygit2=False)
 
@@ -381,6 +423,129 @@ def test_a_fetch_that_succeeds_leaves_the_pack_of_a_fetch_that_began_meanwhile(c
 
     assert git(clone_path, 'rev-parse', 'origin/master') == head_of_origin
     assert [name[:10] for name in temp_packs(clone_path)] == ['pack_git2_']
+
+
+@pytest.fixture
+def legacy_core():
+    """The legacy core of this tree, not a copy installed in site-packages."""
+    core = import_reader('legacy')
+    assert Path(core.__file__).is_relative_to(LEGACY), core.__file__
+    return core
+
+
+@pytest.mark.parametrize('fetch', FETCHES_OF_THE_LEGACY_CORE)
+def test_a_fetch_of_a_clone_the_legacy_core_opened_that_fails_leaves_no_pack(clone_whose_origin_stops, legacy_core, fetch):
+    clone_path, answer_again = clone_whose_origin_stops
+
+    with legacy_core.Repo(clone_path) as repo, pytest.raises(gitpython.GitCommandError):
+        fetch(repo)
+
+    assert temp_packs(clone_path) == []
+    assert 'garbage: 0' in git(clone_path, 'count-objects', '-v')
+    head_of_origin = answer_again()
+    git(clone_path, 'fetch', 'origin')
+    assert git(clone_path, 'rev-parse', 'origin/master') == head_of_origin
+
+
+@pytest.mark.parametrize('fetch', FETCHES_OF_THE_LEGACY_CORE)
+def test_a_fetch_of_a_clone_the_legacy_core_opened_that_succeeds_brings_the_new_commit_and_tells_it(clone, legacy_core, fetch):
+    clone_path, head_of_origin = clone
+
+    with legacy_core.Repo(clone_path) as repo:
+        told = fetch(repo)
+
+    assert git(clone_path, 'rev-parse', 'origin/master') == head_of_origin
+    assert head_of_origin[:7] in told
+
+
+def test_an_update_of_the_submodules_of_a_clone_the_legacy_core_opened_that_fails_leaves_no_pack(clone_whose_submodule_origin_stops, legacy_core):
+    outer, answer_again = clone_whose_submodule_origin_stops
+
+    with legacy_core.Repo(outer) as repo, pytest.raises(gitpython.GitCommandError):
+        repo.git.submodule('update', '--init', '--recursive')
+
+    assert temp_packs(outer) == []
+    assert 'garbage: 0' in git(outer / 'inner', 'count-objects', '-v')
+    head_of_origin = answer_again()
+    with legacy_core.Repo(outer) as repo:
+        assert head_of_origin in repo.git.submodule('update', '--init', '--recursive')
+    assert git(outer / 'inner', 'rev-parse', 'HEAD') == head_of_origin
+
+
+@pytest.mark.parametrize('update', UPDATES_OF_THE_LEGACY_CORE)
+def test_an_update_by_the_legacy_core_whose_fetch_fails_leaves_no_pack(clone_whose_origin_stops, legacy_core, update, monkeypatch):
+    clone_path, _ = clone_whose_origin_stops
+    monkeypatch.setattr(legacy_core.context, 'comfy_path', str(clone_path))
+
+    with contextlib.suppress(gitpython.GitCommandError):
+        update(legacy_core, clone_path)
+
+    assert temp_packs(clone_path) == []
+
+
+def test_the_version_list_of_the_legacy_server_whose_fetch_fails_leaves_no_pack(clone_whose_origin_stops, legacy_core, caplog):
+    clone_path, _ = clone_whose_origin_stops
+    handlers, _ = legacy_server.server(comfy_path=str(clone_path), Repo=legacy_core.Repo, get_remote_name=legacy_core.get_remote_name,
+                                       failure_reason=legacy_core.failure_reason, get_comfyui_versions=legacy_core.get_comfyui_versions)
+
+    status, _ = legacy_server.answer(handlers['comfyui_versions'], legacy_server.request())
+
+    assert status == 200
+    assert 'Failed to fetch ComfyUI' in caplog.text
+    assert temp_packs(clone_path) == []
+
+
+@pytest.fixture
+def clone_whose_pull_moves_its_submodule(clone_whose_submodule_origin_stops, tmp_path):
+    """The clone with a submodule, one commit behind its own origin; that commit moves the submodule to a commit whose fetch fails
+    in the middle of the pack. Its path, and that commit."""
+    outer, _ = clone_whose_submodule_origin_stops
+    git(outer, 'commit', '-m', 'inner at a commit it has yet to fetch')
+    git(tmp_path, 'clone', '--bare', str(outer), 'outer.git')
+    git(outer, 'remote', 'set-url', 'origin', str(tmp_path / 'outer.git'))
+    git(outer, 'fetch', '--no-recurse-submodules', 'origin')
+    moves_the_submodule = git(outer, 'rev-parse', 'HEAD')
+    git(outer, 'reset', '--hard', 'HEAD~1')
+    return outer, moves_the_submodule
+
+
+@pytest.mark.parametrize('update', UPDATES_OF_SUBMODULES_OF_THE_LEGACY_CORE)
+def test_an_update_by_the_legacy_core_whose_update_of_the_submodules_fails_leaves_no_pack(clone_whose_pull_moves_its_submodule, legacy_core, update):
+    outer, moves_the_submodule = clone_whose_pull_moves_its_submodule
+
+    with contextlib.suppress(gitpython.GitCommandError):
+        update(legacy_core, outer, moves_the_submodule)
+
+    assert temp_packs(outer) == []
+
+
+def test_a_pull_of_the_legacy_core_that_succeeds_removes_the_pack_of_a_fetch_that_is_over(clone, left_by, legacy_core, monkeypatch):
+    clone_path, head_of_origin = clone
+    left_by(clone_path, age=2 * HOURS)
+    monkeypatch.setattr(legacy_core.context, 'comfy_path', str(clone_path))
+
+    legacy_core.switch_comfyui('nightly')
+
+    assert git(clone_path, 'rev-parse', 'HEAD') == head_of_origin
+    assert temp_packs(clone_path) == []
+
+
+def test_a_pull_of_the_legacy_core_that_succeeds_leaves_a_pack_another_fetch_may_still_be_writing(clone, left_by, legacy_core, monkeypatch):
+    clone_path, head_of_origin = clone
+    being_written = left_by(clone_path, age=60)
+    monkeypatch.setattr(legacy_core.context, 'comfy_path', str(clone_path))
+
+    legacy_core.switch_comfyui('nightly')
+
+    assert git(clone_path, 'rev-parse', 'HEAD') == head_of_origin
+    assert temp_packs(clone_path) == [being_written.name]
+
+
+def test_the_legacy_code_opens_every_clone_with_the_class_of_the_legacy_core():
+    opened_otherwise = [f'{path.name}:{node.lineno}' for path in sorted(LEGACY.glob('*.py')) for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+                        if isinstance(node, ast.Call) and ast.unparse(node.func).split('.')[:2] == ['git', 'Repo']]
+
+    assert opened_otherwise == []
 
 
 @pytest.fixture

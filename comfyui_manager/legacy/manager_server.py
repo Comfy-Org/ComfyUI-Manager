@@ -219,7 +219,7 @@ def print_comfyui_version():
 
     is_detached = False
     try:
-        repo = git.Repo(os.path.dirname(folder_paths.__file__))
+        repo = core.Repo(os.path.dirname(folder_paths.__file__))
         core.comfy_ui_revision = len(list(repo.iter_commits('HEAD')))
 
         comfy_ui_hash = repo.head.commit.hexsha
@@ -1771,7 +1771,7 @@ def _update_comfyui():
 @routes.get("/v2/comfyui_manager/comfyui_versions")
 async def comfyui_versions(request):
     try:
-        repo = git.Repo(context.comfy_path)
+        repo = core.Repo(context.comfy_path)
         try:
             repo.remote(core.get_remote_name(repo)).fetch()
         except (ValueError, git.GitCommandError) as e:

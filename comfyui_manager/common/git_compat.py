@@ -12,6 +12,7 @@ Exports:
     get_comfyui_tag(repo_path) — get describe --tags output
     setup_git_environment(git_exe) — configure git executable path
     remove_stale_temp_packs(paths) — remove the temporary packs that fetches left in the clones
+    fetch_into(path)    — around a fetch or a pull into a clone: when it fails, its temporary pack does not stay
 """
 
 import contextlib
@@ -511,7 +512,7 @@ def remove_stale_temp_packs(paths):
 
 
 @contextlib.contextmanager
-def _fetch_into(path):
+def fetch_into(path):
     """Around a fetch or a pull into the clone at the path: when it fails, the temporary pack it wrote does not stay."""
     before = _temp_packs(path)
     _remove_temp_packs(before, written_before=time.time() - _STALE_TEMP_PACK_SECONDS)
@@ -577,7 +578,7 @@ class _GitPythonRepo(GitRepo):
     def _remote(self, r):
         def into_the_clone(run):
             def run_inside_fetch_into(*args, **kwargs):
-                with _fetch_into(self._repo.working_dir):
+                with fetch_into(self._repo.working_dir):
                     return run(*args, **kwargs)
 
             return run_inside_fetch_into
@@ -647,7 +648,7 @@ class _GitPythonRepo(GitRepo):
         return set(self._repo.git.ls_tree('-r', '--name-only', '-z', ref, with_exceptions=False).split('\0'))
 
     def pull_ff_only(self):
-        with _fetch_into(self._repo.working_dir):
+        with fetch_into(self._repo.working_dir):
             self._repo.git.pull('--ff-only')
 
     def reset_hard(self, ref):
@@ -667,7 +668,7 @@ class _GitPythonRepo(GitRepo):
         self._repo.git.checkout('-b', branch_name, start_point)
 
     def submodule_update(self, init=True):
-        with _fetch_into(self._repo.working_dir):
+        with fetch_into(self._repo.working_dir):
             self._repo.git.submodule('update', *(['--init'] if init else []), '--recursive')
 
     def clear_cache(self):
@@ -733,7 +734,7 @@ class _Pygit2Repo(GitRepo):
         untouched (no on-disk rewrite).
         """
         https_url = _to_https_url(remote.url)
-        with _fetch_into(self._working_dir):
+        with fetch_into(self._working_dir):
             if https_url != remote.url:
                 anon = self._repo.remotes.create_anonymous(https_url)
                 anon.fetch(
