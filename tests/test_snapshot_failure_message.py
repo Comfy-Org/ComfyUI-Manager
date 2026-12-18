@@ -49,6 +49,7 @@ def run(action, status, body="", content_type=None, status_text="", fails=False)
         }};
         const show_message = (message) => calls.push(message);
         const handle403Response = async () => calls.push('refused');
+        const askAfterRestart = () => calls.push('a change waits for a restart');
         const SnapshotManager = {instance: {
             invalidateControl: async () => calls.push('list refreshed'),
             updateMessage: (text, button) => calls.push(button ? 'restart asked' : 'message line: ' + text),
@@ -105,7 +106,7 @@ def test_request_refused_by_the_security_level_asks_for_no_restart(action):
 
 
 def test_accepted_restore_asks_for_a_restart():
-    assert run("Restore", 200, status_text="OK") == ["list refreshed", "restart asked"]
+    assert run("Restore", 200, status_text="OK") == ["a change waits for a restart", "list refreshed", "restart asked"]
 
 
 def test_accepted_removal_asks_for_none():
