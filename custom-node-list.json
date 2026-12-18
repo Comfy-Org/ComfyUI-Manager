@@ -63246,7 +63246,7 @@
                 "https://github.com/DenisKochetov/ComfyUI-FLiTo"
             ],
             "install_type": "git-clone",
-            "description": "Fast one-step image-to-3D with Apple FLiTo, interactive Gaussian splat preview, and a workflow for colored mesh and GLB export. NVIDIA CUDA. Model licensed for non-commercial research."
+            "description": "Fast one-step image-to-3D with Apple FLiTo, interactive Gaussian splat preview, and a workflow for colored mesh and GLB export. Requires an NVIDIA CUDA GPU with BF16 support. Model licensed for non-commercial research."
         }
     ]
 }
