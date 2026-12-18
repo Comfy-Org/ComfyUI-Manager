@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
+from test_reload_after_restart import HOLD_THE_NEXT_READ
 from test_update_all_result import STAND_INS
 
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js"))
@@ -53,7 +54,8 @@ SCRIPTS = {
     # `during` the install request, as for a pack from the registry, or after the queue is started.
     # As the server does, the queue reports once more when it is started with nothing in it. A
     # report of an earlier run arrives before the pack is queued. With `silent`, no report of the
-    # started queue reaches the page.
+    # started queue reaches the page. A ComfyUI that was told to restart answers nothing more until
+    # `reconnect` brings it back.
     "api.js": """
         class Api extends EventTarget {
             report(detail) {
@@ -65,9 +67,10 @@ SCRIPTS = {
                 const answer = window.answers[route] ?? {};
                 const body = options?.body ? JSON.parse(options.body) : null;
                 window.requested.push({path, method: options?.method ?? 'GET', body});
-                if(answer.fails) {
+                if(answer.fails || window.restarting) {
                     throw new TypeError('Failed to fetch');
                 }
+                window.restarting = route == '/manager/reboot' && answer.status === undefined;
                 const nothing = () => this.report({status: 'done', nodepack_result: {}, model_result: {}});
                 if(route == '/manager/queue/reset') {
                     nothing();
@@ -201,6 +204,7 @@ def test_the_question_is_answered_from_the_keyboard(page):
 
 def reconnect(page, restarted=True):
     page.evaluate("""async (restarted) => {
+        window.restarting = false;
         if(restarted) {
             window.answers['%s'] = {text: window.answers['%s'].text.replace(/.$/, (digit) => Number(digit) + 1)};
         }
@@ -332,6 +336,23 @@ def test_the_restart_is_told_when_the_start_could_not_be_read_as_the_page_was_lo
     shown(page, "Restarting ComfyUI")
     reconnect(page, restarted="fails" in at_first)
 
+    enabled(page)
+    assert page.errors == []
+
+
+def test_the_restart_is_requested_when_the_start_that_was_not_read_has_answered(page):
+    ask(page, {**answers(), BOOT: {"fails": True}})
+    question(page)
+    page.evaluate("([route, start]) => { window.answers[route] = {text: start}; }", [BOOT, FIRST_START])
+    page.evaluate(HOLD_THE_NEXT_READ, BOOT)
+    confirm(page)
+
+    page.wait_for_function("window.release !== undefined")
+    page.wait_for_timeout(300)
+    assert ("POST", REBOOT) not in requested(page)
+    page.evaluate("window.release()")
+    shown(page, "Restarting ComfyUI")
+    reconnect(page)
     enabled(page)
     assert page.errors == []
 
