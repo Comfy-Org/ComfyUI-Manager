@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "shiguanggougouo",
+            "title": "Time CharStudio",
+            "id": "time-charstudio",
+            "reference": "https://github.com/shiguanggougouo/Time-CharStudio",
+            "files": [
+                "https://github.com/shiguanggougouo/Time-CharStudio"
+            ],
+            "install_type": "git-clone",
+            "description": "A local-first ComfyUI reference workbench with six asset lanes (person, costume, pose, hair, scene, other), crop editing, per-lane random selection, saved presets, multi-view browsing, and six image outputs."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
