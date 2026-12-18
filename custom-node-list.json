@@ -63204,6 +63204,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "66code-cc",
+            "title": "ComfyUI OpenAI Image Relay",
+            "id": "comfyui-openai-image-relay",
+            "reference": "https://github.com/66code-cc/ComfyUI-OpenAI-Image-Relay",
+            "files": [
+                "https://github.com/66code-cc/ComfyUI-OpenAI-Image-Relay"
+            ],
+            "install_type": "git-clone",
+            "description": "Universal ComfyUI custom nodes for OpenAI-compatible /v1/images/generations & /v1/images/edits gateways (GPT Image 2.6, Nano Banana 3, Seedream 5.5) with mask inpainting, batch tensors, and env-var API key safety."
         }
     ]
 }
