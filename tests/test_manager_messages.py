@@ -424,6 +424,12 @@ def ask_for(packs, remaining=None):
     return drive
 
 
+def back_after_the_restart(page):
+    ask_for(OFF_PACK, remaining=1)(page)
+    page.wait_for_function("shown.some((seen) => seen.title == 'Restarting ComfyUI')")
+    page.evaluate("async () => (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'))")
+
+
 def custom_nodes_manager_with(page, *packs):
     answer(page, "/v2/customnode/getlist", {"channel": "default", "node_packs": {**PACKS, **{p["id"]: p for p in packs}}})
     answer(page, "/v2/customnode/getmappings", {})
@@ -517,6 +523,9 @@ MESSAGES = [
             ("'Off Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.", "Restart ComfyUI when they are done.")),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), f"{ENABLE}; the restart is sent",
             ask_for(OFF_PACK, remaining=1), "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",)),
+    Message("enabled-back", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), f"{ENABLE}; ComfyUI is back after the restart",
+            back_after_the_restart, "done", "Nodepack enabled",
+            ("'Off Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload"),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All, when the queue ends",
             update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages, refused by its own setting",
