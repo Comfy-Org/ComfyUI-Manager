@@ -116,7 +116,8 @@ async function tryInstallCustomNode(event) {
 
 		// The nodepack is enabled and waits for a restart, whoever restarts ComfyUI. That restart is also the one
 		// that an earlier install or update waits for: the page is asked once, with this message.
-		askAfterRestart(async () => {
+		// The restart is requested after the start was read: ComfyUI answers nothing once it restarts.
+		await askAfterRestart(async () => {
 			if(await show_message({ kind: "done", title: "Nodepack enabled", text: `'${title}' is enabled, and ComfyUI is back.`, hint: "Reload this page to load what it adds to the page.", confirm: "Reload" })) {
 				window.location.reload();
 			}

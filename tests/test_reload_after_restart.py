@@ -260,7 +260,7 @@ def test_a_restore_whose_list_cannot_be_read_again_is_asked_about(page):
     assert asked(page) == 1
 
 
-HOLD_THE_FIRST_READ = """async (route) => {
+HOLD_THE_NEXT_READ = """async (route) => {
     const { api } = await import('/scripts/api.js');
     const answer = api.fetchApi.bind(api);
     api.fetchApi = (path, options) => {
@@ -274,10 +274,26 @@ HOLD_THE_FIRST_READ = """async (route) => {
 
 
 def test_a_connection_that_comes_back_before_the_start_was_first_read_waits_for_it(page):
-    page.evaluate(HOLD_THE_FIRST_READ, BOOT)
+    page.evaluate(HOLD_THE_NEXT_READ, BOOT)
     run(page, GIT_URL_FLOW)
 
     reconnect(page, restarted=True)
     assert asked(page) == 0
     page.evaluate("window.release()")
     assert asked(page) == 1
+
+
+@pytest.mark.parametrize("earlier", [0, 1], ids=["nothing waited before", "an earlier change waited"])
+def test_a_change_made_while_the_start_is_read_after_a_restart_waits_for_the_next_restart(page, earlier):
+    load(page)
+    if earlier:
+        go(page, GIT_URL_FLOW)
+        page.locator("#cm-message-dialog .cm-message-footer").get_by_role("button", name="Close", exact=True).click()
+
+    page.evaluate(HOLD_THE_NEXT_READ, BOOT)
+    reconnect(page, restarted=True)
+    go(page, GIT_URL_FLOW)
+    page.evaluate("window.release()")
+    assert asked(page) == earlier
+    reconnect(page, restarted=True)
+    assert asked(page) == earlier + 1
