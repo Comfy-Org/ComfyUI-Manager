@@ -6,7 +6,7 @@ import { buildGuiFrameCustomHeader,  createSettingsCombo } from "./comfyui-gui-b
 import {
 	manager_instance, rebootAPI, install_via_git_url,
 	fetchData, md5, icons, show_message, show_no_connection, NO_CONNECTION, customConfirm, customAlert, customPrompt,
-	sanitizeHTML, infoToast, showTerminal, setNeedRestart,
+	sanitizeHTML, infoToast, showTerminal, askAfterRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
 	showPopover, hidePopover, generateUUID, sanitizeUrl, leven, getDialogTheme, textOfHTML, failureReason, outcomeKind, refusedMessage
 } from  "./common.js";
@@ -2431,7 +2431,7 @@ export class CustomNodesManager {
 
 	showRestart() {
 		this.element.querySelector(".cn-manager-restart").style.display = "block";
-		setNeedRestart(true);
+		askAfterRestart();
 	}
 
 	showStop() {

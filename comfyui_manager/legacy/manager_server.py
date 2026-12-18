@@ -8,6 +8,7 @@ import nodes
 import os
 import sys
 import threading
+import uuid
 import re
 import shutil
 import git
@@ -2023,6 +2024,14 @@ async def get_notice(request):
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         logging.warning(f"[ComfyUI-Manager] Unable to retrieve Notice: {type(e).__name__}: {e}")
         return web.Response(text="Unable to retrieve Notice", status=200)
+
+
+boot_id = uuid.uuid4().hex
+
+
+@routes.get("/v2/manager/boot_id")
+async def get_boot_id(request):
+    return web.Response(text=boot_id, status=200)
 
 
 # legacy /manager/notice

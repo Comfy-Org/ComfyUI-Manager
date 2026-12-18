@@ -123,6 +123,22 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The page of the legacy UI asks to be loaded again after a restart of
+  ComfyUI, and only then. A change that a restart applies, such as an install
+  or an update, is shown by the page only after the page is loaded again, so
+  the Manager asks for that when ComfyUI is back. It took every connection
+  that came back for a restart. After the computer slept, or a proxy dropped
+  the connection, it asked although ComfyUI had not restarted, and then did
+  not ask after the restart that followed. The page now asks only after a
+  restart. It tells one by the new route `/v2/manager/boot_id` of the legacy
+  UI's server, which answers with another value at every start of ComfyUI.
+  **Install via Git URL**, **Install PIP packages** and the restore of a
+  snapshot ask for a restart as well, and the page did not ask to be loaded
+  again after it. It asks now. The message **Nodepack enabled**, which follows
+  **Enable and restart** of a nodepack that another one asked for, waits for
+  the restart in the same way. It also comes when ComfyUI did not restart
+  then, because the restart was refused or other tasks were running, and is
+  restarted later.
 - Temporary pack files that a fetch left behind no longer pile up. A fetch
   writes the pack it receives to a temporary file in `.git/objects/pack` and
   renames it at the end: `tmp_pack_<random>` with git, `pack_git2_<hex>` with
