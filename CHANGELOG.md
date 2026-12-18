@@ -123,6 +123,23 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- Temporary pack files that a fetch left behind no longer pile up. A fetch
+  writes the pack it receives to a temporary file in `.git/objects/pack` and
+  renames it at the end: `tmp_pack_<random>` with git, `pack_git2_<hex>` with
+  the pygit2 backend (`CM_USE_PYGIT2=1`, which Comfy Desktop sets). git left
+  its file when the fetch failed in the middle of the pack, and both left it
+  when ComfyUI was closed or stopped during the fetch. `git gc` removes
+  git's after two weeks and never those of pygit2. When a fetch, a pull or an
+  update of the submodules fails, the Manager now removes the file that came
+  during it, unless something still writes to that file two seconds later,
+  as another fetch that began meanwhile does. The next fetch of a clone
+  removes what earlier fetches left in it and in its submodules, and a start
+  removes it from ComfyUI and from every nodepack in the background, so it
+  does not wait for that, and says in the log how many files it removed and
+  how large they were. Such an older file is removed when nothing wrote to it
+  for an hour, which is taken for the sign that its fetch is over; a fetch
+  that writes stays untouched.
+
 - A nodepack can ask for another nodepack from its nodes and its routes, on
   both servers. A nodepack asks for another nodepack it needs through the API
   `cm.try-install-custom-node`, and the page then asks the user to enable it.
