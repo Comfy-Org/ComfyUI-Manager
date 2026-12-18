@@ -62998,6 +62998,17 @@
             "description": "Private profiles with their own input and output folders. Files of password-protected profiles are encrypted (AES-256-GCM) while the profile is locked, with a lock screen, automatic locking and crash recovery."
         },
         {
+            "author": "LatrixLabs",
+            "title": "ComfyUI-ObsSplat",
+            "id": "comfyui-obssplat",
+            "reference": "https://github.com/latrixlabs/ComfyUI-ObsSplat",
+            "files": [
+                "https://github.com/latrixlabs/ComfyUI-ObsSplat"
+            ],
+            "install_type": "git-clone",
+            "description": "Continuous space-time video super-resolution nodes for ObsSplat (20.21M params): simultaneous 2x/4x/6x/8x upscaling and 1x-8x frame interpolation, VRAM-aware auto-tiling, ROI zoom, LoRA adapters, and Linux/Windows support."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63215,17 +63226,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "LatrixLabs",
-            "title": "ComfyUI-ObsSplat",
-            "id": "comfyui-obssplat",
-            "reference": "https://github.com/latrixlabs/ComfyUI-ObsSplat",
-            "files": [
-                "https://github.com/latrixlabs/ComfyUI-ObsSplat"
-            ],
-            "install_type": "git-clone",
-            "description": "Continuous space-time video super-resolution nodes for ObsSplat (20.21M params): simultaneous 2x/4x/6x/8x upscaling and 1x-8x frame interpolation, VRAM-aware auto-tiling, ROI zoom, LoRA adapters, and Linux/Windows support."
         }
     ]
 }
