@@ -28,6 +28,9 @@ GETLIST = "/v2/customnode/getlist"
 STATUS = "/v2/manager/queue/status"
 BATCH = "/v2/manager/queue/batch"
 REBOOT = "/v2/manager/reboot"
+BOOT = "/v2/manager/boot_id"
+FIRST_START = "0" * 31 + "1"
+LOAD = [("GET", BOOT)]
 # the requests that enable the pack
 ENABLE = [("GET", GETLIST), ("GET", STATUS), ("POST", BATCH)]
 
@@ -82,7 +85,7 @@ SCRIPTS = {
                     };
                     if(answer.before) report(); else setTimeout(report, 50);
                 }
-                return {status: answer.status ?? 200, statusText: '', headers: new Headers(answer.json === undefined ? {} : {'Content-Type': 'application/json'}), json: async () => answer.json, text: async () => ''};
+                return {status: answer.status ?? 200, statusText: '', headers: new Headers(answer.json === undefined ? {} : {'Content-Type': 'application/json'}), json: async () => answer.json, text: async () => answer.text ?? ''};
             }
         }
         export const api = new Api();
@@ -128,6 +131,7 @@ def answers(batch=ENABLED, reboot=None, packs=PACKS, getlist=None, status=None):
         STATUS: {"json": {"is_processing": False}} if status is None else status,
         BATCH: batch,
         REBOOT: {} if reboot is None else reboot,
+        BOOT: {"text": FIRST_START},
     }
 
 
@@ -183,9 +187,9 @@ def test_the_pack_is_enabled_through_the_queue_and_then_comfyui_restarts(page):
     confirm(page)
 
     shown(page, "Restarting ComfyUI")
-    assert requested(page) == ENABLE + [("POST", REBOOT)]
-    assert page.evaluate("window.requested[0].path") == GETLIST + "?mode=cache&skip_update=true"
-    batch = page.evaluate("window.requested[2].body")
+    assert requested(page) == LOAD + ENABLE + [("POST", REBOOT)]
+    assert page.evaluate("window.requested[1].path") == GETLIST + "?mode=cache&skip_update=true"
+    batch = page.evaluate("window.requested[3].body")
     # what the Enable button of the Custom Nodes Manager sends for this row
     assert batch["install"] == [{**PACKS["other-pack"], "channel": "default", "mode": "cache",
                                  "ui_id": UI_ID, "skip_post_install": True}]
@@ -204,9 +208,13 @@ def test_the_question_is_answered_from_the_keyboard(page):
     assert page.errors == []
 
 
-def reconnect(page):
-    """ComfyUI is back: the page has its connection again."""
-    page.evaluate("async () => (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'))")
+def reconnect(page, restarted=True):
+    page.evaluate("""async (restarted) => {
+        if(restarted) {
+            window.answers['%s'] = {text: window.answers['%s'].text.replace(/.$/, (digit) => Number(digit) + 1)};
+        }
+        (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'));
+    }""" % (BOOT, BOOT), restarted)
 
 
 def enabled(page):
@@ -232,11 +240,24 @@ def test_when_comfyui_is_back_the_page_says_the_nodepack_is_enabled_and_offers_t
     assert page.evaluate("window.requested === undefined")
 
 
+def test_a_connection_that_only_came_back_leaves_the_restart_announced(page):
+    ask(page, answers())
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page, restarted=False)
+
+    page.wait_for_timeout(300)
+    assert page.locator("#cm-message-dialog h2").inner_text().strip() == "Restarting ComfyUI"
+    reconnect(page)
+    enabled(page)
+    assert page.errors == []
+
+
 def test_a_restart_that_an_earlier_install_waits_for_is_asked_about_once(page):
     ask(page, answers())
     page.evaluate("""async (module) => {
         window.app = {extensionManager: {dialog: {confirm: async () => { window.askedByComfyUI = true; return false; }}}};
-        (await import(module)).setNeedRestart(true);
+        (await import(module)).askAfterRestart();
     }""", EXTENSION + "common.js")
     confirm(page)
     shown(page, "Restarting ComfyUI")
@@ -294,9 +315,33 @@ def test_a_refused_restart_is_reported(page):
 
     shown(page, "The security level of the Manager does not allow this action.")
     assert requested(page)[-1] == ("POST", REBOOT)
-    reconnect(page)
+    reconnect(page, restarted=False)
     page.wait_for_timeout(300)
     assert page.locator(MESSAGE + " h2").inner_text().strip() != "Nodepack enabled"
+    assert page.errors == []
+
+
+def test_a_nodepack_whose_restart_was_refused_is_reported_once_comfyui_restarts(page):
+    ask(page, answers(reboot={"status": 403, "json": {"reason": "security_level"}}))
+    confirm(page)
+    shown(page, "The security level of the Manager does not allow this action.")
+    reconnect(page)
+
+    enabled(page)
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("at_first", [{"fails": True}, {"status": 404, "text": "404: Not Found"}],
+                         ids=["no answer", "a Manager from before the route"])
+def test_the_restart_is_told_when_the_start_could_not_be_read_as_the_page_was_loaded(page, at_first):
+    ask(page, {**answers(), BOOT: at_first})
+    question(page)
+    page.evaluate("([route, start]) => { window.answers[route] = {text: start}; }", [BOOT, FIRST_START])
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page, restarted="fails" in at_first)
+
+    enabled(page)
     assert page.errors == []
 
 
@@ -314,7 +359,7 @@ def test_comfyui_does_not_restart_when_the_pack_was_not_enabled(page, batch, rea
     shown(page, "Nodepack not enabled")
     shown(page, reason)
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE
+    assert requested(page) == LOAD + ENABLE
     assert page.errors == []
 
 
@@ -327,7 +372,7 @@ def test_a_queue_that_finishes_without_the_pack_ends_the_wait(page, batch):
     shown(page, "Nodepack not enabled")
     shown(page, "The queue finished without this nodepack. Check the nodepack in the Custom Nodes Manager.")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE
+    assert requested(page) == LOAD + ENABLE
     assert page.errors == []
 
 
@@ -346,11 +391,11 @@ def test_the_wait_ends_when_no_report_reaches_the_page(page):
     # the batch is run at some later time, as when another tab wakes the queue
     page.evaluate("""async (ui_id) => {
         const { api } = await import('/scripts/api.js');
-        api.report({status: 'batch-done', batch_id: window.requested[2].body.batch_id, remaining_batch_count: 1,
+        api.report({status: 'batch-done', batch_id: window.requested[3].body.batch_id, remaining_batch_count: 1,
                     nodepack_result: {[ui_id]: 'success'}});
     }""", UI_ID)
     page.clock.fast_forward(1000)
-    assert requested(page) == ENABLE
+    assert requested(page) == LOAD + ENABLE
     assert page.errors == []
 
 
@@ -361,7 +406,7 @@ def test_a_queue_that_is_running_is_left_alone(page):
     shown(page, "Nodepack not enabled")
     shown(page, "Other tasks are running. Try again when they are done.")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE[:2]
+    assert requested(page) == LOAD + ENABLE[:2]
     assert page.errors == []
 
 
@@ -373,7 +418,21 @@ def test_comfyui_does_not_restart_while_other_work_is_queued_behind_the_pack(pag
     shown(page, "'Other Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.")
     shown(page, "Restart ComfyUI when they are done.")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE
+    assert requested(page) == LOAD + ENABLE
+    assert page.errors == []
+
+
+def test_a_nodepack_that_was_enabled_while_other_work_was_queued_is_reported_once_comfyui_restarts(page):
+    ask(page, answers(batch={**ENABLED, "remaining": 2}))
+    confirm(page)
+    shown(page, "Restart ComfyUI when they are done.")
+    reconnect(page, restarted=False)
+    page.wait_for_timeout(300)
+    assert page.locator(MESSAGE).get_by_role("button", name="Reload").count() == 0
+    reconnect(page)
+
+    box = enabled(page)
+    assert paragraphs(box) == ["'Other Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."]
     assert page.errors == []
 
 
@@ -389,7 +448,7 @@ def test_a_pack_that_the_node_list_does_not_have_as_disabled_is_not_queued(page,
     shown(page, "Nodepack not enabled")
     shown(page, "No disabled nodepack with this address was found. Check it in the Custom Nodes Manager.")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE[:1]
+    assert requested(page) == LOAD + ENABLE[:1]
     assert page.errors == []
 
 
@@ -399,7 +458,7 @@ def test_a_node_list_that_cannot_be_read_is_reported(page):
 
     shown(page, "The nodepack list could not be read: HTTP 500")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE[:1]
+    assert requested(page) == LOAD + ENABLE[:1]
 
 
 @pytest.mark.parametrize("failing, requests", [
@@ -414,7 +473,7 @@ def test_a_request_that_gets_no_answer_is_reported(page, failing, requests):
     shown(page, "Nodepack not enabled")
     shown(page, "Failed to fetch")
     page.wait_for_timeout(300)
-    assert requested(page) == requests
+    assert requested(page) == LOAD + requests
     assert page.errors == []
 
 
@@ -443,7 +502,7 @@ def test_the_question_is_a_message_of_the_manager_with_both_nodepacks_and_what_t
                                "ComfyUI restarts after it is enabled."]
     assert buttons(box) == [["Cancel", False], ["Enable and restart", True]]
     assert only_the_message_of_the_manager_is_on_the_page(page)
-    assert requested(page) == []
+    assert requested(page) == LOAD
 
 
 def test_a_request_that_says_nothing_adds_no_line(page):
@@ -475,7 +534,7 @@ def test_nothing_is_requested_when_the_user_declines(page, decline):
     decline(question(page))
 
     page.wait_for_timeout(500)
-    assert requested(page) == []
+    assert requested(page) == LOAD
     assert page.locator(MESSAGE).count() == 0
     assert page.errors == []
 
@@ -495,7 +554,7 @@ def test_a_pack_that_is_installed_but_did_not_load_is_only_reported(page):
     assert buttons(box) == [["Close", True]]
     assert only_the_message_of_the_manager_is_on_the_page(page)
     assert alerts == []
-    assert requested(page) == []
+    assert requested(page) == LOAD
 
 
 def lift(name):

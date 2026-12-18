@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
-from test_update_all_result import ERROR_COLOR, EXTENSION, JS, REBOOT, ROWS, TOKENS, UPDATED, finish, open_menu, page  # noqa: F401 -- fixture
+from test_update_all_result import BOOT, ERROR_COLOR, EXTENSION, JS, NEXT_START, REBOOT, ROWS, TOKENS, UPDATED, finish, open_menu, page  # noqa: F401 -- fixture
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -427,6 +427,7 @@ def ask_for(packs, remaining=None):
 def back_after_the_restart(page):
     ask_for(OFF_PACK, remaining=1)(page)
     page.wait_for_function("shown.some((seen) => seen.title == 'Restarting ComfyUI')")
+    answer(page, BOOT, NEXT_START)
     page.evaluate("async () => (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'))")
 
 
