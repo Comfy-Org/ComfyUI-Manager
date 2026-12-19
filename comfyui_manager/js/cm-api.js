@@ -1,5 +1,5 @@
 import { api } from "../../scripts/api.js";
-import { sleep, show_message, generateUUID, md5, failureReason, refusalReason, handle403Response, setNeedRestart } from "./common.js";
+import { sleep, show_message, generateUUID, md5, failureReason, refusalReason, handle403Response, askAfterRestart } from "./common.js";
 
 // Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
 // in the node list, put it in the queue, and wait until the queue has finished it.
@@ -114,6 +114,15 @@ async function tryInstallCustomNode(event) {
 			return false;
 		}
 
+		// The nodepack is enabled and waits for a restart, whoever restarts ComfyUI. That restart is also the one
+		// that an earlier install or update waits for: the page is asked once, with this message.
+		// The restart is requested after the start was read: ComfyUI answers nothing once it restarts.
+		await askAfterRestart(async () => {
+			if(await show_message({ kind: "done", title: "Nodepack enabled", text: `'${title}' is enabled, and ComfyUI is back.`, hint: "Reload this page to load what it adds to the page.", confirm: "Reload" })) {
+				window.location.reload();
+			}
+		});
+
 		// A restart would cut off the work that was queued behind the pack.
 		if(busy) {
 			show_message({ kind: "done", title: "Nodepack enabled", text: `'${title}' was enabled. Other tasks are still running, so ComfyUI did not restart.`, hint: "Restart ComfyUI when they are done." });
@@ -136,14 +145,6 @@ async function tryInstallCustomNode(event) {
 		await sleep(300);
 
 		show_message({ kind: "progress", title: "Restarting ComfyUI", text: "This page reconnects when ComfyUI is back." });
-
-		// This restart is also the one that an earlier install or update waits for: the page is asked once, here.
-		setNeedRestart(false);
-		api.addEventListener("reconnected", async () => {
-			if(await show_message({ kind: "done", title: "Nodepack enabled", text: `'${title}' is enabled, and ComfyUI is back.`, hint: "Reload this page to load what it adds to the page.", confirm: "Reload" })) {
-				window.location.reload();
-			}
-		}, { once: true });
 	}
 }
 
