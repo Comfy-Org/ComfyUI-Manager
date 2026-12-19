@@ -803,6 +803,18 @@ paths:
         '403':
           description: Security policy violation
           
+  /manager/boot_id:
+    get:
+      summary: Get the start of ComfyUI
+      description: Returns 32 hexadecimal digits that name this start of ComfyUI. The value stays the same while ComfyUI runs and is another one after a restart, so a client tells a restart from a connection that only came back.
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /manager/reboot:
     post:
       summary: Reboot ComfyUI

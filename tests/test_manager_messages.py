@@ -6,7 +6,7 @@ import pytest
 
 import test_update_all_result
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
-from test_update_all_result import ANSWERS, EXTENSION, JS, REBOOT, UPDATED, finish, open_menu, queue_requests
+from test_update_all_result import ANSWERS, BOOT, EXTENSION, FIRST_START, JS, NEXT_START, REBOOT, UPDATED, finish, open_menu, queue_requests
 
 playwright = pytest.importorskip("playwright.sync_api")
 page = test_update_all_result.page
@@ -340,9 +340,10 @@ MESSAGES = [
             ENABLED_BY_THE_QUEUE, "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
             answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
     Message("enabled-back", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), "the same, and ComfyUI is back",
-            ENABLED_BY_THE_QUEUE + "await until(() => shown.some((seen) => seen.title == 'Restarting ComfyUI')); api.dispatchEvent(new CustomEvent('reconnected'));",
+            ENABLED_BY_THE_QUEUE + "await until(() => shown.some((seen) => seen.title == 'Restarting ComfyUI'));"
+            f"answers['{BOOT}'] = '{NEXT_START}'; api.dispatchEvent(new CustomEvent('reconnected'));",
             "done", "Nodepack enabled", ("'Other Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload",
-            answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
+            answers={BOOT: {"text": FIRST_START}, "/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All of the menu ends",
             UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
             answers={route: {"json": answer} for route, answer in ANSWERS.items()}),

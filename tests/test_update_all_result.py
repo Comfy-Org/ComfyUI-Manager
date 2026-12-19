@@ -22,7 +22,11 @@ TOKENS = (":root { --destructive: rgb(200, 0, 0); --warning: rgb(0, 200, 0); --s
           " --node: rgb(10, 20, 30); --node-header: rgb(40, 50, 60); --input: rgb(70, 80, 90); }")
 ROWS = """items => items.map((item, index) => [getComputedStyle(item).backgroundColor, parseFloat(getComputedStyle(item).borderTopLeftRadius) > 0,
     index == 0 || item.getBoundingClientRect().top > items[index - 1].getBoundingClientRect().bottom])"""
+BOOT = "/manager/boot_id"
+# What the route answers at one start of ComfyUI and at the start after it
+FIRST_START, NEXT_START = "0" * 31 + "1", "0" * 31 + "2"
 ANSWERS = {
+    BOOT: FIRST_START,
     "/manager/db_mode": "cache",
     "/manager/channel_url_list": {"list": ["default::https://example.invalid/channel"], "selected": "default"},
 }
@@ -360,10 +364,11 @@ def test_the_page_asks_to_be_loaded_again_after_a_restart_only_when_something_wa
 
     finish(page, nodepack_result)
     result(page)
-    page.evaluate("""async () => {
+    page.evaluate("""async ([route, start]) => {
         const { api } = await import('/scripts/api.js');
+        window.answers[route] = start;
         api.dispatchEvent(new CustomEvent('reconnected'));
-    }""")
+    }""", [BOOT, NEXT_START])
     page.wait_for_timeout(300)
     assert page.get_by_text("you need to refresh the browser").count() == (1 if asked else 0)
 
