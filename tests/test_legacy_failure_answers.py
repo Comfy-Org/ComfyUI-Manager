@@ -72,7 +72,7 @@ def answer(handler, *args):
 def versions(comfyui, get_comfyui_versions):
     git.Repo.init(comfyui)
     handlers, _ = server(comfy_path=str(comfyui), get_comfyui_versions=get_comfyui_versions,
-                         get_remote_name=lambda repo: None, failure_reason=str)
+                         Repo=git.Repo, get_remote_name=lambda repo: None, failure_reason=str)
     return handlers
 
 
