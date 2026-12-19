@@ -63236,6 +63236,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Pipe5linger",
+            "title": "ComfyUI Dataset Workstation",
+            "id": "comfyui-dataset-workstation",
+            "reference": "https://github.com/Pipe5linger/ComfyUI-Dataset-Workstation",
+            "files": [
+                "https://github.com/Pipe5linger/ComfyUI-Dataset-Workstation"
+            ],
+            "install_type": "git-clone",
+            "description": "Model-agnostic ComfyUI custom-node suite, deterministic 5-tier 2,275-pose/wardrobe matrix sequencer, dual-channel prompt/caption compiler, CPU InsightFace biometric culling gate, and FastAPI Curation Studio (:8886) for building balanced character LoRA datasets (Flux, SDXL, Illustrious, Z-Image-Turbo)."
         }
     ]
 }
