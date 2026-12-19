@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [4.7] - 2026-12-19
+
 ### Changed
 
 - **Update All** of the legacy UI shows its result in a dialog of its own. The
@@ -1855,6 +1857,7 @@ programmatic clients.
   perform the change from a trusted entry point. Read access via `GET` is
   unaffected.
 
+[4.7]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.6...v4.7
 [4.6]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.5...v4.6
 [4.5]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4.3...v4.5
 [4.4.3]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4.2...v4.4.3
