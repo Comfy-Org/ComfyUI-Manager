@@ -62903,12 +62903,12 @@
             "author": "GenMagic",
             "title": "GenMagic (450+ AI Models: Image, Video, Speech, Music & Text)",
             "id": "genmagic",
-            "reference": "https://github.com/yumaheymans/comfyui-genmagic",
+            "reference": "https://github.com/founden-bot/comfyui-genmagic",
             "files": [
-                "https://github.com/yumaheymans/comfyui-genmagic"
+                "https://github.com/founden-bot/comfyui-genmagic"
             ],
             "install_type": "git-clone",
-            "description": "Five ComfyUI nodes (GenMagicImage, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Veo 3.1, Seedance, Wan 3.0, Nano Banana, GPT Image, FLUX, Lyria 3, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image and image-to-video; requests are sent to genmagic.co/api/v1."
+            "description": "Six ComfyUI nodes (GenMagicImage, GenMagicRemoveBackground, GenMagicVideo, GenMagicSpeech, GenMagicMusic, GenMagicText) calling 450+ AI models (Wan 3.0, Seedance 2.5, Veo 3.1, HappyWan, Nano Banana 2.1/Pro, Recraft cutouts, GPT Image, FLUX, Lyria 4, Claude, GPT) with one pay-as-you-go GENMAGIC_API_KEY. Supports image-to-image, background removal, first/last frame and reference-image video, and e-commerce product-to-video workflows; requests are sent to genmagic.co/api/v1."
         },
         {
             "author": "Fablun",
