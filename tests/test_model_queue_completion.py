@@ -217,3 +217,22 @@ def test_started_install_is_pending_with_its_stop_button():
 
 def test_queue_that_ends_before_its_start_is_answered_leaves_no_stop_button():
     assert install(queue_ends_before_the_start_is_answered=True) == {"pending": False, "stop_shown": False}
+
+
+def test_same_named_downloads_keep_separate_queue_results():
+    script = """
+        %s
+        const sizeToBytes = v => v;
+        const manager = {%s};
+        const common = {name: "Zero123 3D object Model", reference: "https://example.invalid/zero123",
+                        base: "Zero123", type: "checkpoint", save_path: "checkpoints"};
+        const first = {...common, filename: "105000.ckpt", url: common.reference + "/105000.ckpt"};
+        const second = {...common, filename: "165000.ckpt", url: common.reference + "/165000.ckpt"};
+        const rows = manager.getModelList([first, second, {...first, save_path: "checkpoints/other"}]);
+        const results = {[rows[0].hash]: "failed", [rows[1].hash]: "success", [rows[2].hash]: "success"};
+        console.log(JSON.stringify(rows.map(row => results[row.hash])));
+    """ % (
+        JS.lift_declaration("common.js", "export function md5("),
+        slice_braced(JS.text("model-manager.js"), "getModelList(models)"),
+    )
+    assert run_node(script) == ["failed", "success", "success"]
