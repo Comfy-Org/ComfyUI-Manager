@@ -62945,14 +62945,14 @@
         },
         {
             "author": "loopling",
-            "title": "loopling Video (Seedance, HappyWan, MAGI-2)",
+            "title": "loopling Video (Seedance, Kling, Muse Video, HappyWan, MAGI-2)",
             "id": "loopling-video",
             "reference": "https://github.com/loopling-ai/comfyui-loopling-video",
             "files": [
                 "https://github.com/loopling-ai/comfyui-loopling-video"
             ],
             "install_type": "git-clone",
-            "description": "Seedance 2.5, Seedance 2.0, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. One key from the environment, no extra packages."
+            "description": "Seedance 2.5 and 2.0, Kling 4.5, Muse Video 2, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. The model list is read from the API. One key from the environment, no extra packages."
         },
         {
             "author": "wyun100",
