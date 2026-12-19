@@ -63236,6 +63236,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "detongz",
+            "title": "Comfy Eval Bench",
+            "id": "comfy-eval-bench",
+            "reference": "https://github.com/detongz/comfy-eval-bench",
+            "files": [
+                "https://github.com/detongz/comfy-eval-bench"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom node (EvalMetadataLogger) for structured .eval.json sidecar logging alongside outputs, paired with a zero-dependency Python 3.8+ fixed-seed batch evaluation runner and local HTML pairwise A/B blind-review board for LoRA and ControlNet workflows."
         }
     ]
 }
