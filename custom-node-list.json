@@ -63236,6 +63236,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Archmonger",
+            "title": "ComfyUI For Dummies",
+            "id": "comfyui-for-dummies",
+            "reference": "https://github.com/Archmonger/comfyui-for-dummies",
+            "files": [
+                "https://github.com/Archmonger/comfyui-for-dummies"
+            ],
+            "install_type": "git-clone",
+            "description": "A ChatGPT-style web UI (at /simple/) where an LLM you connect (OpenAI Chat/Responses or Anthropic API) builds, edits and runs ComfyUI workflows for you, with attachments, image/video viewing, web search and memories."
         }
     ]
 }
