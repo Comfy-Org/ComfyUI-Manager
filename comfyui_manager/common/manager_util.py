@@ -985,7 +985,7 @@ def parse_requirement_line(line):
     if len(tokens) != 1:
         return None
 
-    package_spec, _, url = tokens[0].partition('@')
+    package_spec, at, url = tokens[0].partition('@')
 
     pattern = re.compile(
         r'^(?P<package>[A-Za-z0-9][A-Za-z0-9_.+-]*)'
@@ -993,7 +993,7 @@ def parse_requirement_line(line):
         r'(?P<version>[A-Za-z0-9_.+-]+))?$'
     )
     m = pattern.match(package_spec)
-    if not m:
+    if not m or (at and not url):
         return None
 
     package = m.group('package')

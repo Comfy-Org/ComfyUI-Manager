@@ -22,8 +22,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   no package; pip refuses such lines, and they are now skipped with
   `Failed to restore`. A direct reference such as that one, with or without spaces
   around `@`, is installed from its address when the package is not
-  installed. One with an extra after the name or with a `;` in the address is
-  not restored, as before, and a backslash in the address is lost, so a
+  installed. One with an extra after the name, with a `;` in the address or with no
+  address is not restored, as before, and a backslash in the address is lost, so a
   Windows path is not restored either. A line that starts with a pip
   option names no package: `--index-url URL` and `-r other.txt` ran
   `pip install` without one. Such a line is now skipped with

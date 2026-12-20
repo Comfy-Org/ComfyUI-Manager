@@ -168,6 +168,16 @@ def test_a_direct_reference_that_is_not_installed_is_installed_from_its_address(
     assert fix_broken({}, pip_auto_fix=line + "\n") == [f"install mypkg@{address}"]
 
 
+@pytest.mark.parametrize("installed", [{}, {"mypkg": "1.0"}], ids=["absent", "installed"])
+@pytest.mark.parametrize("line", ["mypkg @", "mypkg@", "mypkg @  # the address goes here"])
+def test_a_direct_reference_without_an_address_runs_no_pip_and_is_logged(fix_broken, caplog, installed, line):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken(installed, pip_auto_fix=line + "\n")
+
+    assert commands == []
+    assert f"Failed to restore '{line}" in caplog.text
+
+
 @pytest.mark.parametrize("line", [f"mypkg @ {WHEEL}", f"mypkg@{WHEEL}"])
 def test_a_direct_reference_that_is_installed_runs_no_pip(fix_broken, caplog, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
