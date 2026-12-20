@@ -10,6 +10,7 @@ from test_pip_fixer_opencv import fix_broken  # noqa: F401 -- fixture
     ({"numpy": "1.26.4"}, "numpy\n"),
     ({"numpy": "1.26.4"}, "numpy < 2\n"),
     ({"numpy": "1.26.4"}, "# keep numpy 1\n\nnumpy<2\n"),
+    ({"torch": "2.5.1"}, "torch==2.5.1 --index-url\n"),
 ])
 def test_a_line_that_asks_for_nothing_new_runs_no_pip(fix_broken, caplog, installed, lines):  # noqa: F811
     with caplog.at_level(logging.ERROR):
@@ -123,6 +124,7 @@ def test_a_continuation_backslash_at_the_end_of_a_line_does_not_change_what_the_
     ({"numpy": "2.1.0"}, f"numpy<2 \\\n    ; {TRUE_HERE}\n", ["install numpy<2"]),
     ({"torch": "2.5.0"}, f"torch==2.5.1 \\\n    --index-url {INDEX}\n", [f"install torch==2.5.1 --index-url {INDEX}"]),
     ({"numpy": "2.1.0"}, "numpy<2 \\\n# pin\n", ["install numpy<2"]),
+    ({"numpy": "2.1.0"}, "# pin \\\nnumpy<2\n", ["install numpy<2"]),
 ])
 def test_a_line_that_ends_in_a_backslash_goes_on_in_the_next_line(fix_broken, caplog, installed, lines, commands):  # noqa: F811
     with caplog.at_level(logging.ERROR):
@@ -146,6 +148,41 @@ def test_a_requirement_with_a_hash_runs_no_pip_and_is_logged_once(fix_broken, ca
 
     assert commands == []
     assert len([r for r in caplog.records if "Failed to restore" in r.getMessage()]) == 1
+
+
+@pytest.mark.parametrize("installed, line", [
+    ({"numpy": "1.26.4"}, f"numpy==1.26.4 {HASH}"),
+    ({"numpy": "2.1.0"}, f"numpy==1.26.4 ; {FALSE_HERE} {HASH}"),
+])
+def test_a_requirement_with_a_hash_that_needs_no_install_is_passed_over(fix_broken, caplog, installed, line):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken(installed, pip_auto_fix=line + "\n")
+
+    assert commands == []
+    assert "Failed to restore" not in caplog.text
+
+
+@pytest.mark.parametrize("blank", ["\t", "\xa0", "\u3000", "\x0b"], ids=["tab", "no-break-space", "ideographic-space", "vertical-tab"])
+@pytest.mark.parametrize("installed, line, commands, logged", [
+    ({"numpy": "2.1.0"}, "numpy{blank}<{blank}2", ["install numpy<2"], False),
+    ({"torch": "2.5.0"}, "torch==2.5.1{blank}--index-url " + INDEX, [f"install torch==2.5.1 --index-url {INDEX}"], False),
+    ({"torch": "2.5.0"}, "torch==2.5.1 --index-url{blank}" + INDEX, [f"install torch==2.5.1 --index-url {INDEX}"], False),
+    ({"numpy": "2.1.0"}, "numpy==1.26.4{blank}" + HASH, [], True),
+    ({"numpy": "2.1.0"}, "numpy==1.26.4 --pre{blank}" + HASH, [], True),
+])
+def test_any_blank_of_a_line_is_read_as_a_space(fix_broken, caplog, blank, installed, line, commands, logged):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        assert fix_broken(installed, pip_auto_fix=line.format(blank=blank) + "\n") == commands
+
+    assert ("Failed to restore" in caplog.text) == logged
+
+
+def test_an_index_option_without_its_address_runs_no_pip_and_is_logged(fix_broken, caplog):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({"torch": "2.5.0"}, pip_auto_fix="torch==2.5.1 --index-url\n")
+
+    assert commands == []
+    assert "Failed to restore 'torch==2.5.1 --index-url" in caplog.text
 
 
 @pytest.mark.parametrize("line", ["numpy<2 ;", "numpy<2;", "numpy < 2 ;  # pin", "numpy<2 ; \\"])
@@ -172,7 +209,7 @@ def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken
 @pytest.mark.parametrize("installed", [{}, {"numpy": "2.1.0"}, {"numpy": "1.26.4"}], ids=["absent", "another-version", "that-version"])
 @pytest.mark.parametrize("line", [
     "numpy 1.26.4", "numpy==", "numpy>=1.26 <2", "numpy<2 or so", "numpy<2 someone@example.invalid",
-    "'numpy <2'", '"numpy<2"', "numpy.", "_numpy==1.26.4", f"numpy==1.26.4 @ {WHEEL}",
+    'numpy"<2"', '"numpy<2\'', '"numpy<2', "numpy.", "_numpy==1.26.4", f"numpy==1.26.4 @ {WHEEL}",
 ])
 def test_a_line_that_pip_refuses_runs_no_pip_and_is_logged(fix_broken, caplog, installed, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
@@ -180,6 +217,21 @@ def test_a_line_that_pip_refuses_runs_no_pip_and_is_logged(fix_broken, caplog, i
 
     assert commands == []
     assert f"Failed to restore '{line}" in caplog.text
+
+
+@pytest.mark.parametrize("installed, line, commands", [
+    ({"numpy": "2.1.0"}, '"numpy<2"', ["install numpy<2"]),
+    ({"numpy": "2.1.0"}, "'numpy < 2'", ["install numpy<2"]),
+    ({"numpy": "1.26.4"}, '"numpy<2"', []),
+    ({}, '"onnxruntime"', ["install onnxruntime"]),
+    ({"torch": "2.5.0"}, f'"torch==2.5.1" --index-url {INDEX}', [f"install torch==2.5.1 --index-url {INDEX}"]),
+    ({"torch": "2.5.0"}, f'"torch==2.5.1"  --index-url {INDEX}', [f"install torch==2.5.1 --index-url {INDEX}"]),
+])
+def test_a_requirement_in_quotes_is_read_without_them(fix_broken, caplog, installed, line, commands):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        assert fix_broken(installed, pip_auto_fix=line + "\n") == commands
+
+    assert "Failed to restore" not in caplog.text
 
 
 @pytest.mark.parametrize("line, address", [

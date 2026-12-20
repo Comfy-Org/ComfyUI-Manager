@@ -144,6 +144,8 @@ def test_an_opencv_line_whose_marker_is_false_here_does_not_stop_the_repair(fix_
     'opencv-python-headless==4.10.0.84 ; python_version >= "3.0"',
     'opencv-python-headless==4.10.0.84 ; python_version <',
     'opencv-python-headless>=4.10,<4.11',
+    '\ufeffopencv-python-headless==4.10.0.84',
+    'opencv-python-headless==4.10.0.84 \\\n    --index-url https://example.invalid/simple',
     'opencv-python-headless==4.10.0.84 --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
 ])
 def test_an_opencv_line_whose_marker_is_true_here_or_cannot_be_read_leaves_opencv_to_the_list(fix_broken, caplog, line):

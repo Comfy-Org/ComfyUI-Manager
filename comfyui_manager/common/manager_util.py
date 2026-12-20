@@ -986,11 +986,14 @@ def join_continued_lines(lines):
 
 
 def parse_requirement_line(line):
-    line = _PIP_COMMENT_PATTERN.sub('', line).strip()
+    line = re.sub(r'\s', ' ', _PIP_COMMENT_PATTERN.sub('', line)).strip()
     options = []
-    tail = _PIP_LINE_TAIL_PATTERN.search(line)
-    if tail is not None:
-        line, options = line[:tail.start()], shlex.split(line[tail.start():])
+    if ' -' in line:
+        line, _, tail = line.partition(' -')
+        line, options = line.rstrip(), shlex.split('-' + tail)
+
+    if len(line) > 1 and line[0] in '"\'' and line[-1] == line[0]:
+        line = line[1:-1]
 
     text, _, marker = line.partition(';')
     return Requirement(text), marker.strip(), options
@@ -1523,7 +1526,9 @@ class PIPFixer:
                             cmd_args[-1] += '[' + ','.join(sorted(requirement.extras)) + ']'
                         cmd_args[-1] += '@' + requirement.url if requirement.url else str(requirement.specifier)
 
-                        if '--index-url' in options[:-1]:
+                        if '--index-url' in options:
+                            if options[-1] == '--index-url':
+                                raise ValueError("--index-url has no address")
                             cmd_args.append('--index-url')
                             cmd_args.append(options[options.index('--index-url') + 1])
 

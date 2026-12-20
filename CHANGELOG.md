@@ -31,8 +31,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   before any pip option. An empty marker, as in `numpy<2 ;`, is no marker. A
   line whose marker cannot be read is skipped with `Failed to restore`. The
   OpenCV repair leaves an OpenCV package to the list where a line names it.
-  Where the marker of that line is false here, the list does not decide the
-  package, and it is brought to the version of the other OpenCV packages.
+  Where the marker of that line is false here, or its requirement cannot be
+  read, the list does not decide the package, and it is brought to the version
+  of the other OpenCV packages.
 
   A blank line and a comment line were logged as `Failed to restore`; they are
   now passed over. A comment after a requirement is left out as pip leaves it
@@ -46,11 +47,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `numpy 1.26.4`, `numpy>=1.26 <2` or `mypkg @`: of `numpy>=1.26 <2` the first
   clause alone was applied before. A requirement with a `--hash` that the
   installed version does not meet: the list passes no hash to pip, and on one
-  line such a requirement was installed without its hash before. A line that
-  names no package: a pip option on a line of its own, such as `--index-url
-  URL` or `-r other.txt`, which ran `pip install` without a package, and a
-  path, an archive or the address of a repository. Of the options after a
-  requirement only `--index-url URL` is passed to pip, as before.
+  line such a requirement was installed without its hash before. An
+  `--index-url` without its address, after a requirement that has to be
+  installed: the option was dropped before. A line that names no package: a pip
+  option on a line of its own, such as `--index-url URL` or `-r other.txt`,
+  which ran `pip install` without a package, and a path or an address without a
+  name, such as `./mypkg-1.0-py3-none-any.whl` or
+  `git+https://example.com/mypkg.git`.
+
+  A requirement in quotes, as it is written for a shell (`"numpy<2"`), is read
+  without them, as before. A blank that is no space, such as a tab or a
+  no-break space, is read as a space. The file name of an archive alone, such
+  as `mypkg-1.0-py3-none-any.whl`, is passed to pip as it is written. Of the
+  options after a requirement only `--index-url URL` is passed to pip, and a
+  `${NAME}` is not replaced by the environment variable, as before.
 
 ## [4.7] - 2026-12-19
 
