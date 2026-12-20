@@ -170,8 +170,11 @@ def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken
 
 
 @pytest.mark.parametrize("installed", [{}, {"numpy": "2.1.0"}, {"numpy": "1.26.4"}], ids=["absent", "another-version", "that-version"])
-@pytest.mark.parametrize("line", ["numpy 1.26.4", "numpy==", "numpy (<2)", "numpy>=1.26 <2", "numpy<2 or so"])
-def test_a_line_with_more_than_one_requirement_or_half_a_clause_runs_no_pip_and_is_logged(fix_broken, caplog, installed, line):  # noqa: F811
+@pytest.mark.parametrize("line", [
+    "numpy 1.26.4", "numpy==", "numpy>=1.26 <2", "numpy<2 or so", "numpy<2 someone@example.invalid",
+    "'numpy <2'", '"numpy<2"', "numpy.", "_numpy==1.26.4", f"numpy==1.26.4 @ {WHEEL}",
+])
+def test_a_line_that_pip_refuses_runs_no_pip_and_is_logged(fix_broken, caplog, installed, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
         commands = fix_broken(installed, pip_auto_fix=line + "\n")
 
@@ -187,6 +190,32 @@ def test_a_line_with_more_than_one_requirement_or_half_a_clause_runs_no_pip_and_
 ])
 def test_a_direct_reference_that_is_not_installed_is_installed_from_its_address(fix_broken, line, address):  # noqa: F811
     assert fix_broken({}, pip_auto_fix=line + "\n") == [f"install mypkg@{address}"]
+
+
+@pytest.mark.parametrize("installed, line, commands", [
+    ({"numpy": "2.1.0"}, "numpy>=1.26,<2", ["install numpy<2,>=1.26"]),
+    ({"numpy": "2.1.0"}, "numpy >= 1.26 , < 2", ["install numpy<2,>=1.26"]),
+    ({"numpy": "1.26.4"}, "numpy>=1.26,<2", []),
+    ({"numpy": "2.1.0"}, "numpy==1.26.*", ["install numpy==1.26.*"]),
+    ({"numpy": "1.26.4"}, "numpy==1.26.*", []),
+    ({"numpy": "2.1.0"}, "numpy===1.26.4", ["install numpy===1.26.4"]),
+    ({"numpy": "2.1.0"}, "numpy (<2)", ["install numpy<2"]),
+    ({}, "uvicorn[standard]>=0.30", ["install uvicorn[standard]>=0.30"]),
+    ({"uvicorn": "0.34.0"}, "uvicorn[standard]>=0.30", []),
+    ({}, f"mypkg[full] @ {WHEEL}", [f"install mypkg[full]@{WHEEL}"]),
+])
+def test_a_requirement_with_several_clauses_a_wildcard_or_an_extra_is_read(fix_broken, caplog, installed, line, commands):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        assert fix_broken(installed, pip_auto_fix=line + "\n") == commands
+
+    assert "Failed to restore" not in caplog.text
+
+
+def test_a_file_that_starts_with_a_byte_order_mark_is_read(fix_broken, caplog):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        assert fix_broken({"numpy": "2.1.0"}, pip_auto_fix="\ufeffnumpy<2\n") == ["install numpy<2"]
+
+    assert "Failed to restore" not in caplog.text
 
 
 @pytest.mark.parametrize("installed", [{}, {"mypkg": "1.0"}], ids=["absent", "installed"])

@@ -992,54 +992,9 @@ def parse_requirement_line(line):
     tail = _PIP_LINE_TAIL_PATTERN.search(line)
     if tail is not None:
         line, options = line[:tail.start()], shlex.split(line[tail.start():])
-        if any(option.startswith('--hash') for option in options):
-            return None
-    line, _, marker = line.partition(';')
 
-    # an operator may have spaces around it, as in 'numpy < 2'
-    tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
-    if len(tokens) != 1:
-        return None
-
-    package_spec, at, url = tokens[0].partition('@')
-
-    pattern = re.compile(
-        r'^(?P<package>[A-Za-z0-9][A-Za-z0-9_.+-]*)'
-        r'(?:(?P<operator>==|>=|<=|!=|~=|>|<)'
-        r'(?P<version>[A-Za-z0-9_.+-]+))?$'
-    )
-    m = pattern.match(package_spec)
-    if not m or (at and not url):
-        return None
-
-    package = m.group('package')
-    operator = m.group('operator') or None
-    version = m.group('version') or None
-
-    index_url = None
-    if '--index-url' in options:
-        idx = options.index('--index-url')
-        if idx + 1 < len(options):
-            index_url = options[idx + 1]
-
-    res = {'package': package}
-
-    if operator is not None:
-        res['operator'] = operator
-
-    if version is not None:
-        res['version'] = version
-
-    if index_url is not None:
-        res['index_url'] = index_url
-
-    if url:
-        res['url'] = url
-
-    if marker.strip():
-        res['marker'] = marker
-
-    return res
+    text, _, marker = line.partition(';')
+    return Requirement(text), marker.strip(), options
 
 
 torch_torchvision_torchaudio_version_map = {
@@ -1435,16 +1390,20 @@ class PIPFixer:
             return set()
 
         names = set()
-        with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
+        with open(pip_auto_fix_path, 'r', encoding="utf-8-sig", errors="ignore") as f:
             for x in requirement_lines(f.readlines()):
                 try:
-                    parsed = parse_requirement_line(x)
-                    if parsed is not None and 'marker' in parsed and not Marker(parsed['marker']).evaluate():
-                        continue
-                except Exception:
-                    pass
+                    requirement, marker, _ = parse_requirement_line(x)
+                except ValueError:
+                    continue
 
-                names.add(parse_pip_spec(x)[0])
+                try:
+                    applies = not marker or Marker(marker).evaluate()
+                except (ValueError, KeyError):
+                    applies = True
+
+                if applies:
+                    names.add(normalize_pip_name(requirement.name))
 
         return names
 
@@ -1541,7 +1500,7 @@ class PIPFixer:
         # restore based on custom list
         pip_auto_fix_path = os.path.join(self.manager_files_path, "pip_auto_fix.list")
         if os.path.exists(pip_auto_fix_path):
-            with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
+            with open(pip_auto_fix_path, 'r', encoding="utf-8-sig", errors="ignore") as f:
                 fixed_list = []
 
                 for x in requirement_lines(f.readlines()):
@@ -1549,36 +1508,30 @@ class PIPFixer:
                         continue
 
                     try:
-                        parsed = parse_requirement_line(x)
-                        if 'marker' in parsed and not Marker(parsed['marker']).evaluate():
+                        requirement, marker, options = parse_requirement_line(x)
+                        if marker and not Marker(marker).evaluate():
                             continue
 
-                        need_to_reinstall = True
+                        installed = new_pip_versions.get(normalize_pip_name(requirement.name))
+                        if installed is not None and (not requirement.specifier or requirement.specifier.contains(installed, prereleases=True)):
+                            continue
 
-                        normalized_name = normalize_pip_name(parsed['package'])
-                        if normalized_name in new_pip_versions:
-                            if 'version' in parsed and 'operator' in parsed:
-                                specifier = Specifier(parsed['operator'] + parsed['version'])
-                                if specifier.contains(new_pip_versions[normalized_name], prereleases=True):
-                                    need_to_reinstall = False
-                            else:
-                                need_to_reinstall = False  # a bare name is met by any version
+                        if any(option.startswith('--hash') for option in options):
+                            raise ValueError("pip_auto_fix.list passes no hash to pip")
 
-                        if need_to_reinstall:
-                            cmd_args = ['install', parsed['package']]
-                            if 'version' in parsed and 'operator' in parsed:
-                                cmd_args[-1] += parsed['operator']+parsed['version']
-                            elif 'url' in parsed:
-                                cmd_args[-1] += '@'+parsed['url']
+                        cmd_args = ['install', requirement.name]
+                        if requirement.extras:
+                            cmd_args[-1] += '[' + ','.join(sorted(requirement.extras)) + ']'
+                        cmd_args[-1] += '@' + requirement.url if requirement.url else str(requirement.specifier)
 
-                            if 'index_url' in parsed:
-                                cmd_args.append('--index-url')
-                                cmd_args.append(parsed['index_url'])
+                        if '--index-url' in options[:-1]:
+                            cmd_args.append('--index-url')
+                            cmd_args.append(options[options.index('--index-url') + 1])
 
-                            cmd = make_pip_cmd(cmd_args)
-                            subprocess.check_output(cmd, universal_newlines=True)
+                        cmd = make_pip_cmd(cmd_args)
+                        subprocess.check_output(cmd, universal_newlines=True)
 
-                            fixed_list.append(parsed['package'])
+                        fixed_list.append(requirement.name)
                     except Exception as e:
                         traceback.print_exc()
                         logging.error(f"[ComfyUI-Manager] Failed to restore '{x}'")

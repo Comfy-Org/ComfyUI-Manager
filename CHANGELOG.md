@@ -9,50 +9,48 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
-- A line of `pip_auto_fix.list` can hold a name alone, a clause with spaces
-  around its operator, an environment marker and a direct reference. A line
-  that held only a name, such as `onnxruntime`, a spaced clause, such as
-  `numpy < 2`, or a direct reference, such as
+- A line of `pip_auto_fix.list` is read as pip reads a line of a requirements
+  file: the requirement is read with `packaging`, which pip uses for it.
+  Before, only a line of the shape `numpy<2`, with or without `--index-url
+  URL`, was read as written.
+
+  A line that held only a name, such as `onnxruntime`, a clause with spaces
+  around its operator, such as `numpy < 2`, or a direct reference, such as
   `mypkg @ https://example.com/mypkg-1.0-py3-none-any.whl`, ran `pip install`
   with no package. A name alone now installs the package when it is not
-  installed, and any installed version meets it. `numpy < 2` is read as
-  `numpy<2`. A line that holds more than
-  one requirement, as in `numpy>=1.26 <2` or `numpy 1.26.4`, was read by its first
-  word, and a clause without a version, as in `numpy==`, ran `pip install` with
-  no package; pip refuses such lines, and they are now skipped with
-  `Failed to restore`. A direct reference such as that one, with or without spaces
-  around `@`, is installed from its address when the package is not
-  installed. One with an extra after the name, with a `;` in the address or with no
-  address is not restored, as before, and a backslash in the address is lost, so a
-  Windows path is not restored either. A line that starts with a pip
-  option names no package: `--index-url URL` and `-r other.txt` ran
-  `pip install` without one. Such a line is now skipped with
-  `Failed to restore`.
+  installed, and any installed version meets it. A direct reference is
+  installed from its address when the package is not installed. Several clauses
+  (`numpy>=1.26,<2`), a wildcard (`numpy==1.26.*`), an extra
+  (`uvicorn[standard]>=0.30`) and `===` were skipped with `Failed to restore`;
+  they are read now.
 
   An environment marker was not read: `numpy<2 ; python_version < "3.10"` was
-  applied on every Python, and with the `;` right after the clause the line
-  was skipped with `Failed to restore`. A line is now applied only where its
-  marker is true. The marker is read where pip reads it: after the requirement
-  and before any pip option, up to whitespace followed by `-` or `#`. An empty
-  marker, as in `numpy<2 ;`, is no marker. A line whose marker cannot be read
-  is skipped with `Failed to restore`. The OpenCV repair leaves an OpenCV package to the list
-  only where the line that lists it applies: where the line is passed over
-  because its marker is false, the package is brought to the version of the
-  other OpenCV packages. A line with two clauses, a wildcard, an extra or
-  `===` is skipped with `Failed to restore` as before, and its package stays
-  as it is, whatever the marker.
+  applied on every Python, and with the `;` right after the clause the line was
+  skipped with `Failed to restore`. A line is now applied only where its marker
+  is true. The marker is read where pip reads it: after the requirement and
+  before any pip option. An empty marker, as in `numpy<2 ;`, is no marker. A
+  line whose marker cannot be read is skipped with `Failed to restore`. The
+  OpenCV repair leaves an OpenCV package to the list where a line names it.
+  Where the marker of that line is false here, the list does not decide the
+  package, and it is brought to the version of the other OpenCV packages.
 
-  A blank line and a comment line were logged as `Failed to restore`; they
-  are now passed over. A comment after a requirement is left out as pip
-  leaves it out: one with an apostrophe made the line `Failed to restore`,
-  and an `--index-url` in it was passed to pip. The first line of a file that
-  starts with a byte order mark is logged as `Failed to restore`, as before.
+  A blank line and a comment line were logged as `Failed to restore`; they are
+  now passed over. A comment after a requirement is left out as pip leaves it
+  out: one with an apostrophe made the line `Failed to restore`, and an
+  `--index-url` in it was passed to pip. A line that ends in a backslash goes
+  on in the next line, so a marker or an `--index-url` there belongs to the
+  requirement. A file that starts with a byte order mark is read; its first
+  line was logged as `Failed to restore`.
 
-  A line that ends in a backslash goes on in the next line, as pip reads it, so
-  a marker or an `--index-url` on the next line belongs to the requirement. A
-  requirement with a `--hash` is not restored: the hash is not passed to pip,
-  so the line is skipped with `Failed to restore`. On one line, such a
-  requirement was installed without its hash before.
+  These lines are skipped with `Failed to restore`. A line pip refuses, such as
+  `numpy 1.26.4`, `numpy>=1.26 <2` or `mypkg @`: of `numpy>=1.26 <2` the first
+  clause alone was applied before. A requirement with a `--hash` that the
+  installed version does not meet: the list passes no hash to pip, and on one
+  line such a requirement was installed without its hash before. A line that
+  names no package: a pip option on a line of its own, such as `--index-url
+  URL` or `-r other.txt`, which ran `pip install` without a package, and a
+  path, an archive or the address of a repository. Of the options after a
+  requirement only `--index-url URL` is passed to pip, as before.
 
 ## [4.7] - 2026-12-19
 

@@ -143,6 +143,8 @@ def test_an_opencv_line_whose_marker_is_false_here_does_not_stop_the_repair(fix_
 @pytest.mark.parametrize('line', [
     'opencv-python-headless==4.10.0.84 ; python_version >= "3.0"',
     'opencv-python-headless==4.10.0.84 ; python_version <',
+    'opencv-python-headless>=4.10,<4.11',
+    'opencv-python-headless==4.10.0.84 --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
 ])
 def test_an_opencv_line_whose_marker_is_true_here_or_cannot_be_read_leaves_opencv_to_the_list(fix_broken, caplog, line):
     with caplog.at_level(logging.ERROR):
@@ -153,6 +155,17 @@ def test_an_opencv_line_whose_marker_is_true_here_or_cannot_be_read_leaves_openc
 
     assert commands == []
     assert 'Failed to restore opencv' not in caplog.text
+
+
+def test_an_opencv_line_that_pip_refuses_does_not_stop_the_repair(fix_broken, caplog):
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({
+            'opencv-python': '4.13.0.92',
+            'opencv-python-headless': '4.10.0.84',
+        }, pip_auto_fix='opencv-python-headless 4.10.0.84\n')
+
+    assert commands == ['install --no-deps opencv-python-headless==4.13.0.92']
+    assert "Failed to restore 'opencv-python-headless 4.10.0.84" in caplog.text
 
 
 @pytest.mark.parametrize('line', [
