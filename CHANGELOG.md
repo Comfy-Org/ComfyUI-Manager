@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- A line of `pip_auto_fix.list` can hold a name alone or a clause with spaces
+  around its operator. A line that held only a name, such as `onnxruntime`,
+  or a spaced clause, such as `numpy < 2`, ran `pip install` with no package.
+  A name alone now installs the package when it is not installed, and any
+  installed version meets it. `numpy < 2` is read as `numpy<2`. A blank line
+  and a comment line were logged as `Failed to restore`; they are now passed
+  over.
+
 ## [4.7] - 2026-12-19
 
 ### Changed

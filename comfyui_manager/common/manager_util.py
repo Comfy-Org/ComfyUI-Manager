@@ -972,7 +972,8 @@ def clear_pip_cache():
 
 
 def parse_requirement_line(line):
-    tokens = shlex.split(line)
+    # an operator may have spaces around it, as in 'numpy < 2'
+    tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>])\s*', r'\1', line))
     if not tokens:
         return None
 
@@ -1503,6 +1504,9 @@ class PIPFixer:
                 fixed_list = []
 
                 for x in f.readlines():
+                    if not x.strip() or x.strip().startswith('#'):
+                        continue
+
                     try:
                         parsed = parse_requirement_line(x)
                         need_to_reinstall = True
@@ -1513,11 +1517,13 @@ class PIPFixer:
                                 specifier = Specifier(parsed['operator'] + parsed['version'])
                                 if specifier.contains(new_pip_versions[normalized_name], prereleases=True):
                                     need_to_reinstall = False
+                            else:
+                                need_to_reinstall = False  # a bare name is met by any version
 
                         if need_to_reinstall:
-                            cmd_args = ['install']
+                            cmd_args = ['install', parsed['package']]
                             if 'version' in parsed and 'operator' in parsed:
-                                cmd_args.append(parsed['package']+parsed['operator']+parsed['version'])
+                                cmd_args[-1] += parsed['operator']+parsed['version']
 
                             if 'index_url' in parsed:
                                 cmd_args.append('--index-url')
