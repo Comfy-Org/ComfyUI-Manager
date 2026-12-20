@@ -117,14 +117,35 @@ def test_a_continuation_backslash_at_the_end_of_a_line_does_not_change_what_the_
     assert "Failed to restore" not in caplog.text
 
 
-def test_a_requirement_with_its_hash_on_the_next_line_is_installed_and_the_hash_line_is_logged(fix_broken, caplog):  # noqa: F811
-    hash_line = "    --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@pytest.mark.parametrize("installed, lines, commands", [
+    ({}, f"mypkg@{WHEEL} \\\n    ; {FALSE_HERE}\n", []),
+    ({"numpy": "2.1.0"}, f"numpy<2 \\\n    ; {FALSE_HERE}\n", []),
+    ({"numpy": "2.1.0"}, f"numpy<2 \\\n    ; {TRUE_HERE}\n", ["install numpy<2"]),
+    ({"torch": "2.5.0"}, f"torch==2.5.1 \\\n    --index-url {INDEX}\n", [f"install torch==2.5.1 --index-url {INDEX}"]),
+    ({"numpy": "2.1.0"}, "numpy<2 \\\n# pin\n", ["install numpy<2"]),
+])
+def test_a_line_that_ends_in_a_backslash_goes_on_in_the_next_line(fix_broken, caplog, installed, lines, commands):  # noqa: F811
     with caplog.at_level(logging.ERROR):
-        commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=f"numpy==1.26.4 ; {TRUE_HERE} \\\n{hash_line}\n")
+        assert fix_broken(installed, pip_auto_fix=lines) == commands
 
-    assert commands == ["install numpy==1.26.4"]
-    assert [r.getMessage() for r in caplog.records if "Failed to restore" in r.getMessage()] == [
-        f"[ComfyUI-Manager] Failed to restore '{hash_line}\n'"]
+    assert "Failed to restore" not in caplog.text
+
+
+HASH = "--hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize("installed, lines", [
+    ({"numpy": "2.1.0"}, f"numpy==1.26.4 {HASH}\n"),
+    ({"numpy": "2.1.0"}, f"numpy==1.26.4 \\\n    {HASH} \\\n    {HASH}\n    # via torch\n"),
+    ({}, f"mypkg@{WHEEL} {HASH}\n"),
+    ({}, f"mypkg @ {WHEEL} \\\n    {HASH}\n"),
+])
+def test_a_requirement_with_a_hash_runs_no_pip_and_is_logged_once(fix_broken, caplog, installed, lines):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken(installed, pip_auto_fix=lines)
+
+    assert commands == []
+    assert len([r for r in caplog.records if "Failed to restore" in r.getMessage()]) == 1
 
 
 @pytest.mark.parametrize("line", ["numpy<2 ;", "numpy<2;", "numpy < 2 ;  # pin", "numpy<2 ; \\"])

@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   and an `--index-url` in it was passed to pip. The first line of a file that
   starts with a byte order mark is logged as `Failed to restore`, as before.
 
+  A line that ends in a backslash goes on in the next line, as pip reads it, so
+  a marker or an `--index-url` on the next line belongs to the requirement. A
+  requirement with a `--hash` is not restored: the hash is not passed to pip,
+  so the line is skipped with `Failed to restore`. On one line, such a
+  requirement was installed without its hash before.
+
 ## [4.7] - 2026-12-19
 
 ### Changed

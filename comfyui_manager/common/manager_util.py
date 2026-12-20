@@ -972,12 +972,28 @@ def clear_pip_cache():
     pip_map = None
 
 
+def requirement_lines(lines):
+    """Join each line that ends in a backslash with the line after it, as pip does."""
+    pending = ''
+    for line in lines:
+        is_comment = line.lstrip().startswith('#')
+        if line.rstrip('\r\n').endswith('\\') and not is_comment:
+            pending += line.rstrip('\r\n').rstrip('\\')
+            continue
+        yield pending + (' ' + line if is_comment else line)
+        pending = ''
+    if pending:
+        yield pending
+
+
 def parse_requirement_line(line):
-    line = _PIP_COMMENT_PATTERN.sub('', line).strip().rstrip('\\')
+    line = _PIP_COMMENT_PATTERN.sub('', line).strip()
     options = []
     tail = _PIP_LINE_TAIL_PATTERN.search(line)
     if tail is not None:
         line, options = line[:tail.start()], shlex.split(line[tail.start():])
+        if any(option.startswith('--hash') for option in options):
+            return None
     line, _, marker = line.partition(';')
 
     # an operator may have spaces around it, as in 'numpy < 2'
@@ -1420,7 +1436,7 @@ class PIPFixer:
 
         names = set()
         with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
-            for x in f.readlines():
+            for x in requirement_lines(f.readlines()):
                 try:
                     parsed = parse_requirement_line(x)
                     if parsed is not None and 'marker' in parsed and not Marker(parsed['marker']).evaluate():
@@ -1528,7 +1544,7 @@ class PIPFixer:
             with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
                 fixed_list = []
 
-                for x in f.readlines():
+                for x in requirement_lines(f.readlines()):
                     if not x.strip() or x.strip().startswith('#'):
                         continue
 
