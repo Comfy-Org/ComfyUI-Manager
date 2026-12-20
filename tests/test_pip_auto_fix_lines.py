@@ -53,8 +53,9 @@ def test_what_follows_an_option_is_no_part_of_the_requirement(fix_broken, caplog
     "--pre",
     "-r other.txt",
     "-e git+https://example.invalid/repo.git#egg=mypkg",
+    ".",
 ])
-def test_a_line_that_starts_with_an_option_runs_no_pip_and_is_logged(fix_broken, caplog, line):  # noqa: F811
+def test_a_line_whose_first_word_is_no_package_name_runs_no_pip_and_is_logged(fix_broken, caplog, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
         commands = fix_broken({}, pip_auto_fix=line + "\n")
 

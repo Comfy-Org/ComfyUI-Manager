@@ -983,13 +983,13 @@ def parse_requirement_line(line):
 
     # an operator or the '@' of a direct reference may have spaces around it, as in 'numpy < 2'
     tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
-    if not tokens or tokens[0].startswith('-'):    # a line of options names no requirement
+    if not tokens:
         return None
 
     package_spec, _, url = tokens[0].partition('@')
 
     pattern = re.compile(
-        r'^(?P<package>[A-Za-z0-9_.+-]+)'
+        r'^(?P<package>[A-Za-z0-9][A-Za-z0-9_.+-]*)'    # a name starts with a letter or a digit: an option or '.' names no package
         r'(?P<operator>==|>=|<=|!=|~=|>|<)?'
         r'(?P<version>[A-Za-z0-9_.+-]*)$'
     )
