@@ -785,6 +785,37 @@ def test_two_models_with_one_name_and_reference_each_show_their_own_result(page,
         "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')") == cells
 
 
+def test_a_model_the_queue_refused_leaves_the_result_of_the_other_with_its_name_and_reference(page):
+    row = {key: value for key, value in MODEL.items() if key != "id"}
+    open_menu(page)
+    page.evaluate("""async () => {
+        const { api } = await import('/scripts/api.js');
+        const fetchApi = api.fetchApi.bind(api);
+        api.fetchApi = async (path, options) => {
+            const res = await fetchApi(path, options);
+            if(path != '%s') return res;
+            const id = JSON.parse(options.body).install_model[1].id;
+            return { ...res, json: async () => ({ failed: [id], reasons: { [id]: { text: 'Invalid model install request is detected' } } }) };
+        };
+    }""" % BATCH)
+    answer(page, "/v2/externalmodel/getlist", {"models": [{**row, "filename": name} for name in ["model-x-a.safetensors", "model-x-b.safetensors"]]})
+    page.get_by_role("button", name="Model Manager", exact=True).click()
+    page.locator(".cmm-manager-grid .tg-select-icon-all").click()
+    page.locator(".cmm-manager-selection button[mode='install']").click()
+    batch = last_batch(page)
+    assert items_of(message(page, "Model not installed")) == [["Model X", "Invalid model install request is detected"]]
+    queued = batch["install_model"][0]["ui_id"]
+    report_queue(page, {"status": "in_progress", "target": queued, "batch_id": batch["batch_id"], "ui_target": "model_manager",
+                        "total_count": 1, "done_count": 1})
+    report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": 0,
+                        "nodepack_result": {}, "model_result": {queued: "success"}, "total_count": 1, "done_count": 1})
+    report_queue(page, {"status": "all-done"})
+
+    page.wait_for_function("!document.querySelector('.cmm-btn-loading')")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(
+        "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')") == ["Refresh Required", "Install"]
+
+
 def switch_comfyui(page):
     answer(page, "/v2/comfyui_manager/comfyui_versions", {"versions": ["nightly", "v0.3.60"], "current": "v0.3.59"})
     page.get_by_role("button", name="Switch ComfyUI", exact=True).click()
