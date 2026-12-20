@@ -31,8 +31,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   and before any pip option, up to whitespace followed by `-` or `#`. A line
   whose marker is empty or cannot be read is skipped with
   `Failed to restore`. The OpenCV repair leaves an OpenCV package to the list
-  only where the line that lists it applies: where its marker is false, the
-  package is brought to the version of the other OpenCV packages.
+  only where the line that lists it applies: where the line is passed over
+  because its marker is false, the package is brought to the version of the
+  other OpenCV packages. A line with two clauses, a wildcard, an extra or
+  `===` is skipped with `Failed to restore` as before, and its package stays
+  as it is, whatever the marker.
 
   A blank line and a comment line were logged as `Failed to restore`; they
   are now passed over. A comment after a requirement is left out as pip

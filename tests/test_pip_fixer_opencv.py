@@ -156,12 +156,21 @@ def test_an_opencv_line_whose_marker_is_true_here_or_cannot_be_read_leaves_openc
     assert 'Failed to restore opencv' not in caplog.text
 
 
-def test_a_line_whose_marker_cannot_be_read_does_not_stop_the_repair_of_packages_it_does_not_name(fix_broken):
-    assert fix_broken({
-        'numpy': '2.1.0',
-        'opencv-python': '4.13.0.92',
-        'opencv-python-headless': '4.10.0.84',
-    }, pip_auto_fix='numpy<2 ; python_version <\n') == ['install --no-deps opencv-python-headless==4.13.0.92']
+@pytest.mark.parametrize('line', [
+    'numpy<2 ; python_version <',
+    'numpy<2 ; "3.8" in "3.8 3.9"',  # read without an error, then `packaging` raises KeyError when it evaluates it
+])
+def test_a_line_whose_marker_cannot_be_read_does_not_stop_the_repair_of_packages_it_does_not_name(fix_broken, caplog, line):
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({
+            'numpy': '2.1.0',
+            'opencv-python': '4.13.0.92',
+            'opencv-python-headless': '4.10.0.84',
+        }, pip_auto_fix=line + '\n')
+
+    assert commands == ['install --no-deps opencv-python-headless==4.13.0.92']
+    assert 'Failed to restore opencv' not in caplog.text
+    assert f"Failed to restore '{line}" in caplog.text
 
 
 @pytest.mark.parametrize('installed', [

@@ -1429,8 +1429,8 @@ class PIPFixer:
                     parsed = parse_requirement_line(x)
                     if parsed is not None and 'marker' in parsed and not Marker(parsed['marker']).evaluate():
                         continue
-                except ValueError:
-                    pass  # a line that cannot be read still names its package
+                except Exception:
+                    pass  # a line that fix_broken() logs as failed still names its package
 
                 names.add(parse_pip_spec(x)[0])
 
