@@ -134,7 +134,6 @@ def test_other_packages_in_pip_auto_fix_do_not_stop_the_repair(fix_broken):
     'opencv-python-headless @ https://example.invalid/opencv_python_headless-4.10.0.84-py3-none-any.whl ; python_version < "3.0"',
 ])
 def test_an_opencv_line_whose_marker_is_false_here_does_not_stop_the_repair(fix_broken, line):
-    """pip_auto_fix.list passes such a line over, so it decides no version here."""
     assert fix_broken({
         'opencv-python': '4.13.0.92',
         'opencv-python-headless': '4.10.0.84',
@@ -143,7 +142,7 @@ def test_an_opencv_line_whose_marker_is_false_here_does_not_stop_the_repair(fix_
 
 @pytest.mark.parametrize('line', [
     'opencv-python-headless==4.10.0.84 ; python_version >= "3.0"',
-    'opencv-python-headless==4.10.0.84 ; python_version <',  # logged as `Failed to restore`; the line still names the package
+    'opencv-python-headless==4.10.0.84 ; python_version <',
 ])
 def test_an_opencv_line_whose_marker_is_true_here_or_cannot_be_read_leaves_opencv_to_the_list(fix_broken, caplog, line):
     with caplog.at_level(logging.ERROR):

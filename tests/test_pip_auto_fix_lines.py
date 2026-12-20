@@ -36,7 +36,6 @@ def test_a_line_that_the_installed_packages_miss_is_installed(fix_broken, instal
      "install torch==2.5.1 --index-url https://example.invalid/simple?k=v=="),
     ("mypkg @ https://example.invalid/dl?sig=abc== --index-url https://example.invalid/simple",
      "install mypkg@https://example.invalid/dl?sig=abc== --index-url https://example.invalid/simple"),
-    # pip reads no marker after an option either
     ('torch==2.5.1 --index-url https://example.invalid/simple ; python_version < "3.0"',
      "install torch==2.5.1 --index-url https://example.invalid/simple"),
 ])
@@ -119,7 +118,6 @@ def test_a_continuation_backslash_at_the_end_of_a_line_does_not_change_what_the_
 
 
 def test_a_requirement_with_its_hash_on_the_next_line_is_installed_and_the_hash_line_is_logged(fix_broken, caplog):  # noqa: F811
-    """The shape `pip-compile --generate-hashes` writes; each line is read on its own."""
     hash_line = "    --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     with caplog.at_level(logging.ERROR):
         commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=f"numpy==1.26.4 ; {TRUE_HERE} \\\n{hash_line}\n")
@@ -144,7 +142,7 @@ def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken
 @pytest.mark.parametrize("line, address", [
     (f"mypkg @ {WHEEL}", WHEEL),
     (f"mypkg@{WHEEL}", WHEEL),
-    (f"mypkg @ {WHEEL}#sha256=0123", f"{WHEEL}#sha256=0123"),  # the '#' of a fragment starts no comment
+    (f"mypkg @ {WHEEL}#sha256=0123", f"{WHEEL}#sha256=0123"),
     ("mypkg @ git+https://example.invalid/repo.git@v1.0#egg=mypkg", "git+https://example.invalid/repo.git@v1.0#egg=mypkg"),
 ])
 def test_a_direct_reference_that_is_not_installed_is_installed_from_its_address(fix_broken, line, address):  # noqa: F811

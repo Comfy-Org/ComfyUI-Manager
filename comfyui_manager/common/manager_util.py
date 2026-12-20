@@ -973,7 +973,6 @@ def clear_pip_cache():
 
 
 def parse_requirement_line(line):
-    # the order pip splits a line in: the comment, a continuation backslash, the options, and only then the marker
     line = _PIP_COMMENT_PATTERN.sub('', line).strip().rstrip('\\')
     options = []
     tail = _PIP_LINE_TAIL_PATTERN.search(line)
@@ -981,7 +980,7 @@ def parse_requirement_line(line):
         line, options = line[:tail.start()], shlex.split(line[tail.start():])
     line, has_marker, marker = line.partition(';')
 
-    # an operator or the '@' of a direct reference may have spaces around it, as in 'numpy < 2'
+    # an operator may have spaces around it, as in 'numpy < 2'
     tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
     if not tokens:
         return None
@@ -989,7 +988,7 @@ def parse_requirement_line(line):
     package_spec, _, url = tokens[0].partition('@')
 
     pattern = re.compile(
-        r'^(?P<package>[A-Za-z0-9][A-Za-z0-9_.+-]*)'    # a name starts with a letter or a digit: an option or '.' names no package
+        r'^(?P<package>[A-Za-z0-9][A-Za-z0-9_.+-]*)'
         r'(?P<operator>==|>=|<=|!=|~=|>|<)?'
         r'(?P<version>[A-Za-z0-9_.+-]*)$'
     )
@@ -1414,10 +1413,7 @@ class PIPFixer:
         self.manager_files_path = manager_files_path
 
     def pip_auto_fix_names(self):
-        """Return the normalized names of the packages listed in pip_auto_fix.list.
-
-        A line whose environment marker is false here lists nothing, as in fix_broken().
-        """
+        """Return the normalized names of the packages listed in pip_auto_fix.list."""
         pip_auto_fix_path = os.path.join(self.manager_files_path, "pip_auto_fix.list")
         if not os.path.exists(pip_auto_fix_path):
             return set()
@@ -1430,7 +1426,7 @@ class PIPFixer:
                     if parsed is not None and 'marker' in parsed and not Marker(parsed['marker']).evaluate():
                         continue
                 except Exception:
-                    pass  # a line that fix_broken() logs as failed still names its package
+                    pass
 
                 names.add(parse_pip_spec(x)[0])
 
