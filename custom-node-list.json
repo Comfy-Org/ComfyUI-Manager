@@ -63051,6 +63051,17 @@
             "description": "ComfyUI custom nodes for X-APIKEY integrating OpenAI-compatible LLM prompt enhancement, 4K image generation, XVoice speech synthesis, and live model inspection."
         },
         {
+            "author": "DenisKochetov",
+            "title": "ComfyUI-FLiTo",
+            "id": "flito",
+            "reference": "https://github.com/DenisKochetov/ComfyUI-FLiTo",
+            "files": [
+                "https://github.com/DenisKochetov/ComfyUI-FLiTo"
+            ],
+            "install_type": "git-clone",
+            "description": "Fast one-step image-to-3D with Apple FLiTo, interactive Gaussian splat preview, and a workflow for colored mesh and GLB export. Requires an NVIDIA CUDA GPU with BF16 support. Model licensed for non-commercial research."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63268,17 +63279,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "DenisKochetov",
-            "title": "ComfyUI-FLiTo",
-            "id": "flito",
-            "reference": "https://github.com/DenisKochetov/ComfyUI-FLiTo",
-            "files": [
-                "https://github.com/DenisKochetov/ComfyUI-FLiTo"
-            ],
-            "install_type": "git-clone",
-            "description": "Fast one-step image-to-3D with Apple FLiTo, interactive Gaussian splat preview, and a workflow for colored mesh and GLB export. Requires an NVIDIA CUDA GPU with BF16 support. Model licensed for non-commercial research."
         }
     ]
 }
