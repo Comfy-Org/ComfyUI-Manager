@@ -27,6 +27,7 @@ import time
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
+from packaging.markers import Marker
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, Specifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -972,12 +973,17 @@ def clear_pip_cache():
 
 
 def parse_requirement_line(line):
-    # an operator may have spaces around it, as in 'numpy < 2'
-    tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>])\s*', r'\1', line))
+    line = _PIP_COMMENT_PATTERN.sub('', line)
+    marker = re.search(r';(.*?)(?=\s-|$)', line)    # an environment marker ends at a pip option
+    if marker is not None:
+        line = line[:marker.start()] + line[marker.end():]
+
+    # an operator or the '@' of a direct reference may have spaces around it, as in 'numpy < 2'
+    tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
     if not tokens:
         return None
 
-    package_spec = tokens[0]
+    package_spec, _, url = tokens[0].partition('@')
 
     pattern = re.compile(
         r'^(?P<package>[A-Za-z0-9_.+-]+)'
@@ -1008,6 +1014,12 @@ def parse_requirement_line(line):
 
     if index_url is not None:
         res['index_url'] = index_url
+
+    if url:
+        res['url'] = url
+
+    if marker is not None:
+        res['marker'] = marker.group(1)
 
     return res
 
@@ -1509,6 +1521,9 @@ class PIPFixer:
 
                     try:
                         parsed = parse_requirement_line(x)
+                        if 'marker' in parsed and not Marker(parsed['marker']).evaluate():
+                            continue
+
                         need_to_reinstall = True
 
                         normalized_name = normalize_pip_name(parsed['package'])
@@ -1524,6 +1539,8 @@ class PIPFixer:
                             cmd_args = ['install', parsed['package']]
                             if 'version' in parsed and 'operator' in parsed:
                                 cmd_args[-1] += parsed['operator']+parsed['version']
+                            elif 'url' in parsed:
+                                cmd_args[-1] += '@'+parsed['url']
 
                             if 'index_url' in parsed:
                                 cmd_args.append('--index-url')

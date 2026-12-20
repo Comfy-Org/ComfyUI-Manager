@@ -9,13 +9,26 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
-- A line of `pip_auto_fix.list` can hold a name alone or a clause with spaces
-  around its operator. A line that held only a name, such as `onnxruntime`,
-  or a spaced clause, such as `numpy < 2`, ran `pip install` with no package.
-  A name alone now installs the package when it is not installed, and any
-  installed version meets it. `numpy < 2` is read as `numpy<2`. A blank line
-  and a comment line were logged as `Failed to restore`; they are now passed
-  over.
+- A line of `pip_auto_fix.list` can hold a name alone, a clause with spaces
+  around its operator, an environment marker and a direct reference. A line
+  that held only a name, such as `onnxruntime`, a spaced clause, such as
+  `numpy < 2`, or a direct reference, such as
+  `mypkg @ https://example.com/mypkg-1.0-py3-none-any.whl`, ran `pip install`
+  with no package. A name alone now installs the package when it is not
+  installed, and any installed version meets it. `numpy < 2` is read as
+  `numpy<2`. A direct reference, with or without spaces around `@`, is
+  installed from its address when the package is not installed.
+
+  An environment marker was not read: `numpy<2 ; python_version < "3.10"` was
+  applied on every Python, and with the `;` right after the clause the line
+  was skipped with `Failed to restore`. A line is now applied only where its
+  marker is true. A line whose marker cannot be read is skipped with
+  `Failed to restore`.
+
+  A blank line and a comment line were logged as `Failed to restore`; they
+  are now passed over. A comment after a requirement is left out as pip
+  leaves it out: one with an apostrophe made the line `Failed to restore`,
+  and an `--index-url` in it was passed to pip.
 
 ## [4.7] - 2026-12-19
 
