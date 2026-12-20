@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `mypkg @ https://example.com/mypkg-1.0-py3-none-any.whl`, ran `pip install`
   with no package. A name alone now installs the package when it is not
   installed, and any installed version meets it. `numpy < 2` is read as
-  `numpy<2`. Two clauses without a comma, as in `numpy>=1.26 <2`, were applied
-  by the first clause alone; pip refuses such a line, and it is now skipped
-  with `Failed to restore`. A direct reference such as that one, with or without spaces
+  `numpy<2`. A line that holds more than
+  one requirement, as in `numpy>=1.26 <2` or `numpy 1.26.4`, was read by its first
+  word, and a clause without a version, as in `numpy==`, ran `pip install` with
+  no package; pip refuses such lines, and they are now skipped with
+  `Failed to restore`. A direct reference such as that one, with or without spaces
   around `@`, is installed from its address when the package is not
   installed. One with an extra after the name or with a `;` in the address is
   not restored, as before, and a backslash in the address is lost, so a
