@@ -29,6 +29,39 @@ def test_a_line_that_the_installed_packages_miss_is_installed(fix_broken, instal
     assert fix_broken(installed, pip_auto_fix=line + "\n") == [command]
 
 
+@pytest.mark.parametrize("line, command", [
+    ("torch==2.5.1 --index-url https://example.invalid/simple;v=1/",
+     "install torch==2.5.1 --index-url https://example.invalid/simple;v=1/"),
+    ("torch==2.5.1 --index-url https://example.invalid/simple?k=v== --extra-index-url https://example.invalid/x",
+     "install torch==2.5.1 --index-url https://example.invalid/simple?k=v=="),
+    ("mypkg @ https://example.invalid/dl?sig=abc== --index-url https://example.invalid/simple",
+     "install mypkg@https://example.invalid/dl?sig=abc== --index-url https://example.invalid/simple"),
+    # pip reads no marker after an option either
+    ('torch==2.5.1 --index-url https://example.invalid/simple ; python_version < "3.0"',
+     "install torch==2.5.1 --index-url https://example.invalid/simple"),
+])
+def test_what_follows_an_option_is_no_part_of_the_requirement(fix_broken, caplog, line, command):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        assert fix_broken({"torch": "2.5.0"}, pip_auto_fix=line + "\n") == [command]
+
+    assert "Failed to restore" not in caplog.text
+
+
+@pytest.mark.parametrize("line", [
+    "--index-url https://example.invalid/simple",
+    "--extra-index-url https://example.invalid/simple",
+    "--pre",
+    "-r other.txt",
+    "-e git+https://example.invalid/repo.git#egg=mypkg",
+])
+def test_a_line_that_starts_with_an_option_runs_no_pip_and_is_logged(fix_broken, caplog, line):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({}, pip_auto_fix=line + "\n")
+
+    assert commands == []
+    assert f"Failed to restore '{line}" in caplog.text
+
+
 FALSE_HERE = 'python_version < "3.0"'
 TRUE_HERE = 'python_version >= "3.0"'
 INDEX = "https://example.invalid/whl/cu124"
@@ -58,6 +91,7 @@ def test_a_line_whose_marker_is_false_here_runs_no_pip(fix_broken, caplog, insta
     ({"numpy": "2.1.0"}, f"numpy < 2 ; {TRUE_HERE}", ["install numpy<2"]),
     ({"numpy": "2.1.0"}, f"numpy<2 ; {TRUE_HERE}", ["install numpy<2"]),
     ({"numpy": "2.1.0"}, f"numpy<2; {TRUE_HERE}", ["install numpy<2"]),
+    ({"numpy": "2.1.0"}, 'numpy<2 ; platform_machine != "x86-64-none"', ["install numpy<2"]),
     ({"torch": "2.5.0"}, f"torch==2.5.1 ; {TRUE_HERE} --index-url {INDEX}", [f"install torch==2.5.1 --index-url {INDEX}"]),
     ({}, f"mypkg @ {WHEEL} ; {TRUE_HERE}", [f"install mypkg@{WHEEL}"]),
 ])
@@ -68,7 +102,36 @@ def test_a_line_whose_marker_is_true_here_does_what_it_does_without_the_marker(f
     assert "Failed to restore" not in caplog.text
 
 
-@pytest.mark.parametrize("line", ["numpy<2 ; python_version <", 'numpy<2 ; no_such_variable == "1"', "numpy<2 ;"])
+@pytest.mark.parametrize("installed, lines, commands", [
+    ({"numpy": "2.1.0"}, f"numpy<2 ; {TRUE_HERE} \\\n", ["install numpy<2"]),
+    ({"numpy": "2.1.0"}, f"numpy<2 ; {TRUE_HERE}\\\n", ["install numpy<2"]),
+    ({"numpy": "1.26.4"}, f"numpy<2 ; {TRUE_HERE} \\\n", []),
+    ({"numpy": "2.1.0"}, f"numpy<2 ; {FALSE_HERE} \\\n", []),
+    ({"torch": "2.5.0"}, f"torch==2.5.1 --index-url {INDEX} \\\n", [f"install torch==2.5.1 --index-url {INDEX}"]),
+    ({"numpy": "2.1.0"}, "numpy<2 \\", ["install numpy<2"]),
+])
+def test_a_continuation_backslash_at_the_end_of_a_line_does_not_change_what_the_line_does(fix_broken, caplog, installed, lines, commands):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        assert fix_broken(installed, pip_auto_fix=lines) == commands
+
+    assert "Failed to restore" not in caplog.text
+
+
+def test_a_requirement_with_its_hash_on_the_next_line_is_installed_and_the_hash_line_is_logged(fix_broken, caplog):  # noqa: F811
+    """The shape `pip-compile --generate-hashes` writes; each line is read on its own."""
+    hash_line = "    --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=f"numpy==1.26.4 ; {TRUE_HERE} \\\n{hash_line}\n")
+
+    assert commands == ["install numpy==1.26.4"]
+    assert [r.getMessage() for r in caplog.records if "Failed to restore" in r.getMessage()] == [
+        f"[ComfyUI-Manager] Failed to restore '{hash_line}\n'"]
+
+
+@pytest.mark.parametrize("line", [
+    "numpy<2 ; python_version <", 'numpy<2 ; no_such_variable == "1"', "numpy<2 ;",
+    'numpy<2 ; platform_machine != "no -such"',  # pip ends the requirement at ' -' too, and refuses the line
+])
 def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken, caplog, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
         commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=line + "\n")
@@ -81,6 +144,7 @@ def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken
     (f"mypkg @ {WHEEL}", WHEEL),
     (f"mypkg@{WHEEL}", WHEEL),
     (f"mypkg @ {WHEEL}#sha256=0123", f"{WHEEL}#sha256=0123"),  # the '#' of a fragment starts no comment
+    ("mypkg @ git+https://example.invalid/repo.git@v1.0#egg=mypkg", "git+https://example.invalid/repo.git@v1.0#egg=mypkg"),
 ])
 def test_a_direct_reference_that_is_not_installed_is_installed_from_its_address(fix_broken, line, address):  # noqa: F811
     assert fix_broken({}, pip_auto_fix=line + "\n") == [f"install mypkg@{address}"]

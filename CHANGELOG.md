@@ -16,13 +16,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `mypkg @ https://example.com/mypkg-1.0-py3-none-any.whl`, ran `pip install`
   with no package. A name alone now installs the package when it is not
   installed, and any installed version meets it. `numpy < 2` is read as
-  `numpy<2`. A direct reference, with or without spaces around `@`, is
-  installed from its address when the package is not installed.
+  `numpy<2`. A direct reference such as that one, with or without spaces
+  around `@`, is installed from its address when the package is not
+  installed. One with an extra after the name, or with a `;` or a backslash in
+  the address, is not restored, as before. A line that starts with a pip
+  option names no package: `--index-url URL` and `-r other.txt` ran
+  `pip install` without one. Such a line is now skipped with
+  `Failed to restore`.
 
   An environment marker was not read: `numpy<2 ; python_version < "3.10"` was
   applied on every Python, and with the `;` right after the clause the line
   was skipped with `Failed to restore`. A line is now applied only where its
-  marker is true. A line whose marker cannot be read is skipped with
+  marker is true. The marker is read where pip reads it: after the requirement
+  and before any pip option, up to whitespace followed by `-` or `#`. A line
+  whose marker is empty or cannot be read is skipped with
   `Failed to restore`. The OpenCV repair leaves an OpenCV package to the list
   only where the line that lists it applies: where its marker is false, the
   package is brought to the version of the other OpenCV packages.
@@ -30,7 +37,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   A blank line and a comment line were logged as `Failed to restore`; they
   are now passed over. A comment after a requirement is left out as pip
   leaves it out: one with an apostrophe made the line `Failed to restore`,
-  and an `--index-url` in it was passed to pip.
+  and an `--index-url` in it was passed to pip. The first line of a file that
+  starts with a byte order mark is logged as `Failed to restore`, as before.
 
 ## [4.7] - 2026-12-19
 

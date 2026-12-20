@@ -973,14 +973,17 @@ def clear_pip_cache():
 
 
 def parse_requirement_line(line):
-    line = _PIP_COMMENT_PATTERN.sub('', line)
-    marker = re.search(r';(.*?)(?=\s-|$)', line)    # an environment marker ends at a pip option
-    if marker is not None:
-        line = line[:marker.start()] + line[marker.end():]
+    # the order pip splits a line in: the comment, a continuation backslash, the options, and only then the marker
+    line = _PIP_COMMENT_PATTERN.sub('', line).strip().rstrip('\\')
+    options = []
+    tail = _PIP_LINE_TAIL_PATTERN.search(line)
+    if tail is not None:
+        line, options = line[:tail.start()], shlex.split(line[tail.start():])
+    line, has_marker, marker = line.partition(';')
 
     # an operator or the '@' of a direct reference may have spaces around it, as in 'numpy < 2'
     tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
-    if not tokens:
+    if not tokens or tokens[0].startswith('-'):    # a line of options names no requirement
         return None
 
     package_spec, _, url = tokens[0].partition('@')
@@ -999,10 +1002,10 @@ def parse_requirement_line(line):
     version = m.group('version') or None
 
     index_url = None
-    if '--index-url' in tokens:
-        idx = tokens.index('--index-url')
-        if idx + 1 < len(tokens):
-            index_url = tokens[idx + 1]
+    if '--index-url' in options:
+        idx = options.index('--index-url')
+        if idx + 1 < len(options):
+            index_url = options[idx + 1]
 
     res = {'package': package}
 
@@ -1018,8 +1021,8 @@ def parse_requirement_line(line):
     if url:
         res['url'] = url
 
-    if marker is not None:
-        res['marker'] = marker.group(1)
+    if has_marker:
+        res['marker'] = marker
 
     return res
 
