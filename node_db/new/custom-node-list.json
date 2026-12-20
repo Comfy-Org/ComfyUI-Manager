@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "rookiestar28",
+            "title": "ComfyUI-FilmHouse",
+            "id": "comfyui-filmhouse",
+            "reference": "https://github.com/rookiestar28/ComfyUI-FilmHouse",
+            "files": [
+                "https://github.com/rookiestar28/ComfyUI-FilmHouse"
+            ],
+            "install_type": "git-clone",
+            "description": "Pro-grade cinematic finishing for ComfyUI. 16 GPU-accelerated nodes for sharpening, color grading, tone mapping and film grain, each with a built-in live-preview editor and presets."
+        },
+        {
             "author": "thieuhoangviet",
             "title": "ComfyUI-XAPIKEY (Unified LLM, 4K Image & XVoice TTS)",
             "id": "comfyui-xapikey",
