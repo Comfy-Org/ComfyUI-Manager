@@ -752,6 +752,34 @@ def test_the_row_of_a_model_says_refresh_required_only_when_its_download_succeed
     assert page.evaluate("errors") == []
 
 
+@pytest.mark.parametrize("field, values", [
+    ("url", ["https://example.test/a/model-x.safetensors", "https://example.test/b/model-x.safetensors"]),
+    ("save_path", ["checkpoints/a", "checkpoints/b"]),
+    ("filename", ["model-x-a.safetensors", "model-x-b.safetensors"]),
+], ids=["url", "save-path", "filename"])
+def test_two_models_with_one_name_and_reference_each_show_their_own_result(page, field, values):
+    results = dict(zip(values, [DOWNLOAD_FAILED, "success"]))
+    open_menu(page)
+    answer(page, "/v2/externalmodel/getlist", {"models": [{**MODEL, field: value} for value in values]})
+    page.get_by_role("button", name="Model Manager", exact=True).click()
+    page.locator(".cmm-manager-grid .tg-select-icon-all").click()
+    page.locator(".cmm-manager-selection button[mode='install']").click()
+    batch = last_batch(page)
+    model_result = {}
+    for model in batch["install_model"]:
+        model_result[model["ui_id"]] = results[model[field]]
+        report_queue(page, {"status": "in_progress", "target": model["ui_id"], "batch_id": batch["batch_id"], "ui_target": "model_manager",
+                            "total_count": 2, "done_count": len(model_result)})
+    report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": 0,
+                        "nodepack_result": {}, "model_result": model_result, "total_count": 2, "done_count": len(model_result)})
+    report_queue(page, {"status": "all-done"})
+
+    box = message(page, "Model not installed")
+    assert box.locator(".cm-message-body > p").all_inner_texts() == ["1 of 2 models were installed."]
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(
+        "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')") == ["Install", "Refresh Required"]
+
+
 def switch_comfyui(page):
     answer(page, "/v2/comfyui_manager/comfyui_versions", {"versions": ["nightly", "v0.3.60"], "current": "v0.3.59"})
     page.get_by_role("button", name="Switch ComfyUI", exact=True).click()

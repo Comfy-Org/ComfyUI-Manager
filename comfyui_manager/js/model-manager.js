@@ -680,7 +680,7 @@ export class ModelManager {
 			const { type, base, name, reference, installed } = item;
 			item.originalData = JSON.parse(JSON.stringify(item));
 			item.size = this.sizeToBytes(item.size);
-			item.hash = md5(name + reference);
+			item.hash = md5(JSON.stringify([name, reference, item.url, item.save_path, item.filename]));
 			item.id = i + 1;
 
 			if (installed === "True") {
