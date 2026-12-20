@@ -982,15 +982,15 @@ def parse_requirement_line(line):
 
     # an operator may have spaces around it, as in 'numpy < 2'
     tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
-    if not tokens:
+    if len(tokens) != 1:
         return None
 
     package_spec, _, url = tokens[0].partition('@')
 
     pattern = re.compile(
         r'^(?P<package>[A-Za-z0-9][A-Za-z0-9_.+-]*)'
-        r'(?P<operator>==|>=|<=|!=|~=|>|<)?'
-        r'(?P<version>[A-Za-z0-9_.+-]*)$'
+        r'(?:(?P<operator>==|>=|<=|!=|~=|>|<)'
+        r'(?P<version>[A-Za-z0-9_.+-]+))?$'
     )
     m = pattern.match(package_spec)
     if not m:

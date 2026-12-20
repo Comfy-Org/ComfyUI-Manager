@@ -127,7 +127,7 @@ def test_a_requirement_with_its_hash_on_the_next_line_is_installed_and_the_hash_
         f"[ComfyUI-Manager] Failed to restore '{hash_line}\n'"]
 
 
-@pytest.mark.parametrize("line", ["numpy<2 ;", "numpy<2;", "numpy < 2 ;  # pin"])
+@pytest.mark.parametrize("line", ["numpy<2 ;", "numpy<2;", "numpy < 2 ;  # pin", "numpy<2 ; \\"])
 def test_a_line_whose_marker_is_empty_does_what_it_does_without_the_marker(fix_broken, caplog, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
         commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=line + "\n")
@@ -143,6 +143,16 @@ def test_a_line_whose_marker_is_empty_does_what_it_does_without_the_marker(fix_b
 def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken, caplog, line):  # noqa: F811
     with caplog.at_level(logging.ERROR):
         commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=line + "\n")
+
+    assert commands == []
+    assert f"Failed to restore '{line}" in caplog.text
+
+
+@pytest.mark.parametrize("installed", [{}, {"numpy": "2.1.0"}, {"numpy": "1.26.4"}], ids=["absent", "another-version", "that-version"])
+@pytest.mark.parametrize("line", ["numpy 1.26.4", "numpy==", "numpy (<2)", "numpy>=1.26 <2", "numpy<2 or so"])
+def test_a_line_with_more_than_one_requirement_or_half_a_clause_runs_no_pip_and_is_logged(fix_broken, caplog, installed, line):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken(installed, pip_auto_fix=line + "\n")
 
     assert commands == []
     assert f"Failed to restore '{line}" in caplog.text
