@@ -62143,9 +62143,7 @@
             "author": "yourknife",
             "title": "ComfyUI_SaveJPEG",
             "reference": "https://github.com/yourknife/ComfyUI_SaveJPEG",
-            "files": [
-                "https://github.com/yourknife/ComfyUI_SaveJPEG"
-            ],
+            "files": ["https://github.com/yourknife/ComfyUI_SaveJPEG"],
             "install_type": "git-clone",
             "description": "Saves any input image as JPEG to the ComfyUI output directory (selectable .jpg/.jpeg extension, quality, background fill for transparent pixels, timestamp filename prefix)."
         },
@@ -62498,9 +62496,7 @@
             "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
             "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
-            "files": [
-                "https://github.com/statite-ai/ComfyUI-StrideAR"
-            ],
+            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
             "install_type": "git-clone",
             "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
@@ -63023,6 +63019,17 @@
             "description": "Quality-of-life workflow tools for ComfyUI: Run Button, Open Folder, Clear Previews, Revert to Saved, plus tile helpers for tiled upscaling."
         },
         {
+            "author": "thieuhoangviet",
+            "title": "ComfyUI-XAPIKEY (Unified LLM, 4K Image & XVoice TTS)",
+            "id": "comfyui-xapikey",
+            "reference": "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY",
+            "files": [
+                "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for X-APIKEY integrating OpenAI-compatible LLM prompt enhancement, 4K image generation, XVoice speech synthesis, and live model inspection."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63240,17 +63247,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "thieuhoangviet",
-            "title": "ComfyUI-XAPIKEY (Unified LLM, 4K Image & XVoice TTS)",
-            "id": "comfyui-xapikey",
-            "reference": "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY",
-            "files": [
-                "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI custom nodes for X-APIKEY integrating OpenAI-compatible LLM prompt enhancement, 4K image generation, XVoice speech synthesis, and live model inspection."
         }
     ]
 }
