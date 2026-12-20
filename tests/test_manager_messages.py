@@ -757,10 +757,15 @@ def test_the_row_of_a_model_says_refresh_required_only_when_its_download_succeed
     ("save_path", ["checkpoints/a", "checkpoints/b"]),
     ("filename", ["model-x-a.safetensors", "model-x-b.safetensors"]),
 ], ids=["url", "save-path", "filename"])
-def test_two_models_with_one_name_and_reference_each_show_their_own_result(page, field, values):
-    results = dict(zip(values, [DOWNLOAD_FAILED, "success"]))
+@pytest.mark.parametrize("results, cells", [
+    ([DOWNLOAD_FAILED, "success"], ["Install", "Refresh Required"]),
+    (["success", DOWNLOAD_FAILED], ["Refresh Required", "Install"]),
+], ids=["failed-first", "failed-last"])
+def test_two_models_with_one_name_and_reference_each_show_their_own_result(page, field, values, results, cells):
+    results = dict(zip(values, results))
+    row = {key: value for key, value in MODEL.items() if key != "id"}
     open_menu(page)
-    answer(page, "/v2/externalmodel/getlist", {"models": [{**MODEL, field: value} for value in values]})
+    answer(page, "/v2/externalmodel/getlist", {"models": [{**row, field: value} for value in values]})
     page.get_by_role("button", name="Model Manager", exact=True).click()
     page.locator(".cmm-manager-grid .tg-select-icon-all").click()
     page.locator(".cmm-manager-selection button[mode='install']").click()
@@ -777,7 +782,7 @@ def test_two_models_with_one_name_and_reference_each_show_their_own_result(page,
     box = message(page, "Model not installed")
     assert box.locator(".cm-message-body > p").all_inner_texts() == ["1 of 2 models were installed."]
     assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(
-        "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')") == ["Install", "Refresh Required"]
+        "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')") == cells
 
 
 def switch_comfyui(page):
