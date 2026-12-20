@@ -63073,6 +63073,17 @@
             "description": "Fast one-step image-to-3D with Apple FLiTo, interactive Gaussian splat preview, and a workflow for colored mesh and GLB export. Requires an NVIDIA CUDA GPU with BF16 support. Model licensed for non-commercial research."
         },
         {
+            "author": "ModelPop AI",
+            "title": "ModelPop AI Multimodal API Nodes",
+            "id": "comfyui-modelpop",
+            "reference": "https://github.com/modelpop-ai/comfyui-modelpop",
+            "files": [
+                "https://github.com/modelpop-ai/comfyui-modelpop"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI custom nodes for ModelPop AI (https://modelpop.dev): dynamic /api/pricing discovery and custom_model_id for Seedance 2.5 (Flash & Native 4K), MiniMax-H3 (9 free reference images), GPT Image 2.6, Nano Banana Pro/2.1/3, Seedream 5.5, Midjourney V8.2/V7 REST (no Discord), Wan 3.0, HappyWan, and Grok Imagine Video 1.5 — pay-as-you-go with no charge for failed generations."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
