@@ -972,8 +972,7 @@ def clear_pip_cache():
     pip_map = None
 
 
-def requirement_lines(lines):
-    """Join each line that ends in a backslash with the line after it, as pip does."""
+def join_continued_lines(lines):
     pending = ''
     for line in lines:
         is_comment = line.lstrip().startswith('#')
@@ -1391,7 +1390,7 @@ class PIPFixer:
 
         names = set()
         with open(pip_auto_fix_path, 'r', encoding="utf-8-sig", errors="ignore") as f:
-            for x in requirement_lines(f.readlines()):
+            for x in join_continued_lines(f.readlines()):
                 try:
                     requirement, marker, _ = parse_requirement_line(x)
                 except ValueError:
@@ -1503,7 +1502,7 @@ class PIPFixer:
             with open(pip_auto_fix_path, 'r', encoding="utf-8-sig", errors="ignore") as f:
                 fixed_list = []
 
-                for x in requirement_lines(f.readlines()):
+                for x in join_continued_lines(f.readlines()):
                     if not x.strip() or x.strip().startswith('#'):
                         continue
 
