@@ -1,17 +1,6 @@
 {
     "custom_nodes": [
         {
-            "author": "vantang",
-            "title": "mflux Runner for Apple Silicon",
-            "id": "mflux-runner",
-            "reference": "https://github.com/vantang/ComfyUI-mflux-Runner",
-            "files": [
-                "https://github.com/vantang/ComfyUI-mflux-Runner"
-            ],
-            "install_type": "git-clone",
-            "description": "Run local FLUX.2 Klein 4B Q8 on Apple Silicon with dynamic LoRA, image editing and per-image memory release. Requires mflux and MLX."
-        },
-        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
@@ -53767,6 +53756,17 @@
             ],
             "install_type": "git-clone",
             "description": "Connect cloud image and video generation APIs to composable ComfyUI workflows."
+        },
+        {
+            "author": "vantang",
+            "title": "mflux Runner for Apple Silicon",
+            "id": "mflux-runner",
+            "reference": "https://github.com/vantang/ComfyUI-mflux-Runner",
+            "files": [
+                "https://github.com/vantang/ComfyUI-mflux-Runner"
+            ],
+            "install_type": "git-clone",
+            "description": "Run local FLUX.2 Klein 4B Q8 on Apple Silicon with dynamic LoRA, image editing and per-image memory release. Requires mflux and MLX."
         },
         {
             "author": "elowbe",

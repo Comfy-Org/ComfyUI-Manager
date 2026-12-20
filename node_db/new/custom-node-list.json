@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "vantang",
+            "title": "mflux Runner for Apple Silicon",
+            "id": "mflux-runner",
+            "reference": "https://github.com/vantang/ComfyUI-mflux-Runner",
+            "files": [
+                "https://github.com/vantang/ComfyUI-mflux-Runner"
+            ],
+            "install_type": "git-clone",
+            "description": "Run local FLUX.2 Klein 4B Q8 on Apple Silicon with dynamic LoRA, image editing and per-image memory release. Requires mflux and MLX."
+        },
+        {
             "author": "DenisKochetov",
             "title": "ComfyUI-FLiTo",
             "id": "flito",
