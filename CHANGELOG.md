@@ -23,7 +23,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   applied on every Python, and with the `;` right after the clause the line
   was skipped with `Failed to restore`. A line is now applied only where its
   marker is true. A line whose marker cannot be read is skipped with
-  `Failed to restore`.
+  `Failed to restore`. The OpenCV repair leaves an OpenCV package to the list
+  only where the line that lists it applies: where its marker is false, the
+  package is brought to the version of the other OpenCV packages.
 
   A blank line and a comment line were logged as `Failed to restore`; they
   are now passed over. A comment after a requirement is left out as pip

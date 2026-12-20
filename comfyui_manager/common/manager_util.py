@@ -1411,13 +1411,27 @@ class PIPFixer:
         self.manager_files_path = manager_files_path
 
     def pip_auto_fix_names(self):
-        """Return the normalized names of the packages listed in pip_auto_fix.list."""
+        """Return the normalized names of the packages listed in pip_auto_fix.list.
+
+        A line whose environment marker is false here lists nothing, as in fix_broken().
+        """
         pip_auto_fix_path = os.path.join(self.manager_files_path, "pip_auto_fix.list")
         if not os.path.exists(pip_auto_fix_path):
             return set()
 
+        names = set()
         with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
-            return {parse_pip_spec(x)[0] for x in f.readlines()}
+            for x in f.readlines():
+                try:
+                    parsed = parse_requirement_line(x)
+                    if parsed is not None and 'marker' in parsed and not Marker(parsed['marker']).evaluate():
+                        continue
+                except ValueError:
+                    pass  # a line that cannot be read still names its package
+
+                names.add(parse_pip_spec(x)[0])
+
+        return names
 
     def fix_broken(self):
         if not dependency_management_enabled:

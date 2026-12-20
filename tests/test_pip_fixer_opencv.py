@@ -8,6 +8,7 @@ each kind the one with the contrib modules. Which package was the older one make
 difference. OpenCV packages listed in pip_auto_fix.list are left to that list.
 """
 
+import logging
 import subprocess
 from types import SimpleNamespace
 
@@ -124,6 +125,43 @@ def test_other_packages_in_pip_auto_fix_do_not_stop_the_repair(fix_broken):
         'install --no-deps opencv-python==4.11.0.86',
         'install --no-deps --force-reinstall opencv-python-headless==4.11.0.86',
     ]
+
+
+@pytest.mark.parametrize('line', [
+    'opencv-python-headless==4.10.0.84 ; python_version < "3.0"',
+    'opencv-python-headless==4.10.0.84; python_version < "3.0"',
+    'opencv-python-headless ; python_version < "3.0"',
+    'opencv-python-headless @ https://example.invalid/opencv_python_headless-4.10.0.84-py3-none-any.whl ; python_version < "3.0"',
+])
+def test_an_opencv_line_whose_marker_is_false_here_does_not_stop_the_repair(fix_broken, line):
+    """pip_auto_fix.list passes such a line over, so it decides no version here."""
+    assert fix_broken({
+        'opencv-python': '4.13.0.92',
+        'opencv-python-headless': '4.10.0.84',
+    }, pip_auto_fix=line + '\n') == ['install --no-deps opencv-python-headless==4.13.0.92']
+
+
+@pytest.mark.parametrize('line', [
+    'opencv-python-headless==4.10.0.84 ; python_version >= "3.0"',
+    'opencv-python-headless==4.10.0.84 ; python_version <',  # logged as `Failed to restore`; the line still names the package
+])
+def test_an_opencv_line_whose_marker_is_true_here_or_cannot_be_read_leaves_opencv_to_the_list(fix_broken, caplog, line):
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({
+            'opencv-python': '4.13.0.92',
+            'opencv-python-headless': '4.10.0.84',
+        }, pip_auto_fix=line + '\n')
+
+    assert commands == []
+    assert 'Failed to restore opencv' not in caplog.text
+
+
+def test_a_line_whose_marker_cannot_be_read_does_not_stop_the_repair_of_packages_it_does_not_name(fix_broken):
+    assert fix_broken({
+        'numpy': '2.1.0',
+        'opencv-python': '4.13.0.92',
+        'opencv-python-headless': '4.10.0.84',
+    }, pip_auto_fix='numpy<2 ; python_version <\n') == ['install --no-deps opencv-python-headless==4.13.0.92']
 
 
 @pytest.mark.parametrize('installed', [
