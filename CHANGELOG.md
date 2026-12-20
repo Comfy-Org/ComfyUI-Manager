@@ -18,8 +18,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   installed, and any installed version meets it. `numpy < 2` is read as
   `numpy<2`. A direct reference such as that one, with or without spaces
   around `@`, is installed from its address when the package is not
-  installed. One with an extra after the name, or with a `;` or a backslash in
-  the address, is not restored, as before. A line that starts with a pip
+  installed. One with an extra after the name or with a `;` in the address is
+  not restored, as before, and a backslash in the address is lost, so a
+  Windows path is not restored either. A line that starts with a pip
   option names no package: `--index-url URL` and `-r other.txt` ran
   `pip install` without one. Such a line is now skipped with
   `Failed to restore`.
@@ -28,9 +29,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   applied on every Python, and with the `;` right after the clause the line
   was skipped with `Failed to restore`. A line is now applied only where its
   marker is true. The marker is read where pip reads it: after the requirement
-  and before any pip option, up to whitespace followed by `-` or `#`. A line
-  whose marker is empty or cannot be read is skipped with
-  `Failed to restore`. The OpenCV repair leaves an OpenCV package to the list
+  and before any pip option, up to whitespace followed by `-` or `#`. An empty
+  marker, as in `numpy<2 ;`, is no marker. A line whose marker cannot be read
+  is skipped with `Failed to restore`. The OpenCV repair leaves an OpenCV package to the list
   only where the line that lists it applies: where the line is passed over
   because its marker is false, the package is brought to the version of the
   other OpenCV packages. A line with two clauses, a wildcard, an extra or

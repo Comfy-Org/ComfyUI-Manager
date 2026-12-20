@@ -127,8 +127,17 @@ def test_a_requirement_with_its_hash_on_the_next_line_is_installed_and_the_hash_
         f"[ComfyUI-Manager] Failed to restore '{hash_line}\n'"]
 
 
+@pytest.mark.parametrize("line", ["numpy<2 ;", "numpy<2;", "numpy < 2 ;  # pin"])
+def test_a_line_whose_marker_is_empty_does_what_it_does_without_the_marker(fix_broken, caplog, line):  # noqa: F811
+    with caplog.at_level(logging.ERROR):
+        commands = fix_broken({"numpy": "2.1.0"}, pip_auto_fix=line + "\n")
+
+    assert commands == ["install numpy<2"]
+    assert "Failed to restore" not in caplog.text
+
+
 @pytest.mark.parametrize("line", [
-    "numpy<2 ; python_version <", 'numpy<2 ; no_such_variable == "1"', "numpy<2 ;",
+    "numpy<2 ; python_version <", 'numpy<2 ; no_such_variable == "1"',
     'numpy<2 ; platform_machine != "no -such"',  # pip ends the requirement at ' -' too, and refuses the line
 ])
 def test_a_line_whose_marker_cannot_be_read_runs_no_pip_and_is_logged(fix_broken, caplog, line):  # noqa: F811

@@ -978,7 +978,7 @@ def parse_requirement_line(line):
     tail = _PIP_LINE_TAIL_PATTERN.search(line)
     if tail is not None:
         line, options = line[:tail.start()], shlex.split(line[tail.start():])
-    line, has_marker, marker = line.partition(';')
+    line, _, marker = line.partition(';')
 
     # an operator may have spaces around it, as in 'numpy < 2'
     tokens = shlex.split(re.sub(r'\s*([<>=!~]=|[<>@])\s*', r'\1', line))
@@ -1020,7 +1020,7 @@ def parse_requirement_line(line):
     if url:
         res['url'] = url
 
-    if has_marker:
+    if marker.strip():
         res['marker'] = marker
 
     return res
