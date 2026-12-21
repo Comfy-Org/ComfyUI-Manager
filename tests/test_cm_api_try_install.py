@@ -335,6 +335,22 @@ def test_a_nodepack_whose_restart_was_refused_is_reported_once_comfyui_restarts(
     assert page.errors == []
 
 
+def test_a_nodepack_whose_restart_was_refused_is_reported_when_a_later_change_waits_for_the_restart_too(page):
+    ask(page, answers(reboot={"status": 403, "json": {"reason": "security_level"}}))
+    confirm(page)
+    shown(page, "The security level of the Manager does not allow this action.")
+    page.evaluate("""async (module) => {
+        window.app = {extensionManager: {dialog: {confirm: async () => { window.askedByComfyUI = true; return false; }}}};
+        (await import(module)).askAfterRestart();
+    }""", EXTENSION + "common.js")
+    reconnect(page)
+
+    enabled(page)
+    page.wait_for_timeout(300)
+    assert page.evaluate("window.askedByComfyUI") is None
+    assert page.errors == []
+
+
 @pytest.mark.parametrize("at_first", [{"fails": True}, {"status": 404, "text": "404: Not Found"}],
                          ids=["no answer", "a Manager from before the route"])
 def test_the_restart_is_told_when_the_start_could_not_be_read_as_the_page_was_loaded(page, at_first):
