@@ -326,7 +326,8 @@ def test_a_nodepack_whose_restart_was_refused_is_reported_once_comfyui_restarts(
     assert page.errors == []
 
 
-def test_a_nodepack_whose_restart_was_refused_is_reported_when_a_later_change_waits_for_the_restart_too(page):
+def test_the_page_asks_with_the_question_of_the_change_made_last(page):
+    # the later change can be a disable or an uninstall of the nodepack that was enabled: its message would say what is no longer so
     ask(page, answers(reboot={"status": 403, "json": {"error": "security_level"}}))
     confirm(page)
     shown(page, "The security level of the Manager does not allow this action.")
@@ -336,9 +337,9 @@ def test_a_nodepack_whose_restart_was_refused_is_reported_when_a_later_change_wa
     }""", EXTENSION + "common.js")
     reconnect(page)
 
-    enabled(page)
+    page.wait_for_function("window.askedByComfyUI")
     page.wait_for_timeout(300)
-    assert page.evaluate("window.askedByComfyUI") is None
+    assert page.locator("#cm-message-dialog h2").inner_text().strip() != "Nodepack enabled"
     assert page.errors == []
 
 

@@ -732,14 +732,15 @@ async function askToRefresh() {
 }
 
 // A change waits for a restart of ComfyUI: once it has restarted, the page asks with `ask` to be loaded again.
-// It asks once: a change that has no message of its own leaves the message that waits already.
+// It asks once, with the question of the change made last: the message of an earlier change can say what a
+// later one undid.
 // The change takes its place behind the connections that came back before it, so that the restart one of them
 // tells is not taken for the one this change waits for.
 // The start is read here when it could not be read before: ComfyUI has just answered. The promise ends when
 // that read has ended, for a caller that restarts ComfyUI itself.
-export function askAfterRestart(ask) {
+export function askAfterRestart(ask = askToRefresh) {
 	boot = boot.then((known) => {
-		after_restart = ask ?? after_restart ?? askToRefresh;
+		after_restart = ask;
 		return known ?? bootId();
 	});
 	return boot;
