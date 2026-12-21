@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 
 import pytest
@@ -51,8 +53,9 @@ CHILD = textwrap.dedent(
 
 
 def read(written, changes=()):
-    done = subprocess.run([sys.executable, "-c", CHILD, json.dumps([written, list(changes), str(GLOB_DIR)])],
-                          capture_output=True, text=True, timeout=180)
+    with tempfile.TemporaryDirectory() as tmp:
+        done = subprocess.run([sys.executable, "-c", CHILD, json.dumps([written, list(changes), str(GLOB_DIR)])],
+                              capture_output=True, text=True, timeout=180, env={**os.environ, "TMPDIR": tmp})
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.loads(done.stdout.strip().splitlines()[-1])
     return result["settings"], "\n".join(result["warnings"]), result["file"]

@@ -376,10 +376,9 @@ def update_parallel(nodes):
 
     i = 1
     for res in processed:
-        if res is not None:
+        if res is not None and res.result and res.action != 'skip':
             print(f"[{i}/{total}] Post update: {res.target}")
-            if res.postinstall is not None:
-                res.postinstall()
+            res.postinstall()
         i += 1
 
 

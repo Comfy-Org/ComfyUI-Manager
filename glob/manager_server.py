@@ -677,8 +677,8 @@ async def task_worker():
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
 
-        failure_shows_in_installed = kind in ('install', 'disable')
-        installed = installed_folders() if failure_shows_in_installed else None
+        change_shows_in_installed = kind in ('install', 'disable', 'update')
+        installed = installed_folders() if change_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -2208,11 +2208,15 @@ async def get_version(request):
 
 
 async def _confirm_try_install(sender, custom_node_url, msg):
-    json_obj = await core.get_data_by_mode('default', 'custom-node-list.json')
+    try:
+        json_obj = await core.get_data_by_mode('default', 'custom-node-list.json')
 
-    sender = manager_util.sanitize_tag(sender)
-    msg = manager_util.sanitize_tag(msg)
-    target = core.lookup_customnode_by_url(json_obj, custom_node_url)
+        sender = manager_util.sanitize_tag(sender)
+        msg = manager_util.sanitize_tag(msg)
+        target = core.lookup_customnode_by_url(json_obj, custom_node_url)
+    except Exception as e:
+        logging.error(f"[ComfyUI Manager API] Failed to try install '{custom_node_url}' - {type(e).__name__}: {e}")
+        return
 
     if target is not None:
         PromptServer.instance.send_sync("cm-api-try-install-customnode",
@@ -2222,7 +2226,7 @@ async def _confirm_try_install(sender, custom_node_url, msg):
 
 
 def confirm_try_install(sender, custom_node_url, msg):
-    asyncio.run(_confirm_try_install(sender, custom_node_url, msg))
+    asyncio.run_coroutine_threadsafe(_confirm_try_install(sender, custom_node_url, msg), PromptServer.instance.loop)
 
 
 cm_global.register_api('cm.try-install-custom-node', confirm_try_install)

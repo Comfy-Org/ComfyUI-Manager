@@ -22,6 +22,7 @@ SCRIPTS = {
                     if(window.saved) return {status: 200, json: async () => window.saved};
                     return {status: 404, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); }};
                 }
+                if(path == '/manager/share' && window.unanswered) throw new TypeError('Failed to fetch');
                 return {status: 200, json: async () => ({matrix: {success: true}})};
             }
         };
@@ -39,6 +40,9 @@ SCRIPTS = {
             const names = tag.split('.');
             const element = document.createElement(names.shift());
             element.classList.add(...names);
+            if(Array.isArray(props)) {
+                [props, children] = [{}, props];
+            }
             const {parent, style, ...rest} = props ?? {};
             Object.assign(element.style, style);
             Object.assign(element, rest);
@@ -222,3 +226,18 @@ def test_sharing_without_matrix_needs_no_account(page):
 
     assert page.alerts == []
     assert page.evaluate("window.requested.at(-1).body.share_destinations") == []
+
+
+def test_a_share_that_gets_no_answer_says_that_comfyui_does_not_answer(page):
+    open_dialog(page, None)
+    page.evaluate("window.unanswered = true")
+
+    share_to_matrix(page, matrix=False)
+
+    box = page.locator("#cm-message-dialog")
+    assert box.locator("h2").all_inner_texts() == ["No connection to ComfyUI"]
+    assert box.locator(".cm-message-body > p").all_inner_texts() == ["ComfyUI does not answer, so this cannot be done now.",
+                                                                     "Check that ComfyUI is running, then try again."]
+    assert box.locator(".cm-message-detail pre").text_content() == "Failed to fetch"
+    assert page.alerts == []
+    assert page.errors == []

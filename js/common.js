@@ -105,8 +105,16 @@ const MESSAGE_ICONS = {
 	progress: "mdi-loading",
 };
 
-export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart }) {
-	document.getElementById("cm-message-dialog")?.parentElement.remove();
+let close_message = () => {};
+
+// With `confirm`, the message is a question: its buttons are Cancel and one named by `confirm`, and it
+// returns a promise that is true for that one and false for any other way the message goes.
+// A question takes the keys: the focus goes to Cancel and stays in the message, Tab goes round its buttons,
+// and Escape pressed in the message answers no.
+// A message that asks nothing returns nothing and leaves the focus where it is.
+// A message that goes gives the focus back to where it was, unless something outside it has the focus by then.
+export function show_message({ title, kind = "info", text, lists = [], detail, hint, restart, confirm }) {
+	close_message();
 
 	const body = [];
 	if(text) {
@@ -144,7 +152,17 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 		body.push($el("p.cm-message-hint", [$el("i.mdi.mdi-information-outline", { ariaHidden: "true" }), $el("span", { textContent: hint })]));
 	}
 
-	const close = () => frame.remove();
+	let answer = () => {};
+	const answered = confirm && new Promise((resolve) => answer = resolve);
+	const focused = document.activeElement;
+	const close = () => {
+		if(frame.contains(document.activeElement) || document.activeElement == document.body) {
+			focused?.focus();
+		}
+		frame.remove();
+		answer(false);
+	};
+	close_message = close;
 	const footer = [];
 	if(restart) {
 		const reboot = async () => {
@@ -157,6 +175,16 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 			$el("span.cm-message-restart", { textContent: restart }),
 			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Close", onclick: close }),
 			$el("button.cm-ui-button.cm-message-primary", { type: "button", onclick: reboot }, [$el("i.mdi.mdi-restart", { ariaHidden: "true" }), $el("span", { textContent: "Restart" })])
+		);
+	}
+	else if(confirm) {
+		const agree = () => {
+			answer(true);
+			close();
+		};
+		footer.push(
+			$el("button.cm-ui-button.cm-message-secondary", { type: "button", textContent: "Cancel", onclick: close }),
+			$el("button.cm-ui-button.cm-message-primary", { type: "button", textContent: confirm, onclick: agree })
 		);
 	}
 	else {
@@ -175,6 +203,33 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	if(detail?.trimEnd().includes("\n")) {
 		frame.firstChild.classList.add("cm-message-wide");
 	}
+	if(confirm) {
+		const box = frame.firstChild;
+		// A click on the text of the question leaves the focus in the question.
+		box.tabIndex = -1;
+		frame.addEventListener("keydown", (event) => {
+			if(event.key == "Escape") {
+				close();
+			}
+			else if(event.key == "Tab") {
+				const buttons = [...box.querySelectorAll("button")];
+				const [last, next] = event.shiftKey ? [buttons[0], buttons.at(-1)] : [buttons.at(-1), buttons[0]];
+				if(document.activeElement == last || event.shiftKey && document.activeElement == box) {
+					event.preventDefault();
+					next.focus();
+				}
+			}
+		});
+		footer[0].focus();
+	}
+	return answered;
+}
+
+export const NO_CONNECTION = "No connection to ComfyUI";
+
+// For a request of a click that got no answer: ComfyUI is stopped, or this page cannot reach it.
+export function show_no_connection(exception) {
+	show_message({ kind: "error", title: NO_CONNECTION, text: "ComfyUI does not answer, so this cannot be done now.", hint: "Check that ComfyUI is running, then try again.", detail: exception.message });
 }
 
 const REFUSED_BY = {
@@ -338,11 +393,18 @@ export async function install_pip(packages) {
 		return;
 	}
 
-	const res = await api.fetchApi("/customnode/install/pip", {
-		method: "POST",
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ packages: packages }),
-	});
+	let res;
+	try {
+		res = await api.fetchApi("/customnode/install/pip", {
+			method: "POST",
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ packages: packages }),
+		});
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
 
 	if(res.status == 403) {
 		await handle403Response(res);
@@ -369,11 +431,18 @@ export async function install_via_git_url(url) {
 
 	show_message({ kind: "progress", title: "Installing nodepack", text: "Cloning the repository. This can take a minute.", detail: url });
 
-	const res = await api.fetchApi("/customnode/install/git_url", {
-		method: "POST",
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ url: url }),
-	});
+	let res;
+	try {
+		res = await api.fetchApi("/customnode/install/git_url", {
+			method: "POST",
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ url: url }),
+		});
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
 
 	if(res.status == 403) {
 		await handle403Response(res);
@@ -812,72 +881,79 @@ export async function uninstallNodes(nodeList, options = {}) {
 		mode = 'default'
 	} = options;
 
-	// Check if queue is busy
-	let stats = await api.fetchApi('/manager/queue/status');
-	stats = await stats.json();
-	if (stats.is_processing) {
-		customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
-		return { success: false, error: 'Queue is busy' };
-	}
-
-	// Confirmation dialog for uninstall
-	const confirmed = await customConfirm(`Are you sure uninstall ${title}?`);
-	if (!confirmed) {
-		return { success: false, error: 'User cancelled' };
-	}
-
-	let errorMsg = "";
-	let failure;
-	let target_items = [];
-
-	await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-
-	for (const nodeItem of nodeList) {
-		target_items.push(nodeItem);
-
-		// Titles are escaped by the caller; the name fallback is a raw pack key.
-		const displayTitle = nodeItem.title || sanitizeHTML(String(nodeItem.name));
-		onProgress(`Uninstall ${displayTitle} ...`);
-
-		const data = nodeItem.originalData || nodeItem;
-		data.channel = channel;
-		data.mode = mode;
-		data.ui_id = nodeItem.hash || md5(nodeItem.name || nodeItem.title);
-
-		const res = await api.fetchApi(`/manager/queue/uninstall`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(data)
-		});
-
-		if (res.status != 200) {
-			const { kind, reason } = await failureOf(res);
-			failure = { name: textOfHTML(displayTitle), kind, reason };
-			errorMsg = `'${displayTitle}': ${sanitizeHTML(failure.reason)}\n`;
-			break;
+	try {
+		// Check if queue is busy
+		let stats = await api.fetchApi('/manager/queue/status');
+		stats = await stats.json();
+		if (stats.is_processing) {
+			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
+			return { success: false, error: 'Queue is busy' };
 		}
-	}
 
-	if (errorMsg) {
-		onError(errorMsg);
-		show_message({ kind: failure.kind, title: "Nodepack not uninstalled", lists: [{ items: [failure] }] });
-		return { success: false, error: errorMsg, targets: target_items };
-	} else {
-		// the queue endpoints are POST-only - a GET here silently fails to start the
-		// worker, leaving every queued uninstall sitting untouched in the queue
-		// 200 = worker started, 201 = a worker was already running and will pick up
-		// the items just queued - both mean the uninstall is under way
-		const startRes = await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-		if (startRes.status !== 200 && startRes.status !== 201) {
-			errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\n`;
+		// Confirmation dialog for uninstall
+		const confirmed = await customConfirm(`Are you sure uninstall ${title}?`);
+		if (!confirmed) {
+			return { success: false, error: 'User cancelled' };
+		}
+
+		let errorMsg = "";
+		let failure;
+		let target_items = [];
+
+		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+
+		for (const nodeItem of nodeList) {
+			target_items.push(nodeItem);
+
+			// Titles are escaped by the caller; the name fallback is a raw pack key.
+			const displayTitle = nodeItem.title || sanitizeHTML(String(nodeItem.name));
+			onProgress(`Uninstall ${displayTitle} ...`);
+
+			const data = nodeItem.originalData || nodeItem;
+			data.channel = channel;
+			data.mode = mode;
+			data.ui_id = nodeItem.hash || md5(nodeItem.name || nodeItem.title);
+
+			const res = await api.fetchApi(`/manager/queue/uninstall`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(data)
+			});
+
+			if (res.status != 200) {
+				const { kind, reason } = await failureOf(res);
+				failure = { name: textOfHTML(displayTitle), kind, reason };
+				errorMsg = `'${displayTitle}': ${sanitizeHTML(failure.reason)}\n`;
+				break;
+			}
+		}
+
+		if (errorMsg) {
 			onError(errorMsg);
-			show_message({ kind: "error", title: "Nodepack not uninstalled", text: "The queue did not start, so nothing was uninstalled.", detail: await failureReason(startRes) });
+			show_message({ kind: failure.kind, title: "Nodepack not uninstalled", lists: [{ items: [failure] }] });
 			return { success: false, error: errorMsg, targets: target_items };
-		}
+		} else {
+			// the queue endpoints are POST-only - a GET here silently fails to start the
+			// worker, leaving every queued uninstall sitting untouched in the queue
+			// 200 = worker started, 201 = a worker was already running and will pick up
+			// the items just queued - both mean the uninstall is under way
+			const startRes = await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			if (startRes.status !== 200 && startRes.status !== 201) {
+				errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\n`;
+				onError(errorMsg);
+				show_message({ kind: "error", title: "Nodepack not uninstalled", text: "The queue did not start, so nothing was uninstalled.", detail: await failureReason(startRes) });
+				return { success: false, error: errorMsg, targets: target_items };
+			}
 
-		onSuccess(target_items);
-		showTerminal();
-		return { success: true, targets: target_items };
+			onSuccess(target_items);
+			showTerminal();
+			return { success: true, targets: target_items };
+		}
+	}
+	catch(exception) {
+		onError(NO_CONNECTION);
+		show_no_connection(exception);
+		return { success: false, error: NO_CONNECTION };
 	}
 }
 

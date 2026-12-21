@@ -16,6 +16,7 @@ GIT_URL = "/customnode/install/git_url"
 PIP = "/customnode/install/pip"
 URL = "https://example.test/someone/pack"
 PLAIN_TEXT = {"contentType": "text/plain"}
+NO_CONNECTION = "No connection to ComfyUI"
 
 
 def message(page, title):
@@ -27,6 +28,15 @@ def message(page, title):
     assert [error for error in page.evaluate("errors") if "ResizeObserver loop" not in error] == []
     assert page.locator(".comfy-modal").filter(visible=True).count() == 0
     return page.locator(MESSAGE)
+
+
+def no_connection(page):
+    box = message(page, NO_CONNECTION)
+    assert kind_of(box) == "error"
+    assert box.locator(".cm-message-body > p").all_inner_texts() == ["ComfyUI does not answer, so this cannot be done now.",
+                                                                     "Check that ComfyUI is running, then try again."]
+    assert box.locator(".cm-message-detail pre").text_content() == "Failed to fetch"
+    assert box.locator(".cm-message-list").count() == 0
 
 
 def kind_of(box):
@@ -177,18 +187,27 @@ class Message:
     title: str
     says: tuple = ()
     restart: bool = False
+    confirm: str = ""
     answers: dict = field(default_factory=dict)
 
 
 PACK_URL = "https://github.com/someone/Other-Pack"
 OTHER_PACK = {"id": "other-pack", "title": "Other Pack", "version": "nightly", "state": "disabled", "files": [PACK_URL],
               "repository": PACK_URL}
-TRY_INSTALL = """
+ENABLE_AND_RESTART = "Enable and restart"
+
+
+def asked(installed):
+    """An extension asks for the nodepack, which the server found in this state."""
+    return """
     await mod('cm-api.js');
     api.dispatchEvent(new CustomEvent('cm-api-try-install-customnode', {detail: {
         sender: 'Some Pack', msg: 'needed for the detector nodes',
-        target: {title: 'Other Pack', installed: 'Disabled', files: ['%s'], id: 'other-pack'}}}));
-""" % PACK_URL
+        target: {title: 'Other Pack', installed: '%s', files: ['%s'], id: 'other-pack'}}}));
+""" % (installed, PACK_URL)
+
+
+TRY_INSTALL = asked("Disabled") + "await until(() => button('%s')); button('%s').click();" % (ENABLE_AND_RESTART, ENABLE_AND_RESTART)
 QUEUE_IDLE = {"/manager/queue/status": {"json": {"is_processing": False}}}
 UNINSTALL = """
     const { uninstallNodes } = await mod('common.js');
@@ -202,6 +221,12 @@ UPDATE_ALL = """
     await until(() => requested.some((request) => request.path == '/manager/queue/start'));
     api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', model_result: {},
         nodepack_result: {'comfyui-techstoolz': {msg: 'success', title: 'ComfyUI-TechsToolz', url: 'https://example.test/techstoolz'}}}}));
+"""
+MENU_BUTTON = """
+    await mod('comfyui-manager.js');
+    window.extension.commands.find((command) => command.id == 'Comfy.Manager.Menu.ToggleVisibility').function();
+    await until(() => button('%s'));
+    button('%s').click();
 """
 COMPONENT = {"nodes": [], "links": [], "version": "1.0", "datetime": 1, "packname": "", "category": ""}
 SAVE_COMPONENT = """
@@ -252,6 +277,7 @@ QUEUE_ENDS = """
     window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() =>
         api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', %s}})), 50);
 """
+ENABLED_BY_THE_QUEUE = QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL
 MODEL = {"name": "Model A", "type": "checkpoint", "base": "SD1.5", "save_path": "default", "filename": "a.safetensors",
          "url": "https://example.test/a.safetensors", "size": "1KB", "installed": "False", "description": "a model",
          "reference": "https://example.test/a"}
@@ -296,6 +322,14 @@ DOWNLOAD_FAILED = "[Errno 13] Permission denied: '/models/vae_approx/a.pth'"
 
 
 MESSAGES = [
+    Message("ask-to-enable", ("cm-api.js", '{ kind: "info", title: "Enable nodepack?"'), "an extension asks for a disabled nodepack",
+            asked("Disabled"), "info", "Enable nodepack?",
+            ("'Some Pack' needs the nodepack 'Other Pack', which is disabled.", "'Some Pack' says: needed for the detector nodes",
+             "ComfyUI restarts after it is enabled."), confirm=ENABLE_AND_RESTART),
+    Message("needed-not-working", ("cm-api.js", '{ kind: "warning", title: "Nodepack not working"'), "an extension asks for a nodepack that is enabled",
+            asked("True"), "warning", "Nodepack not working",
+            ("'Some Pack' needs the nodepack 'Other Pack'. It is installed and enabled, so it may have failed to load, or it does not fit this version of ComfyUI.",
+             "'Some Pack' says: needed for the detector nodes", "Look for IMPORT FAILED on its row in the Custom Nodes Manager.")),
     Message("enabling", ("cm-api.js", '{ kind: "progress", title: "Enabling nodepack"'), "an extension asks for a disabled nodepack; the user agrees to enable it",
             TRY_INSTALL, "progress", "Enabling nodepack", ("Enabling 'Other Pack'. ComfyUI restarts when it is done.",),
             answers={"/customnode/getlist": {"status": 500}}),
@@ -303,10 +337,13 @@ MESSAGES = [
             TRY_INSTALL, "error", "Nodepack not enabled", ("Other Pack", "The nodepack list could not be read: HTTP 500"),
             answers={"/customnode/getlist": {"status": 500}}),
     Message("rebooting", ("cm-api.js", '{ kind: "progress", title: "Restarting ComfyUI"'), "the same, and the queue enables the nodepack",
-            QUEUE_ENDS % "model_result: {}, nodepack_result: {[md5('other-pack')]: 'success'}" + "const { md5 } = await mod('common.js');" + TRY_INSTALL,
-            "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
+            ENABLED_BY_THE_QUEUE, "progress", "Restarting ComfyUI", ("This page reconnects when ComfyUI is back.",),
             answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
-    Message("update-all", ("comfyui-manager.js", '{ kind, title: "Update All"'), "Update All of the menu ends",
+    Message("enabled-back", ("cm-api.js", '{ kind: "done", title: "Nodepack enabled"'), "the same, and ComfyUI is back",
+            ENABLED_BY_THE_QUEUE + "await until(() => shown.some((seen) => seen.title == 'Restarting ComfyUI')); api.dispatchEvent(new CustomEvent('reconnected'));",
+            "done", "Nodepack enabled", ("'Other Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload",
+            answers={"/customnode/getlist": {"json": {"channel": "default", "node_packs": {"other-pack": OTHER_PACK}}}, **QUEUE_IDLE}),
+    Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All of the menu ends",
             UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
             answers={route: {"json": answer} for route, answer in ANSWERS.items()}),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages refused by its own setting",
@@ -350,6 +387,10 @@ MESSAGES = [
     Message("component-saved", ("components-manager.js", '{ kind: "done", title: "Component saved"'),
             "Save of the component builder", SAVE_COMPONENT, "done", "Component saved", ("'pack::Pack Node' is saved into this file:", "components/pack.json"),
             answers={"/manager/component/save": {"text": "components/pack.json"}}),
+    Message("component-save-unanswered", ("common.js", '{ kind: "error", title: NO_CONNECTION'),
+            "Save of the component builder, and no answer comes", SAVE_COMPONENT, "error", NO_CONNECTION,
+            ("ComfyUI does not answer, so this cannot be done now.", "Check that ComfyUI is running, then try again.", "Failed to fetch"),
+            answers={"/manager/component/save": {"fails": True}}),
     Message("component-save-failed", ("components-manager.js", '{ kind: "error", title: "Component not saved"'),
             "Save of the component builder, and the server fails", SAVE_COMPONENT, "error", "Component not saved", ("pack::Pack Node", "HTTP 500"),
             answers={"/manager/component/save": {"status": 500}}),
@@ -533,7 +574,8 @@ def test_each_message_says_what_happened_to_what_and_why(page, row):
     assert [piece for piece in row.says if piece not in seen["body"]] == [], seen
     buttons = dict(seen["buttons"])
     assert ("Restart" in buttons) == row.restart, buttons
-    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else ["Restart" if row.restart else "Close"]), buttons
+    assert ("Cancel" in buttons) == bool(row.confirm), buttons
+    assert [name for name, primary in seen["buttons"] if primary] == ([] if row.kind == "progress" else [row.confirm or ("Restart" if row.restart else "Close")]), buttons
 
 
 @pytest.mark.parametrize("install, route, feature, flag", [
@@ -670,3 +712,75 @@ def test_a_save_that_fails_after_a_refresh_that_failed_says_the_snapshot_is_not_
     assert "Failed to fetch" in page.locator(MESSAGE).locator(".cm-message-body").inner_text()
     assert page.locator("#custom-download-message").inner_text().strip() == ""
     assert page.evaluate("errors") == ["TypeError: Failed to fetch"]
+
+
+MENU = {route: {"json": answer} for route, answer in ANSWERS.items()}
+VERSIONS = {"/comfyui_manager/comfyui_versions": {"json": {"versions": ["nightly", "v0.3.60"], "current": "v0.3.59"}}}
+SELECT_VERSION = MENU_BUTTON % ("Switch ComfyUI", "Switch ComfyUI") + """
+    await until(() => button('Select'));
+    button('Select').click();
+"""
+
+
+@pytest.mark.parametrize("server, script", [
+    ({**node_list(row_pack(state="enabled", **{"import-fail": True})), "/customnode/import_fail_info": {"fails": True}}, ROW_BUTTON % ".cn-btn-import-failed"),
+    ({GIT_URL: {"fails": True}}, f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');"),
+    ({PIP: {"fails": True}}, "const { install_pip } = await mod('common.js'); await install_pip('verify-package');"),
+    ({**MENU, **VERSIONS, "/comfyui_manager/comfyui_switch_version": {"fails": True}}, SELECT_VERSION),
+], ids=["import-failed", "git-url", "pip", "switch-version"])
+def test_a_click_whose_request_gets_no_answer_says_that_comfyui_does_not_answer(page, server, script):
+    prepare(page, server)
+    drive(page, script)
+
+    no_connection(page)
+
+
+@pytest.mark.parametrize("unanswered", ["/manager/queue/status", "/manager/queue/reset", "/manager/queue/install", "/manager/queue/start"])
+def test_an_install_of_a_row_whose_request_gets_no_answer_says_so_under_the_list_and_leaves_nothing_loading(page, unanswered):
+    prepare(page, {**node_list(row_pack()), unanswered: {"fails": True}})
+    drive(page, ROW_BUTTON % "button[mode=\"install\"]")
+
+    no_connection(page)
+    assert page.locator(".cn-manager-message").inner_text() == NO_CONNECTION
+    assert page.locator(".cn-btn-loading").count() == 0
+
+
+@pytest.mark.parametrize("unanswered", ["/manager/queue/status", "/manager/queue/reset", "/manager/queue/install_model", "/manager/queue/start"])
+def test_an_install_of_a_model_whose_request_gets_no_answer_says_so_under_the_list_and_leaves_nothing_loading(page, unanswered):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE, unanswered: {"fails": True}})
+    drive(page, MODEL_LIST)
+
+    no_connection(page)
+    assert page.locator(".cmm-manager-message").inner_text() == NO_CONNECTION
+    assert page.locator(".cmm-btn-loading").count() == 0
+
+
+@pytest.mark.parametrize("unanswered", ["/manager/queue/status", "/manager/queue/reset", "/manager/queue/uninstall", "/manager/queue/start"])
+def test_an_uninstall_whose_request_gets_no_answer_says_so_to_the_list_that_asked(page, unanswered):
+    prepare(page, {**QUEUE_IDLE, unanswered: {"fails": True}})
+    drive(page, """
+        const { uninstallNodes } = await mod('common.js');
+        await uninstallNodes([{title: 'Some Pack', name: 'some-pack'}], {onError: (text) => window.said = text});
+    """)
+
+    no_connection(page)
+    assert page.evaluate("said") == NO_CONNECTION
+
+
+def test_versions_that_get_no_answer_leave_the_list_usable(page):
+    prepare(page, {**node_list(row_pack(version="1.0.0", cnr_latest="1.0.0")), "/customnode/versions/pack-x": {"fails": True}})
+    drive(page, ROW_BUTTON % "button[mode=\"install\"]")
+
+    no_connection(page)
+    assert page.locator(".cn-manager-keywords").is_enabled()
+
+
+@pytest.mark.parametrize("name, route", [("Update ComfyUI", "/manager/queue/update_comfyui"), ("Update All", "/manager/queue/update_all"),
+                                         ("Switch ComfyUI", "/comfyui_manager/comfyui_versions")])
+def test_a_click_of_the_menu_that_gets_no_answer_leaves_the_buttons_of_the_menu_as_they_were(page, name, route):
+    prepare(page, {**MENU, route: {"fails": True}})
+    drive(page, MENU_BUTTON % (name, name))
+
+    no_connection(page)
+    assert {"Update All", "Update ComfyUI", "Switch ComfyUI", "Restart"} <= set(page.locator("#cm-manager-dialog button:enabled").all_inner_texts())
+    assert page.get_by_role("button", name="Switch ComfyUI", exact=True).evaluate("button => button.style.backgroundColor") == ""

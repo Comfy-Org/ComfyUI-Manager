@@ -9,7 +9,7 @@ import {
 	sanitizeHTML, textOfHTML, sanitizeUrl, infoToast, showTerminal, setNeedRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
 	showPopover, hidePopover, getWorkflowNodeTypes, findPackageByCnrId, analyzeWorkflowUsage, createFlyover, leven,
-	generateUUID, getDialogTheme, failureOf, failureReason, outcomeKind
+	generateUUID, getDialogTheme, failureOf, failureReason, outcomeKind, NO_CONNECTION, show_no_connection
 } from  "./common.js";
 
 // https://cenfun.github.io/turbogrid/api.html
@@ -785,11 +785,18 @@ export class CustomNodesManager {
 			};
 		}
 
-		const response = await api.fetchApi(`/customnode/import_fail_info`, {
-									method: 'POST',
-									headers: { 'Content-Type': 'application/json' },
-									body: JSON.stringify(info)
-								});
+		let response;
+		try {
+			response = await api.fetchApi(`/customnode/import_fail_info`, {
+										method: 'POST',
+										headers: { 'Content-Type': 'application/json' },
+										body: JSON.stringify(info)
+									});
+		}
+		catch(exception) {
+			show_no_connection(exception);
+			return;
+		}
 
 		const name = textOfHTML(rowItem.title);
 		if(response.status == 400) {
@@ -1493,13 +1500,21 @@ export class CustomNodesManager {
 		let res;
 		// defensive: only CNR ids reach here ('unknown' version packs never open this dialog)
 		const encoded_node_id = encodeURIComponent(node_id);
-		if(is_enable) {
-			res = await api.fetchApi(`/customnode/disabled_versions/${encoded_node_id}`, { cache: "no-store" });
+		try {
+			if(is_enable) {
+				res = await api.fetchApi(`/customnode/disabled_versions/${encoded_node_id}`, { cache: "no-store" });
+			}
+			else {
+				res = await api.fetchApi(`/customnode/versions/${encoded_node_id}`, { cache: "no-store" });
+			}
 		}
-		else {
-			res = await api.fetchApi(`/customnode/versions/${encoded_node_id}`, { cache: "no-store" });
+		catch(exception) {
+			show_no_connection(exception);
+			return;
 		}
-		this.hideLoading();
+		finally {
+			this.hideLoading();
+		}
 
 		if(res.status == 200) {
 			let obj = await res.json();
@@ -1539,122 +1554,130 @@ export class CustomNodesManager {
 	}
 
 	async installNodes(list, btn, title, selected_version) {
-		let stats = await api.fetchApi('/manager/queue/status');
-		stats = await stats.json();
-		if(stats.is_processing) {
-			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
-			return;
-		}
-
-		const { target, label, mode} = btn;
-
-		if(mode === "uninstall") {
-			title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
-
-			const confirmed = await customConfirm(`Are you sure uninstall ${title}?`);
-			if (!confirmed) {
+		try {
+			let stats = await api.fetchApi('/manager/queue/status');
+			stats = await stats.json();
+			if(stats.is_processing) {
+				customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
 				return;
 			}
-		}
 
-		if(mode === "reinstall") {
-			title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
+			const { target, label, mode} = btn;
 
-			const what = list.length > 1 ? "their folders and installs the nodepacks" : "its folder and installs the nodepack";
-			const confirmed = await customConfirm(`Reinstall ${title}? This deletes ${what} again.`);
-			if (!confirmed) {
-				return;
-			}
-		}
+			if(mode === "uninstall") {
+				title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
 
-		target.classList.add("cn-btn-loading");
-		this.showError("");
-
-		let needRestart = false;
-		let errorMsg = "";
-		let failure;
-
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-
-		// Set install_context BEFORE per-item queue enqueue calls so that any
-		// server-side synchronous completion (e.g., sync enable of an inactive
-		// node) that emits cm-queue-status before we return here still finds
-		// install_context populated in onQueueCompleted. target_items is shared
-		// by reference so further pushes below remain visible.
-		let target_items = [];
-		this.install_context = {btn: btn, targets: target_items};
-
-		for (const hash of list) {
-			const item = this.grid.getRowItemBy("hash", hash);
-			target_items.push(item);
-
-			if (!item) {
-				errorMsg = `Not found nodepack: ${hash}`;
-				failure = { name: hash, reason: "This nodepack is not in the list." };
-				break;
+				const confirmed = await customConfirm(`Are you sure uninstall ${title}?`);
+				if (!confirmed) {
+					return;
+				}
 			}
 
-			this.grid.scrollRowIntoView(item);
+			if(mode === "reinstall") {
+				title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
 
-			if (!this.focusInstall(item, mode)) {
-				this.grid.onNextUpdated(() => {
-					this.focusInstall(item, mode);
+				const what = list.length > 1 ? "their folders and installs the nodepacks" : "its folder and installs the nodepack";
+				const confirmed = await customConfirm(`Reinstall ${title}? This deletes ${what} again.`);
+				if (!confirmed) {
+					return;
+				}
+			}
+
+			target.classList.add("cn-btn-loading");
+			this.showError("");
+
+			let needRestart = false;
+			let errorMsg = "";
+			let failure;
+
+			await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+
+			// Set install_context BEFORE per-item queue enqueue calls so that any
+			// server-side synchronous completion (e.g., sync enable of an inactive
+			// node) that emits cm-queue-status before we return here still finds
+			// install_context populated in onQueueCompleted. target_items is shared
+			// by reference so further pushes below remain visible.
+			let target_items = [];
+			this.install_context = {btn: btn, targets: target_items};
+
+			for (const hash of list) {
+				const item = this.grid.getRowItemBy("hash", hash);
+				target_items.push(item);
+
+				if (!item) {
+					errorMsg = `Not found nodepack: ${hash}`;
+					failure = { name: hash, reason: "This nodepack is not in the list." };
+					break;
+				}
+
+				this.grid.scrollRowIntoView(item);
+
+				if (!this.focusInstall(item, mode)) {
+					this.grid.onNextUpdated(() => {
+						this.focusInstall(item, mode);
+					});
+				}
+
+				this.showStatus(`${label} ${item.title} ...`);
+
+				const data = item.originalData;
+				data.selected_version = selected_version;
+				data.channel = this.channel;
+				data.mode = this.mode;
+				data.ui_id = hash;
+
+				let install_mode = mode;
+				if(mode == 'switch') {
+					install_mode = 'install';
+				}
+
+				// don't post install if install_mode == 'enable'
+				data.skip_post_install = install_mode == 'enable';
+				let api_mode = install_mode;
+				if(install_mode == 'enable') {
+					api_mode = 'install';
+				}
+
+				if(install_mode == 'reinstall') {
+					api_mode = 'reinstall';
+				}
+
+				const res = await api.fetchApi(`/manager/queue/${api_mode}`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(data)
 				});
+
+				if (res.status != 200) {
+					// The title is already escaped by populate_markdown.
+					const { kind, reason } = await failureOf(res);
+					failure = { name: textOfHTML(item.title), kind, reason };
+					errorMsg = `'${item.title}': ${sanitizeHTML(failure.reason)}\n`;
+					break;
+				}
 			}
 
-			this.showStatus(`${label} ${item.title} ...`);
+			if(errorMsg) {
+				this.showError(errorMsg);
+				show_message({ kind: failure.kind, title: notDoneTitle(mode, 1), lists: [{ items: [failure] }] });
 
-			const data = item.originalData;
-			data.selected_version = selected_version;
-			data.channel = this.channel;
-			data.mode = this.mode;
-			data.ui_id = hash;
-
-			let install_mode = mode;
-			if(mode == 'switch') {
-				install_mode = 'install';
+				// reset
+				for(let k in target_items) {
+					const item = target_items[k];
+					this.grid.updateCell(item, "action");
+				}
 			}
-
-			// don't post install if install_mode == 'enable'
-			data.skip_post_install = install_mode == 'enable';
-			let api_mode = install_mode;
-			if(install_mode == 'enable') {
-				api_mode = 'install';
-			}
-
-			if(install_mode == 'reinstall') {
-				api_mode = 'reinstall';
-			}
-
-			const res = await api.fetchApi(`/manager/queue/${api_mode}`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(data)
-			});
-
-			if (res.status != 200) {
-				// The title is already escaped by populate_markdown.
-				const { kind, reason } = await failureOf(res);
-				failure = { name: textOfHTML(item.title), kind, reason };
-				errorMsg = `'${item.title}': ${sanitizeHTML(failure.reason)}\n`;
-				break;
+			else {
+				await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+				this.showStop();
+				showTerminal();
 			}
 		}
-
-		if(errorMsg) {
-			this.showError(errorMsg);
-			show_message({ kind: failure.kind, title: notDoneTitle(mode, 1), lists: [{ items: [failure] }] });
-
-			// reset
-			for(let k in target_items) {
-				const item = target_items[k];
-				this.grid.updateCell(item, "action");
-			}
-		}
-		else {
-			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-			this.showStop();
-			showTerminal();
+		catch(exception) {
+			this.showError(NO_CONNECTION);
+			show_no_connection(exception);
+			this.element.querySelectorAll(".cn-btn-loading").forEach(button => button.classList.remove("cn-btn-loading"));
+			this.install_context = undefined;
 		}
 	}
 

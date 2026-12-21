@@ -1,8 +1,10 @@
 import ast
 import configparser
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 from types import SimpleNamespace
 
@@ -73,7 +75,8 @@ CHILD = textwrap.dedent(
 
 def config_after_a_write(has_system_user_api, written, changes=()):
     script = CHILD.format(has_system_user_api=has_system_user_api, glob_dir=str(GLOB_DIR), written=written, changes=list(changes))
-    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=180)
+    with tempfile.TemporaryDirectory() as tmp:
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=180, env={**os.environ, "TMPDIR": tmp})
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.loads(done.stdout.strip().splitlines()[-1])
     config = configparser.ConfigParser(strict=False)

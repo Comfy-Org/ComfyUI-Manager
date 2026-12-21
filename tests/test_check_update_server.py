@@ -476,13 +476,13 @@ emit({{'ended': ended(('update', ('upd', 'zz-upd', 'unknown'))), 'moved': core.g
     assert data == {'ended': {'upd': [result, True]}, 'moved': True}
 
 
-def test_an_update_with_nothing_to_do_asks_for_a_restart():
+def test_an_update_with_nothing_to_do_asks_for_no_restart():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-tip'), str(nodes / 'zz-tip')], check=True)
 reload()
 emit(ended(('update', ('tip', 'zz-tip', 'unknown'))))
 ''')
-    assert data == {'tip': ['skip', True]}
+    assert data == {'tip': ['skip', False]}
 
 
 def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart():
@@ -642,7 +642,7 @@ emit({'ended': ended(('uninstall', ('row', 'zz-pack', True))), 'there': (nodes /
     assert data == {'ended': {'row': ["An error occurred while uninstalling 'zz-pack'.", True]}, 'there': True}
 
 
-def test_a_failed_update_that_changed_nothing_asks_for_a_restart():
+def test_a_failed_update_that_changed_nothing_asks_for_no_restart():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-local'), str(nodes / 'zz-local')], check=True)
 subprocess.run(['git', 'checkout', '-q', '-b', 'zz-local-work'], cwd=nodes / 'zz-local', check=True)
@@ -650,7 +650,7 @@ reload()
 before = core.git_utils.get_commit_hash(str(nodes / 'zz-local'))
 emit({'ended': ended(('update', ('row', 'zz-local', 'unknown'))), 'same': core.git_utils.get_commit_hash(str(nodes / 'zz-local')) == before})
 ''')
-    assert data == {'ended': {'row': ['Not updatable branch: zz-local-work', True]}, 'same': True}
+    assert data == {'ended': {'row': ['Not updatable branch: zz-local-work', False]}, 'same': True}
 
 
 def test_an_install_of_a_nodepack_that_is_already_installed_asks_for_a_restart_as_before():
@@ -824,3 +824,13 @@ safe = subprocess.run(['git', 'config', '--global', '--get-all', 'safe.directory
 emit({'row': row, 'safe.directory': [without_tmp(path) for path in safe], **nothing_moved()})
 ''')
     assert data == {'row': GIT_SAYS_THE_ORIGIN_IS_GONE, 'safe.directory': ['<tmp>/custom_nodes/zz-gone'], **NOTHING_MOVED}
+
+
+@pytest.mark.parametrize('clone', [CLONE_AT_THE_TIP, "a_clone_one_commit_behind('zz-gone')"],
+                         ids=['last-fetch-at-the-commit', 'last-fetch-ahead-of-the-commit'])
+def test_an_update_of_a_row_whose_fetch_fails_asks_for_no_restart(clone):
+    data = run(A_NODEPACK_WHOSE_ORIGIN_IS_GONE.replace('CLONE', clone) + '''
+events = reports(('update', ('row', 'zz-gone', 'unknown')))
+emit({'row': [event['restart_required'] for event in events], **nothing_moved()})
+''')
+    assert data == {'row': [False, False], **NOTHING_MOVED}

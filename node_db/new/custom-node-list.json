@@ -1,6 +1,164 @@
 {
     "custom_nodes": [
         {
+            "author": "BSAI",
+            "title": "BSAI-viggle_turbo",
+            "reference": "https://github.com/xm6018924/BSAI-viggle_turbo",
+            "files": [
+                "https://github.com/xm6018924/BSAI-viggle_turbo"
+            ],
+            "install_type": "git-clone",
+            "description": "Qwen-Image-2.1 Viggle Turbo nodes (official port): 6-step resolution-shifted sigma schedule plus a non-destructive runtime side-branch LoRA loader for Qwen-Image-2.1 text-to-image and image-edit workflows"
+        },
+        {
+            "author": "BSAI",
+            "title": "BSAI-LLM-Strata",
+            "reference": "https://github.com/xm6018924/BSAI-LLM-Strata",
+            "files": [
+                "https://github.com/xm6018924/BSAI-LLM-Strata"
+            ],
+            "install_type": "git-clone",
+            "description": "Local Qwen3.8-Flash-Next 125B MoE for ComfyUI via the Strata engine (OpenAI-compatible endpoint, auto-start)"
+        },
+        {
+            "author": "BSAI",
+            "title": "BSAI-MOSS-ComfyUI",
+            "reference": "https://github.com/xm6018924/BSAI-MOSS-ComfyUI",
+            "files": [
+                "https://github.com/xm6018924/BSAI-MOSS-ComfyUI"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI companion plugin for OpenMOSS MOSS-Image: layout prompt enhancer, sampler presets, DMD acceleration nodes"
+        },
+        {
+            "author": "BSAI",
+            "title": "BSAI-FLUX3-ComfyUI",
+            "reference": "https://github.com/xm6018924/BSAI-FLUX3-ComfyUI",
+            "files": [
+                "https://github.com/xm6018924/BSAI-FLUX3-ComfyUI"
+            ],
+            "install_type": "git-clone",
+            "description": "BSAI FLUX3 ComfyUI Pack: Intel XPU/GPU/NPU adapter + one-click deployment + Chinese-first prompt enhancer for FLUX 3 Image Klein"
+        },
+        {
+            "author": "ukr8b3g-cmyk",
+            "title": "Ideogram 4.6 Character Sheet Designer",
+            "reference": "https://github.com/ukr8b3g-cmyk/ComfyUI-Ideogram-46-Character-Sheet-Designer",
+            "files": [
+                "https://github.com/ukr8b3g-cmyk/ComfyUI-Ideogram-46-Character-Sheet-Designer"
+            ],
+            "install_type": "git-clone",
+            "description": "Create multi-view character sheets from a reference image with Ideogram 4.6. Includes a live layout preview, automatic generation modes and per-side character features."
+        },
+        {
+            "author": "ck1387",
+            "title": "ComfyUI-Luroa-Character-Sheet",
+            "id": "comfyui-luroa-character-sheet",
+            "reference": "https://github.com/ck1387/luroa-character-sheet-mcp",
+            "files": [
+                "https://github.com/ck1387/luroa-character-sheet-mcp"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI node pack and MCP helper for consistent multi-view character sheet specs, outfit-lock prompt matrices, and storyboard continuity frames."
+        },
+        {
+            "author": "ModelPop AI",
+            "title": "ModelPop AI Multimodal API Nodes",
+            "id": "comfyui-modelpop",
+            "reference": "https://github.com/modelpop-ai/comfyui-modelpop",
+            "files": [
+                "https://github.com/modelpop-ai/comfyui-modelpop"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI custom nodes for ModelPop AI (https://modelpop.dev): dynamic /api/pricing discovery and custom_model_id for Seedance 2.5 (Flash & Native 4K), MiniMax-H3 (9 free reference images), GPT Image 2.6, Nano Banana Pro/2.1/3, Seedream 5.5, Midjourney V8.2/V7 REST (no Discord), Wan 3.0, HappyWan, and Grok Imagine Video 1.5 — pay-as-you-go with no charge for failed generations."
+        },
+        {
+            "author": "vantang",
+            "title": "mflux Runner for Apple Silicon",
+            "id": "mflux-runner",
+            "reference": "https://github.com/vantang/ComfyUI-mflux-Runner",
+            "files": [
+                "https://github.com/vantang/ComfyUI-mflux-Runner"
+            ],
+            "install_type": "git-clone",
+            "description": "Run local FLUX.2 Klein 4B Q8 on Apple Silicon with dynamic LoRA, image editing and per-image memory release. Requires mflux and MLX."
+        },
+        {
+            "author": "DenisKochetov",
+            "title": "ComfyUI-FLiTo",
+            "id": "flito",
+            "reference": "https://github.com/DenisKochetov/ComfyUI-FLiTo",
+            "files": [
+                "https://github.com/DenisKochetov/ComfyUI-FLiTo"
+            ],
+            "install_type": "git-clone",
+            "description": "Fast one-step image-to-3D with Apple FLiTo, interactive Gaussian splat preview, and a workflow for colored mesh and GLB export. Requires an NVIDIA CUDA GPU with BF16 support. Model licensed for non-commercial research."
+        },
+        {
+            "author": "ukr8b3g-cmyk",
+            "title": "ACE Music Flash Dial",
+            "reference": "https://github.com/ukr8b3g-cmyk/ComfyUI-ACE-Music-Flash-Dial",
+            "files": [
+                "https://github.com/ukr8b3g-cmyk/ComfyUI-ACE-Music-Flash-Dial"
+            ],
+            "install_type": "git-clone",
+            "description": "Create songs and instrumentals with ACE Music V1 Flash in ComfyUI. Includes bilingual style presets, a lyrics editor, a section timeline, take comparison and audio finishing."
+        },
+        {
+            "author": "rookiestar28",
+            "title": "ComfyUI-FilmHouse",
+            "id": "comfyui-filmhouse",
+            "reference": "https://github.com/rookiestar28/ComfyUI-FilmHouse",
+            "files": [
+                "https://github.com/rookiestar28/ComfyUI-FilmHouse"
+            ],
+            "install_type": "git-clone",
+            "description": "Pro-grade cinematic finishing for ComfyUI. 16 GPU-accelerated nodes for sharpening, color grading, tone mapping and film grain, each with a built-in live-preview editor and presets."
+        },
+        {
+            "author": "thieuhoangviet",
+            "title": "ComfyUI-XAPIKEY (Unified LLM, 4K Image & XVoice TTS)",
+            "id": "comfyui-xapikey",
+            "reference": "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY",
+            "files": [
+                "https://github.com/thieuhoangviet/ComfyUI-XAPIKEY"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for X-APIKEY integrating OpenAI-compatible LLM prompt enhancement, 4K image generation, XVoice speech synthesis, and live model inspection."
+        },
+        {
+            "author": "expen",
+            "title": "ComfyUI-Expen",
+            "reference": "https://github.com/expen7766-art/ComfyUI-Expen",
+            "files": [
+                "https://github.com/expen7766-art/ComfyUI-Expen"
+            ],
+            "install_type": "git-clone",
+            "description": "Quality-of-life workflow tools for ComfyUI: Run Button, Open Folder, Clear Previews, Revert to Saved, plus tile helpers for tiled upscaling."
+        },
+        {
+            "author": "LatrixLabs",
+            "title": "ComfyUI-ObsSplat",
+            "id": "comfyui-obssplat",
+            "reference": "https://github.com/latrixlabs/ComfyUI-ObsSplat",
+            "files": [
+                "https://github.com/latrixlabs/ComfyUI-ObsSplat"
+            ],
+            "install_type": "git-clone",
+            "description": "Continuous space-time video super-resolution nodes for ObsSplat (20.21M params): simultaneous 2x/4x/6x/8x upscaling and 1x-8x frame interpolation, VRAM-aware auto-tiling, ROI zoom, LoRA adapters, and Linux/Windows support."
+        },
+        {
+            "author": "femanzo",
+            "title": "ComfyUI User Profiles",
+            "id": "comfyui-user-profiles",
+            "reference": "https://github.com/femanzo/comfyui-user-profiles",
+            "files": [
+                "https://github.com/femanzo/comfyui-user-profiles"
+            ],
+            "install_type": "git-clone",
+            "description": "Private profiles with their own input and output folders. Files of password-protected profiles are encrypted (AES-256-GCM) while the profile is locked, with a lock screen, automatic locking and crash recovery."
+        },
+        {
             "author": "ArcAnima",
             "title": "SnapRef",
             "reference": "https://github.com/ArcAnima/SnapRef",
@@ -54,14 +212,14 @@
         },
         {
             "author": "loopling",
-            "title": "loopling Video (Seedance, HappyWan, MAGI-2)",
+            "title": "loopling Video (Seedance, Kling, Muse Video, HappyWan, MAGI-2)",
             "id": "loopling-video",
             "reference": "https://github.com/loopling-ai/comfyui-loopling-video",
             "files": [
                 "https://github.com/loopling-ai/comfyui-loopling-video"
             ],
             "install_type": "git-clone",
-            "description": "Seedance 2.5, Seedance 2.0, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. One key from the environment, no extra packages."
+            "description": "Seedance 2.5 and 2.0, Kling 4.5, Muse Video 2, HappyWan and MAGI-2 video through the loopling API: text, frames or references to video, edit, extend, and a 480p draft promoted to 1080p or 4k. The model list is read from the API. One key from the environment, no extra packages."
         },
         {
             "author": "kama0630-cmyk",

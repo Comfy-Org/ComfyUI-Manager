@@ -4,7 +4,7 @@ import {
 	manager_instance, rebootAPI,
 	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, formatSize, sizeToBytes,
-	sanitizeHTML, textOfHTML, safeHref, getDialogTheme, failureOf, outcomeKind
+	sanitizeHTML, textOfHTML, safeHref, getDialogTheme, failureOf, outcomeKind, NO_CONNECTION, show_no_connection
 } from  "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -429,75 +429,83 @@ export class ModelManager {
 	}
 
 	async installModels(list, btn) {
-		let stats = await api.fetchApi('/manager/queue/status');
+		try {
+			let stats = await api.fetchApi('/manager/queue/status');
 
-		stats = await stats.json();
-		if(stats.is_processing) {
-			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
-			return;
-		}
+			stats = await stats.json();
+			if(stats.is_processing) {
+				customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
+				return;
+			}
 
-		btn.classList.add("cmm-btn-loading");
-		this.showError("");
+			btn.classList.add("cmm-btn-loading");
+			this.showError("");
 
-		let needRefresh = false;
-		let errorMsg = "";
-		let failure;
+			let needRefresh = false;
+			let errorMsg = "";
+			let failure;
 
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
 
-		let target_items = [];
+			let target_items = [];
 
-		for (const item of list) {
-			this.grid.scrollRowIntoView(item);
-			target_items.push(item);
+			for (const item of list) {
+				this.grid.scrollRowIntoView(item);
+				target_items.push(item);
 
-			if (!this.focusInstall(item)) {
-				this.grid.onNextUpdated(() => {
-					this.focusInstall(item);
+				if (!this.focusInstall(item)) {
+					this.grid.onNextUpdated(() => {
+						this.focusInstall(item);
+					});
+				}
+
+				// Model names are already escaped by the server.
+				this.showStatus(`Install ${item.name} ...`);
+
+				const data = item.originalData;
+				data.ui_id = item.hash;
+
+				const res = await api.fetchApi(`/manager/queue/install_model`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(data)
 				});
+
+				if (res.status != 200) {
+					const { kind, reason } = await failureOf(res);
+					failure = { name: textOfHTML(item.name), kind, reason };
+					errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}\n`;
+					break;
+				}
 			}
 
-			// Model names are already escaped by the server.
-			this.showStatus(`Install ${item.name} ...`);
+			const context = {btn: btn, targets: target_items};
+			this.install_context = context;
 
-			const data = item.originalData;
-			data.ui_id = item.hash;
+			if(errorMsg) {
+				this.showError(errorMsg);
+				show_message({ kind: failure.kind, title: "Model not installed", lists: [{ items: [failure] }] });
 
-			const res = await api.fetchApi(`/manager/queue/install_model`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(data)
-			});
-
-			if (res.status != 200) {
-				const { kind, reason } = await failureOf(res);
-				failure = { name: textOfHTML(item.name), kind, reason };
-				errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}\n`;
-				break;
+				// reset
+				for(let k in target_items) {
+					const item = target_items[k];
+					this.grid.updateCell(item, "installed");
+				}
 			}
-		}
-
-		const context = {btn: btn, targets: target_items};
-		this.install_context = context;
-
-		if(errorMsg) {
-			this.showError(errorMsg);
-			show_message({ kind: failure.kind, title: "Model not installed", lists: [{ items: [failure] }] });
-
-			// reset
-			for(let k in target_items) {
-				const item = target_items[k];
-				this.grid.updateCell(item, "installed");
+			else {
+				await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+				// The queue can end before this request is answered.
+				if(this.install_context === context) {
+					this.showStop();
+				}
+				showTerminal();
 			}
 		}
-		else {
-			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-			// The queue can end before this request is answered.
-			if(this.install_context === context) {
-				this.showStop();
-			}
-			showTerminal();
+		catch(exception) {
+			this.showError(NO_CONNECTION);
+			show_no_connection(exception);
+			this.element.querySelectorAll(".cmm-btn-loading").forEach(button => button.classList.remove("cmm-btn-loading"));
+			this.install_context = undefined;
 		}
 	}
 

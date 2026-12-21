@@ -189,6 +189,17 @@ def undo_pull(repo, commit):
         pass
 
 
+def remove_new_files(repo, commit, untracked):
+    """Remove the files of `commit` that are on disk untracked and not in `untracked`, and the folders that this empties."""
+    of_commit = set(repo.git.ls_tree('-r', '--name-only', '-z', commit, with_exceptions=False).split('\0'))
+    for path in (set(repo.untracked_files) & of_commit) - untracked:
+        os.remove(os.path.join(repo.working_dir, path))
+        folder = os.path.dirname(path)
+        while folder and not os.listdir(os.path.join(repo.working_dir, folder)):
+            os.rmdir(os.path.join(repo.working_dir, folder))
+            folder = os.path.dirname(folder)
+
+
 def gitpull(path):
     # Check if the path is a git repository
     if not os.path.exists(os.path.join(path, '.git')):
@@ -196,11 +207,17 @@ def gitpull(path):
 
     # Pull the latest changes from the remote repository
     repo = git.Repo(path)
+    untracked = set(repo.untracked_files)
+    stashed = False
     if repo.is_dirty():
         print(f"STASH: '{path}' is dirty.")
+        stash = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
         repo.git.stash()
+        # git stashes nothing when the only change is the commit of a submodule
+        stashed = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != stash
 
     commit_hash = repo.head.commit.hexsha
+    new_commit = None
     try:
         if repo.head.is_detached:
             switch_to_default_branch(repo)
@@ -216,6 +233,7 @@ def gitpull(path):
             current_branch = repo.active_branch
             branch_name = current_branch.name
 
+        new_commit = f'{remote_name}/{branch_name}'
         remote.fetch()
         if f'{remote_name}/{branch_name}' in repo.refs:
             remote_commit_hash = repo.refs[f'{remote_name}/{branch_name}'].object.hexsha
@@ -252,6 +270,18 @@ def gitpull(path):
             print("CUSTOM NODE PULL: Fail")  # update fail
     except Exception as e:
         print(e)
+        try:
+            # a pull that stopped halfway leaves files of the new commit
+            repo.git.reset('--hard')
+            if new_commit:
+                remove_new_files(repo, new_commit, untracked)
+            if stashed:
+                repo.git.stash('pop', '--index')
+        except (git.GitCommandError, OSError):
+            if stashed:
+                # git keeps a stash that does not fit; this takes its conflict markers out of the files
+                repo.git.reset('--hard')
+                print(f"[ComfyUI-Manager] The local changes are in the git stash of '{path}'")
         print("CUSTOM NODE PULL: Fail")  # unknown git error
         sys.exit(1)
 

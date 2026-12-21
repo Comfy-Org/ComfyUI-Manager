@@ -1082,44 +1082,33 @@ def clear_pip_cache():
     pip_map = None
 
 
+def join_continued_lines(lines):
+    pending = ''
+    for line in lines:
+        is_comment = line.lstrip().startswith('#')
+        if line.rstrip('\r\n').endswith('\\') and not is_comment:
+            pending += line.rstrip('\r\n').rstrip('\\')
+            continue
+        yield pending + (' ' + line if is_comment else line)
+        pending = ''
+    if pending:
+        yield pending
+
+
 def parse_requirement_line(line):
-    tokens = shlex.split(line)
-    if not tokens:
-        return None
+    from packaging.requirements import Requirement
 
-    package_spec = tokens[0]
+    line = re.sub(r'\s', ' ', _PIP_COMMENT_PATTERN.sub('', line)).strip()
+    options = []
+    if ' -' in line:
+        line, _, tail = line.partition(' -')
+        line, options = line.rstrip(), shlex.split('-' + tail)
 
-    pattern = re.compile(
-        r'^(?P<package>[A-Za-z0-9_.+-]+)'
-        r'(?P<operator>==|>=|<=|!=|~=|>|<)?'
-        r'(?P<version>[A-Za-z0-9_.+-]*)$'
-    )
-    m = pattern.match(package_spec)
-    if not m:
-        return None
+    if len(line) > 1 and line[0] in '"\'' and line[-1] == line[0]:
+        line = line[1:-1]
 
-    package = m.group('package')
-    operator = m.group('operator') or None
-    version = m.group('version') or None
-
-    index_url = None
-    if '--index-url' in tokens:
-        idx = tokens.index('--index-url')
-        if idx + 1 < len(tokens):
-            index_url = tokens[idx + 1]
-
-    res = {'package': package}
-
-    if operator is not None:
-        res['operator'] = operator
-
-    if version is not None:
-        res['version'] = version
-
-    if index_url is not None:
-        res['index_url'] = index_url
-
-    return res
+    text, _, marker = line.partition(';')
+    return Requirement(text), marker.strip(), options
 
 
 torch_torchvision_torchaudio_version_map = {
@@ -1606,36 +1595,42 @@ class PIPFixer:
 
         pip_auto_fix_path = os.path.join(self.manager_files_path, "pip_auto_fix.list")
         if os.path.exists(pip_auto_fix_path):
-            from packaging.specifiers import Specifier  # imported on use, as in parse_pip_spec()
+            from packaging.markers import Marker
 
-            with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
+            with open(pip_auto_fix_path, 'r', encoding="utf-8-sig", errors="ignore") as f:
                 fixed_list = []
 
-                for x in f.readlines():
+                for x in join_continued_lines(f.readlines()):
+                    if not x.strip() or x.strip().startswith('#'):
+                        continue
+
                     try:
-                        parsed = parse_requirement_line(x)
-                        need_to_reinstall = True
+                        requirement, marker, options = parse_requirement_line(x)
+                        if marker and not Marker(marker).evaluate():
+                            continue
 
-                        normalized_name = normalize_pip_name(parsed['package'])
-                        if normalized_name in new_pip_versions:
-                            if 'version' in parsed and 'operator' in parsed:
-                                specifier = Specifier(parsed['operator'] + parsed['version'])
-                                if specifier.contains(new_pip_versions[normalized_name], prereleases=True):
-                                    need_to_reinstall = False
+                        installed = new_pip_versions.get(normalize_pip_name(requirement.name))
+                        if installed is not None and (not requirement.specifier or requirement.specifier.contains(installed, prereleases=True)):
+                            continue
 
-                        if need_to_reinstall:
-                            cmd_args = ['install']
-                            if 'version' in parsed and 'operator' in parsed:
-                                cmd_args.append(parsed['package']+parsed['operator']+parsed['version'])
+                        if any(option.startswith('--hash') for option in options):
+                            raise ValueError("pip_auto_fix.list passes no hash to pip")
 
-                            if 'index_url' in parsed:
-                                cmd_args.append('--index-url')
-                                cmd_args.append(parsed['index_url'])
+                        cmd_args = ['install', requirement.name]
+                        if requirement.extras:
+                            cmd_args[-1] += '[' + ','.join(sorted(requirement.extras)) + ']'
+                        cmd_args[-1] += '@' + requirement.url if requirement.url else str(requirement.specifier)
 
-                            cmd = make_pip_cmd(cmd_args)
-                            subprocess.check_output(cmd, universal_newlines=True)
+                        if '--index-url' in options:
+                            if options[-1] == '--index-url':
+                                raise ValueError("--index-url has no address")
+                            cmd_args.append('--index-url')
+                            cmd_args.append(options[options.index('--index-url') + 1])
 
-                            fixed_list.append(parsed['package'])
+                        cmd = make_pip_cmd(cmd_args)
+                        subprocess.check_output(cmd, universal_newlines=True)
+
+                        fixed_list.append(requirement.name)
                     except Exception as e:
                         traceback.print_exc()
                         logging.error(f"[ComfyUI-Manager] Failed to restore '{x}'")
