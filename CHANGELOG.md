@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### The page asks to be loaded again after a restart of ComfyUI, and only then
+
+A change that a restart of ComfyUI applies, such as an install or an update,
+is shown by the page only after the page is loaded again, so the Manager asks
+for that when ComfyUI is back. It took every connection that came back for a
+restart. After the computer slept, or a proxy dropped the connection, it asked
+although ComfyUI had not restarted, and then did not ask after the restart
+that followed. The page now asks only after a restart. It tells one by the new
+route `/manager/boot_id`, which answers with another value at every start of
+ComfyUI.
+
+**Install via Git URL**, **Install PIP packages**, the restore of a snapshot
+and an uninstall in the Node Usage Analyzer ask for a restart as well, and the
+page did not ask to be loaded again after it. It asks now. The message
+**Nodepack enabled**, which follows **Enable and restart** of a nodepack that
+another one asked for, waits for the restart in the same way. It also comes
+when the restart was refused and ComfyUI is restarted another way.
+
 ### Two models that share a name and a reference keep their own download results
 
 The Model Manager gave a row the key of its name and reference. Until their

@@ -8,6 +8,7 @@ import nodes
 import os
 import sys
 import threading
+import uuid
 import re
 import shutil
 import git
@@ -2113,6 +2114,14 @@ async def get_startup_alerts(request):
     return web.json_response(alerts)
 
 
+boot_id = uuid.uuid4().hex
+
+
+@routes.get("/manager/boot_id")
+async def get_boot_id(request):
+    return web.Response(text=boot_id, status=200)
+
+
 @routes.post("/manager/reboot")
 def restart(self):
     resp = _reject_non_json_content_type(self)
@@ -2278,7 +2287,7 @@ async def default_cache_update():
     logging.info("[ComfyUI-Manager] All startup tasks have been completed.")
 
 
-COMFYUI_UPDATE_HANDLERS = {update_comfyui, queue_start, reset_queue, queue_count, get_version, get_notice, get_startup_alerts}
+COMFYUI_UPDATE_HANDLERS = {update_comfyui, queue_start, reset_queue, queue_count, get_version, get_notice, get_startup_alerts, get_boot_id}
 
 
 @web.middleware

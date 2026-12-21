@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
+from test_reload_after_restart import HOLD_THE_NEXT_READ
 from test_update_all_result import STAND_INS
 
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js"))
@@ -29,6 +30,9 @@ RESET = "/manager/queue/reset"
 INSTALL = "/manager/queue/install"
 START = "/manager/queue/start"
 REBOOT = "/manager/reboot"
+BOOT = "/manager/boot_id"
+FIRST_START = "0" * 31 + "1"
+LOAD = [("GET", BOOT)]
 ENABLE = [("GET", GETLIST), ("GET", STATUS), ("POST", RESET), ("POST", INSTALL), ("POST", START)]
 
 URL = "https://github.com/someone/Other-Pack"
@@ -50,7 +54,8 @@ SCRIPTS = {
     # `during` the install request, as for a pack from the registry, or after the queue is started.
     # As the server does, the queue reports once more when it is started with nothing in it. A
     # report of an earlier run arrives before the pack is queued. With `silent`, no report of the
-    # started queue reaches the page.
+    # started queue reaches the page. A ComfyUI that was told to restart answers nothing more until
+    # `reconnect` brings it back.
     "api.js": """
         class Api extends EventTarget {
             report(detail) {
@@ -62,9 +67,10 @@ SCRIPTS = {
                 const answer = window.answers[route] ?? {};
                 const body = options?.body ? JSON.parse(options.body) : null;
                 window.requested.push({path, method: options?.method ?? 'GET', body});
-                if(answer.fails) {
+                if(answer.fails || window.restarting) {
                     throw new TypeError('Failed to fetch');
                 }
+                window.restarting = route == '/manager/reboot' && answer.status === undefined;
                 const nothing = () => this.report({status: 'done', nodepack_result: {}, model_result: {}});
                 if(route == '/manager/queue/reset') {
                     nothing();
@@ -80,7 +86,7 @@ SCRIPTS = {
                     setTimeout(this.reportWhenStarted ?? nothing, 50);
                 }
                 return {status: answer.status ?? 200, statusText: '', headers: new Headers(answer.json === undefined ? {} : {'Content-Type': 'application/json'}),
-                        json: async () => answer.json, text: async () => ''};
+                        json: async () => answer.json, text: async () => answer.text ?? ''};
             }
         }
         export const api = new Api();
@@ -121,6 +127,7 @@ def answers(install=None, reboot=None, packs=PACKS, getlist=None, status=None):
         GETLIST: {"json": {"channel": "default", "node_packs": packs}} if getlist is None else getlist,
         INSTALL: {"result": "success"} if install is None else install,
         REBOOT: {} if reboot is None else reboot,
+        BOOT: {"text": FIRST_START},
     }
 
 
@@ -176,10 +183,10 @@ def test_the_pack_is_enabled_through_the_queue_and_then_comfyui_restarts(page):
     confirm(page)
 
     shown(page, "Restarting ComfyUI")
-    assert requested(page) == ENABLE + [("POST", REBOOT)]
-    assert page.evaluate("window.requested[0].path") == GETLIST + "?mode=cache&skip_update=true"
+    assert requested(page) == LOAD + ENABLE + [("POST", REBOOT)]
+    assert page.evaluate("window.requested[1].path") == GETLIST + "?mode=cache&skip_update=true"
     # what the Enable button of the Custom Nodes Manager sends for this row
-    assert page.evaluate("window.requested[3].body") == {**PACKS["other-pack"], "channel": "default", "mode": "cache",
+    assert page.evaluate("window.requested[4].body") == {**PACKS["other-pack"], "channel": "default", "mode": "cache",
                                                           "ui_id": UI_ID, "skip_post_install": True}
     assert page.errors == []
 
@@ -195,9 +202,14 @@ def test_the_question_is_answered_from_the_keyboard(page):
     assert page.errors == []
 
 
-def reconnect(page):
-    """ComfyUI is back: the page has its connection again."""
-    page.evaluate("async () => (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'))")
+def reconnect(page, restarted=True):
+    page.evaluate("""async (restarted) => {
+        window.restarting = false;
+        if(restarted) {
+            window.answers['%s'] = {text: window.answers['%s'].text.replace(/.$/, (digit) => Number(digit) + 1)};
+        }
+        (await import('/scripts/api.js')).api.dispatchEvent(new CustomEvent('reconnected'));
+    }""" % (BOOT, BOOT), restarted)
 
 
 def enabled(page):
@@ -223,11 +235,24 @@ def test_when_comfyui_is_back_the_page_says_the_nodepack_is_enabled_and_offers_t
     assert page.evaluate("window.requested === undefined")
 
 
+def test_a_connection_that_only_came_back_leaves_the_restart_announced(page):
+    ask(page, answers())
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page, restarted=False)
+
+    page.wait_for_timeout(300)
+    assert page.locator("#cm-message-dialog h2").inner_text().strip() == "Restarting ComfyUI"
+    reconnect(page)
+    enabled(page)
+    assert page.errors == []
+
+
 def test_a_restart_that_an_earlier_install_waits_for_is_asked_about_once(page):
     ask(page, answers())
     page.evaluate("""async (module) => {
         window.app = {extensionManager: {dialog: {confirm: async () => { window.askedByComfyUI = true; return false; }}}};
-        (await import(module)).setNeedRestart(true);
+        (await import(module)).askAfterRestart();
     }""", EXTENSION + "common.js")
     confirm(page)
     shown(page, "Restarting ComfyUI")
@@ -268,7 +293,7 @@ def test_a_report_that_arrives_while_the_install_request_is_handled_is_not_misse
     confirm(page)
 
     shown(page, "Restarting ComfyUI")
-    assert requested(page) == ENABLE + [("POST", REBOOT)]
+    assert requested(page) == LOAD + ENABLE + [("POST", REBOOT)]
 
 
 def test_the_restart_is_announced_when_the_server_restarts_without_answering(page):
@@ -285,9 +310,67 @@ def test_a_refused_restart_is_reported(page):
 
     shown(page, "The security level of the Manager does not allow this action.")
     assert requested(page)[-1] == ("POST", REBOOT)
-    reconnect(page)
+    reconnect(page, restarted=False)
     page.wait_for_timeout(300)
     assert page.locator("#cm-message-dialog h2").inner_text().strip() != "Nodepack enabled"
+    assert page.errors == []
+
+
+def test_a_nodepack_whose_restart_was_refused_is_reported_once_comfyui_restarts(page):
+    ask(page, answers(reboot={"status": 403, "json": {"error": "security_level"}}))
+    confirm(page)
+    shown(page, "The security level of the Manager does not allow this action.")
+    reconnect(page)
+
+    enabled(page)
+    assert page.errors == []
+
+
+def test_the_page_asks_with_the_question_of_the_change_made_last(page):
+    # the later change can be a disable or an uninstall of the nodepack that was enabled: its message would say what is no longer so
+    ask(page, answers(reboot={"status": 403, "json": {"error": "security_level"}}))
+    confirm(page)
+    shown(page, "The security level of the Manager does not allow this action.")
+    page.evaluate("""async (module) => {
+        window.app = {extensionManager: {dialog: {confirm: async () => { window.askedByComfyUI = true; return false; }}}};
+        (await import(module)).askAfterRestart();
+    }""", EXTENSION + "common.js")
+    reconnect(page)
+
+    page.wait_for_function("window.askedByComfyUI")
+    page.wait_for_timeout(300)
+    assert page.locator("#cm-message-dialog h2").inner_text().strip() != "Nodepack enabled"
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("at_first", [{"fails": True}, {"status": 404, "text": "404: Not Found"}],
+                         ids=["no answer", "a Manager from before the route"])
+def test_the_restart_is_told_when_the_start_could_not_be_read_as_the_page_was_loaded(page, at_first):
+    ask(page, {**answers(), BOOT: at_first})
+    question(page)
+    page.evaluate("([route, start]) => { window.answers[route] = {text: start}; }", [BOOT, FIRST_START])
+    confirm(page)
+    shown(page, "Restarting ComfyUI")
+    reconnect(page, restarted="fails" in at_first)
+
+    enabled(page)
+    assert page.errors == []
+
+
+def test_the_restart_is_requested_when_the_start_that_was_not_read_has_answered(page):
+    ask(page, {**answers(), BOOT: {"fails": True}})
+    question(page)
+    page.evaluate("([route, start]) => { window.answers[route] = {text: start}; }", [BOOT, FIRST_START])
+    page.evaluate(HOLD_THE_NEXT_READ, BOOT)
+    confirm(page)
+
+    page.wait_for_function("window.release !== undefined")
+    page.wait_for_timeout(300)
+    assert ("POST", REBOOT) not in requested(page)
+    page.evaluate("window.release()")
+    shown(page, "Restarting ComfyUI")
+    reconnect(page)
+    enabled(page)
     assert page.errors == []
 
 
@@ -305,7 +388,7 @@ def test_comfyui_does_not_restart_when_the_pack_was_not_enabled(page, install, r
     shown(page, "Nodepack not enabled")
     shown(page, reason)
     page.wait_for_timeout(300)
-    assert requested(page) == requests
+    assert requested(page) == LOAD + requests
     assert page.errors == []
 
 
@@ -327,7 +410,7 @@ def test_the_wait_ends_when_no_report_reaches_the_page(page):
         api.report({status: 'done', nodepack_result: {[ui_id]: 'success'}, model_result: {}});
     }""", UI_ID)
     page.clock.fast_forward(1000)
-    assert requested(page) == ENABLE
+    assert requested(page) == LOAD + ENABLE
     assert page.errors == []
 
 
@@ -338,7 +421,7 @@ def test_a_queue_that_is_running_is_left_alone(page):
     shown(page, "Nodepack not enabled")
     shown(page, "Other tasks are running.")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE[:2]
+    assert requested(page) == LOAD + ENABLE[:2]
     assert page.errors == []
 
 
@@ -353,7 +436,7 @@ def test_a_pack_that_the_node_list_does_not_have_as_disabled_is_not_queued(page,
     shown(page, "Nodepack not enabled")
     shown(page, "No disabled nodepack with this address was found. Check it in the Custom Nodes Manager.")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE[:1]
+    assert requested(page) == LOAD + ENABLE[:1]
     assert page.errors == []
 
 
@@ -363,7 +446,7 @@ def test_a_node_list_that_cannot_be_read_is_reported(page):
 
     shown(page, "The nodepack list could not be read: HTTP 500")
     page.wait_for_timeout(300)
-    assert requested(page) == ENABLE[:1]
+    assert requested(page) == LOAD + ENABLE[:1]
 
 
 @pytest.mark.parametrize("failing, requests", [
@@ -377,7 +460,7 @@ def test_a_request_that_gets_no_answer_is_reported(page, failing, requests):
     shown(page, "Nodepack not enabled")
     shown(page, "Failed to fetch")
     page.wait_for_timeout(300)
-    assert requested(page) == requests
+    assert requested(page) == LOAD + requests
     assert page.errors == []
 
 
@@ -406,7 +489,7 @@ def test_the_question_is_a_message_of_the_manager_with_both_nodepacks_and_what_t
                                "ComfyUI restarts after it is enabled."]
     assert buttons(box) == [["Cancel", False], ["Enable and restart", True]]
     assert only_the_message_of_the_manager_is_on_the_page(page)
-    assert requested(page) == []
+    assert requested(page) == LOAD
 
 
 def test_a_request_that_says_nothing_adds_no_line(page):
@@ -438,7 +521,7 @@ def test_nothing_is_requested_when_the_user_declines(page, decline):
     decline(question(page))
 
     page.wait_for_timeout(500)
-    assert requested(page) == []
+    assert requested(page) == LOAD
     assert page.locator("#cm-message-dialog").count() == 0
     assert page.errors == []
 
@@ -458,4 +541,4 @@ def test_a_pack_that_is_installed_but_did_not_load_is_only_reported(page):
     assert buttons(box) == [["Close", True]]
     assert only_the_message_of_the_manager_is_on_the_page(page)
     assert alerts == []
-    assert requested(page) == []
+    assert requested(page) == LOAD
