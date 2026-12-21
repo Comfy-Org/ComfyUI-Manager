@@ -15,7 +15,7 @@ from aiohttp import web
 from manager_test_utils import GLOB_DIR
 
 LEVELS = ["strong", "normal", "normal-", "weak"]
-SERVER = {"is_allowed_security_level", "security_403_response", "_reject_non_json_content_type", "comfyui_switch_version"}
+SERVER = {"is_loopback", "is_loopback_request", "is_allowed_security_level", "security_403_response", "_reject_non_json_content_type", "comfyui_switch_version"}
 CORE = {"parse_semver", "is_comfyui_downgrade"}
 
 
