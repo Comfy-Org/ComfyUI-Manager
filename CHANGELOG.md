@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Two models that share a name and a reference keep their own download results
+
+The Model Manager gave a row the key of its name and reference. Until their
+names were set apart, five pairs of models in the list shared both and differed
+in the file they download. The queue keeps one result per key, so when two such
+rows were installed together the later result replaced the earlier one: a failed download followed by one that
+succeeded was not reported, **Refresh Required** showed on the row whose
+download failed, and the other row still showed **Install**.
+
+The key of a row is now made of what its download uses: the address, and the
+type, save path and filename that say where the model is saved. One file that
+is listed for two folders keeps a row and a result for each folder.
+
+### The Model Manager acts on the reports of its own installs only
+
+A report of the queue goes to every open page. The Model Manager took each
+report as its own. A page that had started no install marked a row **Refresh
+Required** when the install of that row by another page ended, and a report for
+a row the page does not list stopped its handler with an error. A page that had
+started an install counted and named a result of another install with its own,
+and a page whose request the queue had refused took the install of that row by
+another page as its own.
+
+A page now marks rows and reports results only for the rows it asked the queue
+to install and the queue did not refuse. An install that gets no answer from
+ComfyUI no longer ends the install that was started before it.
+
 ### `pip_auto_fix.list` is read as pip reads a requirements file
 
 A line of `pip_auto_fix.list` is read as pip reads a line of a requirements

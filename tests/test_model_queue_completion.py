@@ -1,9 +1,9 @@
 """The Model Manager ends its pending install when its own queue ends.
 
 The server reports the end of every queue with two dicts, `nodepack_result` and
-`model_result`, keyed by the id of each task. A queue that ends with model results ends
-the install and reports them. A queue that ends without one is another one's while tasks
-are left, and leaves the install pending with its Stop button in place. With no task
+`model_result`, keyed by the id of each task. A queue that ends with the results of
+the rows an install waits for ends it and reports them. A queue that ends without one is
+another one's while tasks are left, and leaves the install pending with its Stop button in place. With no task
 left, the install is over without a result, as when a node pack queue ends after a model
 install request was refused, and the dialog returns to idle without reporting anything.
 
@@ -39,17 +39,20 @@ def run(events, queue_status=DOWNLOADING, install_started_while_asking=False):
     """Queue two models, deliver `events`, and return what the handlers did after each one.
 
     `queue_status` is what the server answers when it is asked what is left in the queue.
-    With `install_started_while_asking`, another install becomes the pending one before
-    that answer arrives."""
+    With `install_started_while_asking`, another install of the page starts before that
+    answer arrives."""
     source = JS.text("model-manager.js")
     script = """
         %s
         const calls = [];
+        const rows = [{hash: 'model-a', name: 'Model A', refresh: true}, {hash: 'model-b', name: 'Model B', refresh: true}];
         const self = {
-            install_context: {
+            modelList: rows,
+            installs: [{
                 btn: {classList: {remove: () => calls.push('button idle')}},
-                targets: [{hash: 'model-a', name: 'Model A', refresh: true}, {hash: 'model-b', name: 'Model B', refresh: true}],
-            },
+                targets: rows,
+                sent: true,
+            }],
             grid: {updateCell: (item) => calls.push('cell ' + item.hash + (item.refresh ? ', refresh required' : ''))},
             hideLoading() {},
             hideStop: () => calls.push('stop hidden'),
@@ -59,15 +62,18 @@ def run(events, queue_status=DOWNLOADING, install_started_while_asking=False):
             showMessage: (text) => calls.push('message: ' + text),
             %s,
             %s,
+            %s,
+            %s,
         };
         const ModelManager = {instance: self};
         const api = {fetchApi: async (path) => {
             calls.push('asked ' + path);
             if(%s) {
-                self.install_context = {
+                self.installs.push({
                     btn: {classList: {remove: () => calls.push('button of the new install idle')}},
                     targets: [{hash: 'model-c', name: 'Model C', refresh: true}],
-                };
+                    sent: false,
+                });
             }
             return {json: async () => (%s)};
         }};
@@ -82,13 +88,15 @@ def run(events, queue_status=DOWNLOADING, install_started_while_asking=False):
             await self.onQueueStatus({detail});
             // onQueueStatus does not wait for the completion, which may ask the server first
             await new Promise((resolve) => setTimeout(resolve));
-            steps.push({pending: self.install_context !== undefined, calls: [...calls]});
+            steps.push({pending: self.installs.length > 0, calls: [...calls]});
         }
         console.log(JSON.stringify(steps));
     """ % (
         JS.lift_declaration("common.js", "export function sanitizeHTML("),
         slice_braced(source, "async onQueueStatus(event)"),
         slice_braced(source, "async onQueueCompleted(info)"),
+        slice_braced(source, "\n\tendInstalls()"),
+        slice_braced(source, "\n\trowsOf(hash)"),
         json.dumps(install_started_while_asking),
         json.dumps(queue_status),
         TEXT_OF_HTML,
@@ -115,7 +123,9 @@ def test_install_that_ends_without_a_result_returns_to_idle(queue_status):
 
 def test_install_started_while_the_server_is_asked_stays_pending():
     assert run([OTHER_QUEUE], queue_status=NOTHING_LEFT, install_started_while_asking=True) == [
-        {"pending": True, "calls": ["asked /manager/queue/status"]},
+        {"pending": True, "calls": [
+            "asked /manager/queue/status", "button idle", "cell model-a, refresh required", "cell model-b, refresh required",
+        ]},
     ]
 
 
@@ -166,13 +176,18 @@ def install(queue_ends_before_the_start_is_answered):
     script = """
         %s
         let stop_shown = false;
+        const row = {hash: 'model-a', name: 'a', originalData: {}};
         const self = {
+            modelList: [row],
+            installs: [],
             grid: {scrollRowIntoView() {}, updateCell() {}},
             focusInstall: () => true,
             hideLoading() {},
             showStop: () => { stop_shown = true; },
             hideStop: () => { stop_shown = false; },
             showRefresh() {}, showStatus() {}, showError() {}, showMessage() {},
+            %s,
+            %s,
             %s,
             %s,
             %s,
@@ -197,13 +212,15 @@ def install(queue_ends_before_the_start_is_answered):
         const infoToast = () => {};
 
         const button = {classList: {add() {}, remove() {}}};
-        await self.installModels([{hash: 'model-a', name: 'a', originalData: {}}], button);
-        console.log(JSON.stringify({pending: self.install_context !== undefined, stop_shown}));
+        await self.installModels([row], button);
+        console.log(JSON.stringify({pending: self.installs.length > 0, stop_shown}));
     """ % (
         JS.lift_declaration("common.js", "export function sanitizeHTML("),
         slice_braced(source, "async installModels(list, btn)"),
         slice_braced(source, "async onQueueStatus(event)"),
         slice_braced(source, "async onQueueCompleted(info)"),
+        slice_braced(source, "\n\tendInstalls()"),
+        slice_braced(source, "\n\trowsOf(hash)"),
         json.dumps(queue_ends_before_the_start_is_answered),
         TEXT_OF_HTML,
         JS.lift_declaration("common.js", "export function outcomeKind("),
@@ -217,3 +234,22 @@ def test_started_install_is_pending_with_its_stop_button():
 
 def test_queue_that_ends_before_its_start_is_answered_leaves_no_stop_button():
     assert install(queue_ends_before_the_start_is_answered=True) == {"pending": False, "stop_shown": False}
+
+
+def test_same_named_downloads_keep_separate_queue_results():
+    script = """
+        %s
+        const sizeToBytes = v => v;
+        const manager = {%s};
+        const common = {name: "Zero123 3D object Model", reference: "https://example.invalid/zero123",
+                        base: "Zero123", type: "checkpoint", save_path: "checkpoints"};
+        const first = {...common, filename: "105000.ckpt", url: common.reference + "/105000.ckpt"};
+        const second = {...common, filename: "165000.ckpt", url: common.reference + "/165000.ckpt"};
+        const rows = manager.getModelList([first, second, {...first, save_path: "checkpoints/other"}]);
+        const results = {[rows[0].hash]: "failed", [rows[1].hash]: "success", [rows[2].hash]: "success"};
+        console.log(JSON.stringify(rows.map(row => results[row.hash])));
+    """ % (
+        JS.lift_declaration("common.js", "export function md5("),
+        slice_braced(JS.text("model-manager.js"), "getModelList(models)"),
+    )
+    assert run_node(script) == ["failed", "success", "success"]

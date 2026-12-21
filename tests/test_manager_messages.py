@@ -755,6 +755,291 @@ def test_an_install_of_a_model_whose_request_gets_no_answer_says_so_under_the_li
     assert page.locator(".cmm-btn-loading").count() == 0
 
 
+TWO_MODELS = MANAGER_MENU + """
+    const { ModelManager } = await mod('model-manager.js');
+    ModelManager.instance = new ModelManager(app, null);
+    ModelManager.instance.show();
+    await until(() => document.querySelector('.cmm-manager-grid .tg-select-icon-all'));
+    document.querySelector('.cmm-manager-grid .tg-select-icon-all').click();
+    await until(() => document.querySelector('.cmm-manager-selection button[mode="install"]'));
+    document.querySelector('.cmm-manager-selection button[mode="install"]').click();
+"""
+# the queue as manager_server.py reports it: an in_progress per task that ended, and one result per ui_id at the end
+QUEUE_REPORTS = """
+    window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() => {
+        const results = %s;
+        const model_result = {};
+        requested.filter((r) => r.path == '/manager/queue/install_model').forEach((r, i) => {
+            model_result[r.body.ui_id] = results[i];
+            api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: r.body.ui_id, ui_target: 'model_manager'}}));
+        });
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {}, model_result}}));
+    }, 50);
+"""
+
+
+@pytest.mark.parametrize("field, values", [
+    ("url", ["https://example.test/a/a.safetensors", "https://example.test/b/a.safetensors"]),
+    ("save_path", ["checkpoints/a", "checkpoints/b"]),
+    ("filename", ["a-1.safetensors", "a-2.safetensors"]),
+    ("type", ["checkpoint", "vae"]),
+], ids=["url", "save-path", "filename", "type"])
+@pytest.mark.parametrize("results, cells", [
+    ([DOWNLOAD_FAILED, "success"], ["Install", "Refresh Required"]),
+    (["success", DOWNLOAD_FAILED], ["Refresh Required", "Install"]),
+], ids=["failed-first", "failed-last"])
+def test_two_models_with_one_name_and_reference_each_show_their_own_result(page, field, values, results, cells):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [{**MODEL, field: value} for value in values]}}, **QUEUE_IDLE})
+    drive(page, QUEUE_REPORTS % results + TWO_MODELS)
+
+    box = message(page, "Model not installed")
+    assert box.locator(".cm-message-body > p").all_inner_texts() == ["1 of 2 models were installed."]
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(
+        "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')") == cells
+
+
+SHOWN_LIST = MANAGER_MENU + """
+    const { ModelManager } = await mod('model-manager.js');
+    ModelManager.instance = new ModelManager(app, null);
+    ModelManager.instance.show();
+    await until(() => document.querySelector('.cmm-manager-grid button[mode="install"]'));
+"""
+CELLS = "cells => cells.map((cell) => cell.innerText.trim()).filter((text) => text == 'Install' || text == 'Refresh Required')"
+
+
+@pytest.mark.parametrize("target", ["ModelManager.instance.modelList[0].hash", "'the key of a row of another page'"], ids=["a-row-of-this-page", "no-row-of-this-page"])
+def test_a_report_of_an_install_that_another_page_started_leaves_the_list_as_it_was(page, target):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE})
+    drive(page, SHOWN_LIST + """
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: %s, ui_target: 'model_manager'}}));
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {}, model_result: {[%s]: 'success'}}}));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        ModelManager.instance.grid.updateRow(ModelManager.instance.modelList[0]);
+    """ % (target, target))
+
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Install"]
+    assert [error for error in page.evaluate("errors") if "ResizeObserver loop" not in error] == []
+
+
+def test_a_row_whose_download_ends_after_the_list_was_shown_again_is_marked(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE})
+    drive(page, """
+        // as the server answers it: each answer is a list of its own
+        const list = JSON.stringify(window.answers['/externalmodel/getlist']);
+        Object.defineProperty(window.answers, '/externalmodel/getlist', {get: () => JSON.parse(list)});
+        window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(async () => {
+            const mine = requested.find((r) => r.path == '/manager/queue/install_model').body.ui_id;
+            const shown = ModelManager.instance.modelList;
+            ModelManager.instance.show();
+            await until(() => ModelManager.instance.modelList != shown && document.querySelector('.cmm-manager-grid button[mode="install"]'));
+            api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: mine, ui_target: 'model_manager'}}));
+            api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {}, model_result: {[mine]: 'success'}}}));
+        }, 50);
+        const { ModelManager } = await mod('model-manager.js');
+        ModelManager.instance = new ModelManager(app, null);
+        ModelManager.instance.show();
+        await until(() => document.querySelector('.cmm-manager-grid button[mode="install"]'));
+        document.querySelector('.cmm-manager-grid button[mode="install"]').click();
+    """.replace("const { ModelManager }", MANAGER_MENU + "const { ModelManager }", 1))
+
+    page.wait_for_function("document.querySelector('.cmm-manager-message')?.innerText.includes('Refresh')")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required"]
+
+
+def test_a_row_whose_download_ends_while_the_next_request_is_sent_is_marked(page):
+    models = [{**MODEL, "filename": name, "url": "https://example.test/" + name} for name in ["a-1.safetensors", "a-2.safetensors"]]
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": models}}, **QUEUE_IDLE})
+    drive(page, """
+        // a queue that is at work already: it reports the first row as soon as it was asked for
+        window.onRequest = (request) => {
+            const sent = requested.filter((r) => r.path == '/manager/queue/install_model').map((r) => r.body.ui_id);
+            if(request.path == '/manager/queue/install_model' && sent.length == 1) {
+                api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: sent[0], ui_target: 'model_manager'}}));
+            }
+            if(request.path == '/manager/queue/start') {
+                setTimeout(() => {
+                    api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: sent[1], ui_target: 'model_manager'}}));
+                    api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {},
+                        model_result: {[sent[0]]: 'success', [sent[1]]: 'success'}}}));
+                }, 50);
+            }
+        };
+    """ + TWO_MODELS)
+
+    page.wait_for_function("document.querySelector('.cmm-manager-message')?.innerText.includes('Refresh')")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required", "Refresh Required"]
+
+
+def test_two_rows_with_one_key_are_both_marked(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL, {**MODEL}]}}, **QUEUE_IDLE})
+    drive(page, QUEUE_REPORTS % ["success", "success"] + TWO_MODELS)
+
+    page.wait_for_function("document.querySelector('.cmm-manager-message')?.innerText.includes('Refresh')")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required", "Refresh Required"]
+
+
+def test_a_result_of_another_install_is_left_out_of_what_this_install_reports(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE})
+    drive(page, """
+        window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() => {
+            const mine = requested.find((r) => r.path == '/manager/queue/install_model').body.ui_id;
+            api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: mine, ui_target: 'model_manager'}}));
+            api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {},
+                model_result: {[mine]: 'success', 'the key of a row of another page': %r}}}));
+        }, 50);
+    """ % DOWNLOAD_FAILED + MODEL_LIST)
+
+    page.wait_for_function("document.querySelector('.cmm-manager-message')?.innerText.includes('Refresh')")
+    assert page.locator("#cm-message-dialog h2").all_inner_texts() == []
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required"]
+
+
+# what the queue reports of one task that ended, and of the queue that ended with it
+REPORT = """
+    const report = (key) => {
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'in_progress', target: key, ui_target: 'model_manager'}}));
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {}, model_result: {[key]: 'success'}}}));
+    };
+    const asked = () => requested.filter((r) => r.path == '/manager/queue/install_model').map((r) => r.body.ui_id);
+    const started = () => requested.filter((r) => r.path == '/manager/queue/start').length;
+"""
+TWO_ROWS = [{**MODEL, "filename": name, "url": "https://example.test/" + name} for name in ["a-1.safetensors", "a-2.safetensors"]]
+
+
+def test_an_install_whose_request_is_sent_while_the_queue_of_the_one_before_ends_is_marked(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": TWO_ROWS}}, **QUEUE_IDLE})
+    drive(page, REPORT + """
+        window.onRequest = (request) => {
+            if(request.path == '/manager/queue/start' && started() == 1) {
+                setTimeout(() => document.querySelectorAll('.cmm-manager-grid button[mode="install"]')[1].click());
+            }
+            if(request.path == '/manager/queue/install_model' && asked().length == 2) {
+                report(asked()[0]);
+            }
+            if(request.path == '/manager/queue/start' && started() == 2) {
+                setTimeout(() => { report(asked()[1]); window.reported = true; }, 50);
+            }
+        };
+    """ + MODEL_LIST)
+
+    page.wait_for_function("window.reported")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required", "Refresh Required"]
+    assert page.locator(".cmm-manager-stop").is_hidden()
+
+
+def test_a_queue_of_another_page_that_ends_while_the_request_of_an_install_is_sent_leaves_the_install_going(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE})
+    drive(page, REPORT + """
+        window.onRequest = (request) => {
+            if(request.path == '/manager/queue/install_model') {
+                api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {},
+                    model_result: {'the key of a row of another page': 'success'}}}));
+            }
+            if(request.path == '/manager/queue/start') {
+                setTimeout(() => { report(asked()[0]); window.reported = true; }, 50);
+            }
+        };
+    """ + MODEL_LIST)
+
+    page.wait_for_function("window.reported")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required"]
+    assert "Refresh" in page.locator(".cmm-manager-message").inner_text()
+
+
+def test_an_install_whose_rows_are_all_reported_before_its_requests_are_answered_is_over(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE, "/manager/queue/start": {"status": 201}})
+    drive(page, REPORT + """
+        // a queue that is at work already: it has run the row before the request for it is answered, and goes on
+        window.onRequest = (request) => {
+            if(request.path == '/manager/queue/install_model') {
+                report(asked()[0]);
+            }
+            if(request.path == '/manager/queue/start') {
+                setTimeout(() => window.started = true, 50);
+            }
+        };
+    """ + MODEL_LIST)
+
+    page.wait_for_function("window.started")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required"]
+    assert page.locator(".cmm-manager-stop").is_hidden()
+    assert page.locator(".cmm-btn-loading").count() == 0
+
+
+def test_a_row_that_the_queue_refused_is_not_of_this_page_when_another_page_installs_it(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": [MODEL]}}, **QUEUE_IDLE, "/manager/queue/install_model": QUEUE_REFUSED})
+    drive(page, REPORT + TWO_MODELS + """
+        await until(() => document.querySelector('#cm-message-dialog h2'));
+        window.loading = document.querySelectorAll('.cmm-btn-loading').length;
+        report(ModelManager.instance.modelList[0].hash);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        ModelManager.instance.grid.updateRow(ModelManager.instance.modelList[0]);
+    """)
+
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Install"]
+    assert "Refresh" not in page.locator(".cmm-manager-message").inner_text()
+    assert page.evaluate("loading") == 0
+
+
+def test_an_install_that_gets_no_answer_leaves_the_one_before_it_going(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": TWO_ROWS}}, **QUEUE_IDLE})
+    drive(page, REPORT + """
+        window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(async () => {
+            window.failing.push('/manager/queue/status');
+            document.querySelectorAll('.cmm-manager-grid button[mode="install"]')[1].click();
+            await until(() => document.querySelector('#cm-message-dialog h2'));
+            report(asked()[0]);
+            window.reported = true;
+        });
+    """ + MODEL_LIST)
+
+    page.wait_for_function("window.reported")
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required", "Install"]
+    assert "Refresh" in page.locator(".cmm-manager-message").inner_text()
+
+
+def test_an_install_that_got_no_answer_ends_with_the_queue_of_the_next_one(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": TWO_ROWS}}, **QUEUE_IDLE, "/manager/queue/install_model": {"fails": True}})
+    drive(page, REPORT + """
+        window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() => {
+            report(asked()[1]);
+            window.reported = true;
+        }, 50);
+    """ + MODEL_LIST + """
+        await until(() => document.querySelector('#cm-message-dialog h2'));
+        window.failing = [];
+        document.querySelectorAll('.cmm-manager-grid button[mode="install"]')[1].click();
+    """)
+
+    page.wait_for_function("window.reported")
+    page.wait_for_timeout(100)
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Install", "Refresh Required"]
+    assert page.locator(".cmm-manager-stop").is_hidden()
+
+
+def test_an_install_that_gets_no_answer_after_the_queue_reported_its_row_is_over(page):
+    prepare(page, {"/externalmodel/getlist": {"json": {"models": TWO_ROWS}}, **QUEUE_IDLE})
+    drive(page, REPORT + """
+        window.onRequest = (request) => {
+            if(request.path == '/manager/queue/start') {
+                setTimeout(() => document.querySelectorAll('.cmm-manager-grid button[mode="install"]')[1].click());
+            }
+            if(request.path == '/manager/queue/install_model' && asked().length == 2) {
+                // the queue ends with both rows, and the request for the second gets no answer
+                asked().forEach((key) => api.dispatchEvent(new CustomEvent('cm-queue-status',
+                    {detail: {status: 'in_progress', target: key, ui_target: 'model_manager'}})));
+                api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', nodepack_result: {},
+                    model_result: {[asked()[0]]: 'success', [asked()[1]]: 'success'}}}));
+                window.failing.push('/manager/queue/install_model');
+            }
+        };
+    """ + MODEL_LIST)
+
+    no_connection(page)
+    assert page.locator(".cmm-manager-grid .tg-body .tg-cell").evaluate_all(CELLS) == ["Refresh Required", "Refresh Required"]
+    assert page.locator(".cmm-manager-stop").is_hidden()
+
+
 @pytest.mark.parametrize("unanswered", ["/manager/queue/status", "/manager/queue/reset", "/manager/queue/uninstall", "/manager/queue/start"])
 def test_an_uninstall_whose_request_gets_no_answer_says_so_to_the_list_that_asked(page, unanswered):
     prepare(page, {**QUEUE_IDLE, unanswered: {"fails": True}})
