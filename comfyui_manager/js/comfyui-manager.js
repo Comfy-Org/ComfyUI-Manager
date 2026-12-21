@@ -12,7 +12,7 @@ import {
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, show_no_connection, customAlert, customPrompt,
-	infoToast, showTerminal, setNeedRestart, generateUUID, outcomeKind, handle403Response
+	infoToast, showTerminal, generateUUID, outcomeKind, handle403Response
 } from "./common.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
 import { ModelManager } from "./model-manager.js";
@@ -761,10 +761,7 @@ async function onQueueStatus(event) {
 		const updated = success_list.map(pack);
 		const done = updated.length + (comfyui_updated ? 1 : 0);
 		const need_restart = done > 0;
-		if(need_restart) {
-			setNeedRestart(true);
-		}
-		else if(failed.length == 0) {
+		if(!need_restart && failed.length == 0) {
 			summary = "You are already up to date.";
 		}
 
