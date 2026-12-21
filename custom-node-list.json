@@ -63084,6 +63084,17 @@
             "description": "Official ComfyUI custom nodes for ModelPop AI (https://modelpop.dev): dynamic /api/pricing discovery and custom_model_id for Seedance 2.5 (Flash & Native 4K), MiniMax-H3 (9 free reference images), GPT Image 2.6, Nano Banana Pro/2.1/3, Seedream 5.5, Midjourney V8.2/V7 REST (no Discord), Wan 3.0, HappyWan, and Grok Imagine Video 1.5 — pay-as-you-go with no charge for failed generations."
         },
         {
+            "author": "ck1387",
+            "title": "ComfyUI-Luroa-Character-Sheet",
+            "id": "comfyui-luroa-character-sheet",
+            "reference": "https://github.com/ck1387/luroa-character-sheet-mcp",
+            "files": [
+                "https://github.com/ck1387/luroa-character-sheet-mcp"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI node pack and MCP helper for consistent multi-view character sheet specs, outfit-lock prompt matrices, and storyboard continuity frames."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63301,17 +63312,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "ck1387",
-            "title": "ComfyUI-Luroa-Character-Sheet",
-            "id": "comfyui-luroa-character-sheet",
-            "reference": "https://github.com/ck1387/luroa-character-sheet-mcp",
-            "files": [
-                "https://github.com/ck1387/luroa-character-sheet-mcp"
-            ],
-            "install_type": "git-clone",
-            "description": "Zero-dependency ComfyUI node pack and MCP helper for consistent multi-view character sheet specs, outfit-lock prompt matrices, and storyboard continuity frames."
         }
     ]
 }

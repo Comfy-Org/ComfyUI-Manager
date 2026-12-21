@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "ck1387",
+            "title": "ComfyUI-Luroa-Character-Sheet",
+            "id": "comfyui-luroa-character-sheet",
+            "reference": "https://github.com/ck1387/luroa-character-sheet-mcp",
+            "files": [
+                "https://github.com/ck1387/luroa-character-sheet-mcp"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI node pack and MCP helper for consistent multi-view character sheet specs, outfit-lock prompt matrices, and storyboard continuity frames."
+        },
+        {
             "author": "ModelPop AI",
             "title": "ModelPop AI Multimodal API Nodes",
             "id": "comfyui-modelpop",
