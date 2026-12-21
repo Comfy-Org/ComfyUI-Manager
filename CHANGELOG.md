@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- Two models that share a name and a reference keep their own download
+  results in the Model Manager of the legacy UI. The list has such models:
+  they differ in the file they download. The page gave both rows one key, and
+  the queue keeps one result per key, so when both were installed together
+  the later result replaced the earlier one. A failed download followed by one
+  that succeeded was not reported, **Refresh Required** showed on the row
+  whose download failed, and the other row still showed **Install**. The key
+  of a row is now made of what its download uses: the address, and the type,
+  save path and filename that say where the model is saved. One file that is
+  listed for two folders keeps a row and a result for each folder.
 - A line of `pip_auto_fix.list` is read as pip reads a line of a requirements
   file: the requirement is read with `packaging`, which pip uses for it.
   Before, only a line of the shape `numpy<2`, with or without `--index-url

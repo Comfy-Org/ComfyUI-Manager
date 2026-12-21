@@ -677,10 +677,10 @@ export class ModelManager {
 		const baseMap = new Map();
 
 		models.forEach((item, i) => {
-			const { type, base, name, reference, installed } = item;
+			const { type, base, installed } = item;
 			item.originalData = JSON.parse(JSON.stringify(item));
 			item.size = this.sizeToBytes(item.size);
-			item.hash = md5(name + reference);
+			item.hash = md5(JSON.stringify([item.url, type, item.save_path, item.filename]));
 			item.id = i + 1;
 
 			if (installed === "True") {
