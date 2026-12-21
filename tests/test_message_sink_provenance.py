@@ -139,8 +139,8 @@ REGISTRY = {
          "sanitize_tag has already escaped it. WI-112 added a caller escape here "
          "and it rendered '&lt;Flux&gt;' to the user; removing it is the fix"),
     ("model-manager.js", "showStatus",
-     "`Install ${Object.keys(result).length} models successfully`);"):
-        (NO_DATA, "a count of queue results"),
+     "`Install ${outcomes.length} models successfully`);"):
+        (NO_DATA, "a count of the results that the installs of the page waited for"),
     ("model-manager.js", "showStatus", "`Loading external model list ...`);"):
         (NO_DATA, "hardcoded"),
     ("model-manager.js", "showMessage",

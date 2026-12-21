@@ -367,7 +367,7 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
     def test_install_failure_preserves_server_escaped_names_in_both_sinks(self):
         populate = load_markdown_functions(MANAGER_UTIL)["populate_markdown"]
         methods = ",\n".join(slice_braced(MODEL_MANAGER_SRC, marker) for marker in [
-            "async installModels(list, btn)", "showError(err)", "showMessage(msg, color)", "showStatus(msg, color)"
+            "async installModels(list, btn)", "\n\tendInstalls()", "showError(err)", "showMessage(msg, color)", "showStatus(msg, color)"
         ])
         response_text = '<img src=x onerror="window.__probe=1"> download failed'
         for name in ["Model <Flux>", '<img src=x onerror="window.__probe=1">']:
@@ -388,11 +388,13 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
                         %s
                         const ctx = {
                             %s,
+                            installs: [],
                             element: {querySelector: (selector) => elements[selector] ||= {innerHTML: ''}},
                             grid: {scrollRowIntoView() {}, updateCell() {}},
-                            focusInstall() {return true;}
+                            focusInstall() {return true;},
+                            hideStop() {}, hideLoading() {}
                         };
-                        await ctx.installModels([%s], {classList: {add() {}}});
+                        await ctx.installModels([%s], {classList: {add() {}, remove() {}}});
                         messages.panel = elements['.cmm-manager-message'].innerHTML;
                         console.log(JSON.stringify(messages));
                     """ % (self.sanitize, status, json.dumps(response_text), TEXT_OF_HTML,
