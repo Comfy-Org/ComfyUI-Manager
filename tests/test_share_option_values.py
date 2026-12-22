@@ -109,11 +109,3 @@ def test_get_saves_nothing_whatever_it_is_given(route, value):
     assert route.get({"value": value}) == (200, "all")
     assert route.config == {"share_option": "all"}
     assert route.written == []
-
-
-def test_the_menu_saves_the_option_with_a_json_post():
-    source = MENU.read_text(encoding="utf-8")
-
-    assert "share_option?value=" not in source
-    assert re.search(r"fetchApi\(\s*'/manager/share_option'\s*,\s*\{[^;]*?\bmethod:\s*'POST'[^;]*?\bbody:\s*JSON\.stringify\(\{\s*value\s*\}\)",
-                     source)

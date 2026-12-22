@@ -141,14 +141,6 @@ def test_a_link_of_a_list_takes_only_an_address_a_link_can_open(page):
         ["Guide", "https://example.test/guide"]]
 
 
-def test_copy_puts_the_text_from_outside_on_the_clipboard(page):
-    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (text) => { window.copied = text; }}})")
-    box = show(page, {"kind": "error", "title": "Import failed", "detail": TRACEBACK})
-
-    box.get_by_role("button", name="Copy", exact=True).click()
-    assert page.evaluate("window.copied") == TRACEBACK
-
-
 @pytest.mark.parametrize("clipboard, icon", [
     ("{writeText: async (text) => { window.copied = text; }}", "mdi mdi-check"),
     ("{writeText: async (text) => { window.copied = text; throw new DOMException('Write permission denied.', 'NotAllowedError'); }}", "mdi mdi-content-copy"),

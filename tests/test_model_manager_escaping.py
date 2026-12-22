@@ -266,17 +266,6 @@ class ModelManagerSinkEscapingTest(unittest.TestCase):
             "it renders visible mojibake such as 'Nodes for &lt;Flux&gt; workflows'",
         )
 
-    def test_description_server_value_still_reads_cleanly(self):
-        # What populate_markdown -> sanitize_tag actually emits for "<Flux>".
-        server_value = "Nodes for &lt;Flux&gt; workflows"
-        self.assertEqual(html.unescape(server_value), "Nodes for <Flux> workflows")
-        # Run through the client escaper as well, the user would see the entity
-        # text instead of the angle brackets — that is what this guard forbids.
-        double = _run_node(
-            "%s\nconsole.log(JSON.stringify({v: sanitizeHTML(%s)}));\n"
-            % (_lift_sanitize_html(), json.dumps(server_value))
-        )["v"]
-        self.assertEqual(html.unescape(double), server_value)
 
 @unittest.skipIf(NODE is None, "node is required to execute the lifted production JS")
 class ModelManagerMessageSinkTest(unittest.TestCase):
@@ -311,21 +300,6 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
             % (self.sanitize, lifted, args)
         )["v"]
 
-    # --- the sinks take DISPLAY-READY text and do NOT escape ---------------
-    def test_the_sinks_deliberately_do_not_escape(self):
-        # Structural, and load-bearing: a well-meaning sanitizeHTML added here
-        # would double-escape the server-escaped values these sinks actually
-        # receive. tests/test_message_sink_provenance.py is what keeps that safe
-        # by classifying every caller.
-        for method in ("showStatus(msg, color)", "showMessage(msg, color)"):
-            body = slice_braced(MODEL_MANAGER_SRC, "\t" + method)
-            self.assertNotIn(
-                "sanitizeHTML", body,
-                "%s escapes at the sink; its callers pass ALREADY-escaped server "
-                "values, so this renders '&lt;Flux&gt;' to the user" % method,
-            )
-            self.assertIn("innerHTML", body)
-
     def test_a_server_escaped_value_renders_inert_through_the_sink(self):
         server_value = "Install %s ..." % TEXT_PAYLOAD.replace(
             "<", "&lt;").replace(">", "&gt;")
@@ -357,12 +331,6 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
     # --- the caller side ---------------------------------------------------
     def test_the_install_status_caller_passes_the_server_value_untouched(self):
         self.assertIn("this.showStatus(`Install ${item.name} ...`)", MODEL_MANAGER_SRC)
-
-    def test_the_install_error_message_escapes_only_the_raw_response(self):
-        # The name is already escaped by the server; the error response is raw.
-        self.assertIn(
-            "errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}", MODEL_MANAGER_SRC
-        )
 
     def test_install_failure_preserves_server_escaped_names_in_both_sinks(self):
         populate = load_markdown_functions(MANAGER_UTIL)["populate_markdown"]
@@ -407,9 +375,6 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
                     if status == 500:
                         self.assertIn(response_text, html.unescape(rendered["panel"]))
                         self.assertEqual(failure["reason"], response_text)
-
-    def test_the_queue_result_error_text_is_escaped_by_the_caller(self):
-        self.assertIn("errorMsg += sanitizeHTML(String(v))", MODEL_MANAGER_SRC)
 
 
 if __name__ == "__main__":

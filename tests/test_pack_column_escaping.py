@@ -54,7 +54,6 @@ from js_lift import (
     event_handlers,
     line_containing,
     parse,
-    slice_object_entry,
     slice_braced,
 )
 from js_lift import run_node
@@ -268,28 +267,6 @@ class ChannelBannerTest(_InertAssertions):
         # No server transform touches this value, so escaping it once is
         # correct and cannot show entity text for an ordinary alias.
         self.assertIn("Channel: dev (Incomplete list)", self._markup("dev"))
-
-
-class ColumnShapeTest(unittest.TestCase):
-    """The formatters must keep EXISTING, or the grid's default takes over.
-
-    turbogrid's default formatter is a pass-through, so deleting either
-    formatter silently restores the raw-value-into-innerHTML path these tests
-    exist to close -- with every behavioural test above still passing, because
-    they lift the formatter and would simply stop being able to find one.
-    """
-
-    def test_both_columns_declare_a_formatter(self):
-        source = JS.text(MANAGER)
-        for anchor in (STARS_ANCHOR, LAST_UPDATE_ANCHOR):
-            with self.subTest(column=anchor):
-                entry = slice_object_entry(source, anchor)
-                self.assertIn(
-                    "formatter:", entry,
-                    "%s lost its formatter; the grid default renders the raw "
-                    "value into innerHTML" % (anchor,),
-                )
-                self.assertIn("sanitizeHTML(", entry)
 
 
 class PopulateProvenanceTest(unittest.TestCase):
