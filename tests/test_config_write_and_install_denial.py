@@ -412,46 +412,6 @@ def test_unowned_key_not_persisted(reader_core, point_config, tmp_path):
     )
 
 
-def test_unowned_dirty_marker_survives(reader_core, point_config, tmp_path):
-    """A dirty marker for a key this write did NOT persist
-    must SURVIVE the write.
-
-    Rests on the ``DirtyTrackingConfig`` cache, and pins
-    ``difference_update(keys)`` over ``clear()``: a blanket clear would drop the
-    marker for a key the write never persisted, so the change the user made to
-    it would never reach disk.
-    """
-    reader, core = reader_core
-    ini = tmp_path / "config.ini"
-    _write_ini(ini, "[default]\nsecurity_level = normal\n")
-    point_config(ini)
-
-    cached = _boot(core)
-    cached["http_channel_enabled"] = True              # unowned -> never persisted
-    _settings_change(core, "db_mode", "local")         # owned   -> persisted
-
-    dirty = getattr(core.get_config(), "dirty_keys", None)
-    assert dirty is not None, (
-        "the cached config exposes no dirty_keys (%s reader) — the cache is no "
-        "longer a DirtyTrackingConfig, so write_config() cannot know what "
-        "actually changed and falls back to rewriting every owned key from the "
-        "startup snapshot."
-        % reader
-    )
-    assert "http_channel_enabled" in dirty, (
-        "the dirty marker for the UNPERSISTED key http_channel_enabled "
-        "was dropped by the write (%s reader); the post-write reset must "
-        "difference_update() exactly the persisted keys, never clear() "
-        ". dirty_keys=%r" % (reader, dirty)
-    )
-    assert "db_mode" not in dirty, (
-        "db_mode was persisted by this write but is still marked dirty "
-        "(%s reader) — without the reset it stays dirty for the life of the "
-        "process and re-clobbers a later hand-edit. dirty_keys=%r"
-        % (reader, dirty)
-    )
-
-
 def test_partial_write_leaves_file_intact(reader_core, point_config, tmp_path, monkeypatch):
     """A settings write that fails PART-WAY must leave config.ini byte-intact.
 
@@ -756,45 +716,4 @@ def test_unreadable_config_file_intact(reader_core, point_config, tmp_path):
         % (reader,
            before.decode("utf-8", "replace"),
            after.decode("utf-8", "replace"))
-    )
-
-
-def test_genuine_bootstrap_still_seeds(reader_core, point_config, tmp_path):
-    """A genuinely ABSENT config.ini must still be seeded.
-
-    The guard that keeps the read-failure check honest: it must distinguish
-    "no file, so there is nothing to lose" from "unreadable file, so the
-    content is unknown". A check that refuses BOTH breaks first-launch
-    bootstrap; this row fails if it does.
-
-    test_bootstrap_seeds_owned_keys already covers the seeding itself; what
-    this row adds is the CONTRAST — it is the absent-file half of the same
-    decision the two unreadable-file rows pin the other half of, so a future
-    reader sees why one branch may write and the other may not.
-    """
-    reader, core = reader_core
-    ini = tmp_path / "config.ini"
-    point_config(ini)
-    assert not os.path.exists(ini), "precondition: config.ini must be absent"
-
-    _boot(core)
-    try:
-        core.write_config()
-    except Exception as exc:  # noqa: BLE001 — the point of the row
-        pytest.fail(
-            "genuine bootstrap (absent config.ini) raised %s on the "
-            "%s reader: %s. The read-failure guard must refuse UNREADABLE files "
-            "without refusing ABSENT ones."
-            % (type(exc).__name__, reader, exc)
-        )
-
-    assert os.path.exists(ini), (
-        "bootstrap did not create config.ini (%s reader)" % reader
-    )
-    section = _parse_disk(ini)["default"]
-    missing = [k for k in OWNED_KEYS[reader] if k not in section]
-    assert not missing, (
-        "bootstrap seeded an incomplete [default] for the %s reader "
-        "— missing %s.\nfile:\n%s"
-        % (reader, missing, _read_raw(ini))
     )

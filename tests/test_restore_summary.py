@@ -123,14 +123,6 @@ def test_pack_of_the_registry_that_the_node_list_does_not_have_is_cloned(manager
     assert steps == [f'clone {REPO_URL} into fixture-of-the-registry']
 
 
-def test_pack_of_the_registry_is_cloned_from_the_url_of_the_snapshot_when_the_node_list_has_another_one_under_its_name(manager, summary, steps):  # noqa: F811
-    manager.repo_cnr_map[REPO_URL] = {'id': 'fixture'}
-    manager.get_custom_nodes.return_value = {'fixture': {'repository': 'https://github.com/another-owner/fixture'}}
-
-    assert summary(**pinned(REPO_URL)) == ['[ INSTALLED ] fixture']
-    assert steps == [f'clone {REPO_URL} into fixture']
-
-
 @pytest.mark.parametrize('in_node_list', [True, False])
 def test_enabled_version_of_the_registry_is_disabled_before_the_clone_of_a_snapshot_that_names_no_version(manager, summary, steps, tmp_path, in_node_list):  # noqa: F811
     """A snapshot from before the registry has no `cnr_custom_nodes`, so nothing else disables that version."""

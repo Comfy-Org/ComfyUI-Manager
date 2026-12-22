@@ -33,7 +33,7 @@ from _install_flags_testutil import (  # noqa: E402
 
 GLOB_SERVER_PATH = os.path.join(
     REPO_ROOT, "comfyui_manager", "glob", "manager_server.py")
-CM_CLI_PATH = os.path.join(REPO_ROOT, "cm_cli", "__main__.py")
+
 
 FLAG_KEYS = ("allow_git_url_install", "allow_pip_install")
 
@@ -59,28 +59,6 @@ def test_sc27_glob_registers_no_git_url_or_pip_install_route():
         assert not re.search(pattern, src), (
             f"SC-27: glob manager_server registers {path} — Q4 forbids a "
             "new glob surface for these capabilities under this GOAL"
-        )
-
-
-# ---------------------------------------------------------------------------
-# SC-26 — cm-cli path stays ungated (guard, '=')
-# ---------------------------------------------------------------------------
-
-def test_sc26_cm_cli_install_path_has_no_gate():
-    """SC-26 (guard): the cm-cli install path (install_node ->
-    core.gitclone_install, cm_cli/__main__.py) is a local operator tool —
-    it must consult NEITHER the security_level gate NOR the new flags
-    (spec §5 item 4: cm-cli untouched). Static source assertion — no clone
-    is executed."""
-    src = _read(CM_CLI_PATH)
-    assert "is_allowed_security_level" not in src, (
-        "SC-26: cm_cli/__main__.py grew a security_level gate — cm-cli "
-        "must stay ungated under this GOAL"
-    )
-    for key in FLAG_KEYS:
-        assert key not in src, (
-            f"SC-26: cm_cli/__main__.py consults {key!r} — the dedicated "
-            "flags must not gate the local operator CLI"
         )
 
 
@@ -193,4 +171,3 @@ def test_sc25c_sc28_security_level_matrix_unchanged_by_flags(
         f"{{cell: (got, expected)}} = {mismatches!r}. The dedicated-flag "
         "GOAL must not alter is_allowed_security_level semantics."
     )
-

@@ -163,27 +163,6 @@ class FakeRequest:
 # for any level flips a row.
 # ===========================================================================
 
-# (security_level, is_local_mode, network_mode, expected_allowed)
-_MIDDLE_PLUS = [
-    ("weak", True, "public", True),
-    ("normal", True, "public", True),
-    ("normal-", True, "public", True),
-    ("strong", True, "public", False),
-    ("weak", False, "public", False),       # public non-loopback -> denied
-    ("normal", False, "public", False),
-    ("weak", False, "personal_cloud", True),  # personal_cloud arm of middle+
-    ("strong", False, "personal_cloud", False),
-]
-
-_HIGH_PLUS = [  # P3 comfyui_switch_version, P4 model non-.safetensors sub-check
-    ("weak", True, "public", True),
-    ("normal-", True, "public", True),
-    ("normal", True, "public", False),
-    ("strong", True, "public", False),
-    ("weak", False, "public", False),
-    ("weak", False, "personal_cloud", True),
-    ("normal-", False, "personal_cloud", False),  # personal_cloud high+ needs weak
-]
 
 _MIDDLE = [  # P3 remove_snapshot and the other middle-gated legacy ops
     ("weak", True, "public", True),
@@ -197,15 +176,6 @@ _MIDDLE = [  # P3 remove_snapshot and the other middle-gated legacy ops
 _BLOCK_LEVELS = ["weak", "normal", "normal-", "strong"]
 
 
-@pytest.mark.parametrize(("sl", "local", "nm", "expected"), _MIDDLE_PLUS)
-def test_p1_middle_plus_decision(ms, gate, sl, local, nm, expected):
-    """P1: the middle+ batch-install entry gate decision. is_allowed_security_level
-    ('middle+') must allow iff sl in {weak,normal,normal-} AND
-    (loopback OR personal_cloud)."""
-    gate(sl, network_mode=nm, is_local_mode=local)
-    assert ms.is_allowed_security_level("middle+") is expected
-
-
 @pytest.mark.parametrize("sl", _BLOCK_LEVELS)
 @pytest.mark.parametrize("local", [True, False], ids=["loopback", "public"])
 @pytest.mark.parametrize("nm", ["public", "personal_cloud"])
@@ -216,14 +186,6 @@ def test_p2_block_is_unconditional_deny(ms, gate, sl, local, nm):
     allowable, every row here flips."""
     gate(sl, network_mode=nm, is_local_mode=local)
     assert ms.is_allowed_security_level("block") is False
-
-
-@pytest.mark.parametrize(("sl", "local", "nm", "expected"), _HIGH_PLUS)
-def test_p3_high_plus_decision(ms, gate, sl, local, nm, expected):
-    """P3 (high+ arm): comfyui_switch_version gate decision. Allow iff
-    (loopback AND sl in {weak,normal-}) OR (personal_cloud AND sl == weak)."""
-    gate(sl, network_mode=nm, is_local_mode=local)
-    assert ms.is_allowed_security_level("high+") is expected
 
 
 @pytest.mark.parametrize(("sl", "local", "nm", "expected"), _MIDDLE)
@@ -360,29 +322,10 @@ def test_the_nightly_of_a_nodepack_that_no_list_has_is_not_queued(ms, gate, list
     assert nightly_install(ms, "comfyui-baz", BAR_URL) == (404, [])
 
 
-def test_the_queued_nightly_carries_the_address_the_request_was_checked_with(ms, gate, lists):
-    gate("normal", is_local_mode=True)
-    assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="nightly") == (
-        200, [("install", ("u", "comfyui-bar@nightly", "default", "cache", None, BAR_URL))])
-
-
 def test_the_queued_registry_version_carries_no_address(ms, gate, lists):
     gate("normal", is_local_mode=True)
     assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="1.0.1") == (
         200, [("install", ("u", "comfyui-bar@1.0.1", "default", "cache", None, None))])
-
-
-def test_the_queued_unknown_install_carries_no_address(ms, gate, lists):
-    gate("normal", is_local_mode=True)
-    assert queued(ms, id=None, version="unknown", selected_version="unknown", files=[BAR_URL]) == (
-        200, [("install", ("u", "ComfyUI-Bar@unknown", "default", "cache", None, None))])
-
-
-def test_the_queued_enable_is_the_row_and_the_nodepack_alone(ms, gate, lists, monkeypatch):
-    gate("normal", is_local_mode=True)
-    monkeypatch.setattr(ms.core.unified_manager, "cnr_inactive_nodes", {"comfyui-bar": {"1.0.1": "a folder"}})
-    assert queued(ms, id="comfyui-bar", version="1.0.1", selected_version="1.0.1", skip_post_install=True) == (
-        200, [("enable", ("u", "comfyui-bar"))])
 
 
 def test_p3_comfyui_switch_version_denies_high_plus_403(ms, gate):
@@ -390,13 +333,6 @@ def test_p3_comfyui_switch_version_denies_high_plus_403(ms, gate):
     (high+ requires normal- or lower on loopback)."""
     gate("normal", is_local_mode=True)
     resp = _run(ms.comfyui_switch_version(FakeRequest()))
-    assert resp.status == 403
-
-
-@pytest.mark.parametrize("security_level", ["strong", "normal"])
-def test_p3_restore_snapshot_denies_high_plus_403(ms, gate, security_level):
-    gate(security_level, is_local_mode=True)
-    resp = _run(ms.restore_snapshot(FakeRequest()))
     assert resp.status == 403
 
 

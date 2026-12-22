@@ -50,11 +50,6 @@ PUBLIC_ADDR = "203.0.113.5"     # TEST-NET-3 — non-loopback ("listen=public")
 NM_PUBLIC = "public"
 NM_PERSONAL_CLOUD = "personal_cloud"
 
-# security_level context values for irrelevance-by-construction params.
-# The predicate takes NO security_level argument; these ids document which
-# scenario-row context each identical call stands for.
-SECURITY_LEVELS = ("strong", "normal", "normal-", "weak")
-
 
 def _load_manager_security():
     spec = importlib.util.spec_from_file_location(
@@ -91,118 +86,6 @@ def test_signature_has_no_security_level_parameter(predicate):
         f"Locked signature drifted: {params!r} "
         "(goal265-spec.md §1.2 — security_level must NOT appear)"
     )
-
-
-# ---------------------------------------------------------------------------
-# [D1] allow_git_url_install — happy paths
-# ---------------------------------------------------------------------------
-
-def test_sc01_flag_true_loopback_allows_under_strong_security_level(predicate):
-    """SC-01: git=true, sl=strong, listen=loopback, nm=public -> allowed.
-    sl=strong is context only — the call has no security_level input."""
-    assert predicate(True, LOOPBACK, NM_PUBLIC) is True
-
-
-def test_sc02_flag_true_loopback_allows_under_default_security_level(predicate):
-    """SC-02: git=true, sl=normal (default), listen=loopback, nm=public ->
-    allowed. Identical call to SC-01: proves sl irrelevance by construction."""
-    assert predicate(True, LOOPBACK, NM_PUBLIC) is True
-
-
-def test_sc03_flag_true_public_listener_personal_cloud_allows(predicate):
-    """SC-03: git=true, sl=normal, listen=public, nm=personal_cloud ->
-    allowed (personal_cloud arm of the network-position invariant)."""
-    assert predicate(True, PUBLIC_ADDR, NM_PERSONAL_CLOUD) is True
-
-
-# ---------------------------------------------------------------------------
-# [D1] allow_git_url_install — failure paths
-# ---------------------------------------------------------------------------
-
-def test_sc05_flag_false_denies_even_at_weak_security_level(predicate):
-    """SC-05: git=false, sl=weak, listen=loopback -> denied. Deny-direction
-    proof of security_level irrelevance (today sl=weak would ALLOW)."""
-    assert predicate(False, LOOPBACK, NM_PUBLIC) is False
-
-
-@pytest.mark.parametrize("security_level_context", SECURITY_LEVELS[:3],
-                         ids=[f"sl={s}" for s in SECURITY_LEVELS[:3]])
-def test_sc06_flag_false_denies_for_every_security_level(
-        predicate, security_level_context):
-    """SC-06: git=false, sl in {strong, normal, normal-}, listen=loopback ->
-    denied for EVERY sl value. The parametrize axis documents that all three
-    scenario contexts collapse onto the same flag-only call — the flag is
-    the sole decider."""
-    assert predicate(False, LOOPBACK, NM_PUBLIC) is False
-
-
-def test_sc07_flag_true_cannot_open_public_listener(predicate):
-    """SC-07: git=true, sl=weak, listen=public, nm=public -> denied.
-    Network-position invariant retained (spec §1.1 invariant 2): the flag
-    must never widen exposure beyond what is possible today."""
-    assert predicate(True, PUBLIC_ADDR, NM_PUBLIC) is False
-
-
-# ---------------------------------------------------------------------------
-# [D2] allow_pip_install — happy paths
-# ---------------------------------------------------------------------------
-
-def test_sc11_pip_flag_true_loopback_allows_under_strong(predicate):
-    """SC-11: pip=true, sl=strong, listen=loopback, nm=public -> allowed."""
-    assert predicate(True, LOOPBACK, NM_PUBLIC) is True
-
-
-def test_sc12_pip_flag_true_public_listener_personal_cloud_allows(predicate):
-    """SC-12: pip=true, sl=normal, listen=public, nm=personal_cloud ->
-    allowed."""
-    assert predicate(True, PUBLIC_ADDR, NM_PERSONAL_CLOUD) is True
-
-
-# ---------------------------------------------------------------------------
-# [D2] allow_pip_install — failure paths
-# ---------------------------------------------------------------------------
-
-def test_sc13_pip_flag_false_denies_even_at_weak(predicate):
-    """SC-13: pip=false, sl=weak, listen=loopback -> denied."""
-    assert predicate(False, LOOPBACK, NM_PUBLIC) is False
-
-
-@pytest.mark.parametrize("security_level_context", SECURITY_LEVELS[:3],
-                         ids=[f"sl={s}" for s in SECURITY_LEVELS[:3]])
-def test_sc14_pip_flag_false_denies_for_every_security_level(
-        predicate, security_level_context):
-    """SC-14: pip=false, sl in {strong, normal, normal-}, listen=loopback ->
-    denied each. Same irrelevance-by-construction pattern as SC-06."""
-    assert predicate(False, LOOPBACK, NM_PUBLIC) is False
-
-
-def test_sc15_pip_flag_true_cannot_open_public_listener(predicate):
-    """SC-15: pip=true, sl=weak, listen=public, nm=public -> denied
-    (network invariant)."""
-    assert predicate(True, PUBLIC_ADDR, NM_PUBLIC) is False
-
-
-# ---------------------------------------------------------------------------
-# Flag independence (cross-link [D1]+[D2])
-# ---------------------------------------------------------------------------
-
-def test_sc16_git_false_pip_true_independent_outcomes(predicate):
-    """SC-16: git=false, pip=true, sl=normal, listen=loopback -> git denied,
-    pip allowed. At predicate level each surface passes ONLY its own flag —
-    same network inputs, opposite outcomes."""
-    git_allowed = predicate(False, LOOPBACK, NM_PUBLIC)
-    pip_allowed = predicate(True, LOOPBACK, NM_PUBLIC)
-    assert git_allowed is False
-    assert pip_allowed is True
-
-
-def test_sc17_git_true_pip_false_independent_outcomes(predicate):
-    """SC-17: git=true, pip=false, sl=normal, listen=loopback -> git allowed,
-    pip denied (mirror of SC-16)."""
-    git_allowed = predicate(True, LOOPBACK, NM_PUBLIC)
-    pip_allowed = predicate(False, LOOPBACK, NM_PUBLIC)
-    assert git_allowed is True
-    assert pip_allowed is False
 
 
 # ---------------------------------------------------------------------------

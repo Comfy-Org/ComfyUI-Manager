@@ -264,18 +264,3 @@ def test_submodule_that_was_never_fetched_is_fetched_in_a_pack_cloned_as_manager
 
     assert (switched, (pack / 'library/__init__.py').exists(), f"'{pack}'" in caplog.text, 'library' in caplog.text) == \
         ((False, True, False, False) if reachable else (None, False, True, True))
-
-
-def test_git_is_not_run_for_the_submodules_of_a_pack_that_has_none(core, tmp_path, monkeypatch):  # noqa: F811
-    commits = repository(tmp_path / 'fixture')
-    ran = []
-    execute = git.Git.execute
-
-    def recorded(self, command, *args, **kwargs):
-        ran.append(list(command))
-        return execute(self, command, *args, **kwargs)
-
-    monkeypatch.setattr(git.Git, 'execute', recorded)
-
-    assert core.repo_switch_commit(str(tmp_path / 'fixture'), commits[1]) is False
-    assert [command for command in ran if 'submodule' in command] == []

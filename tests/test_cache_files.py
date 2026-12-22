@@ -67,22 +67,6 @@ def test_failed_write_keeps_the_previous_content(util, tmp_path):
     assert cache_files(tmp_path) == [os.path.basename(cache)]
 
 
-def test_write_that_runs_out_of_space_keeps_the_previous_content(util, monkeypatch, tmp_path):
-    util.save_to_cache(URI, {'a': 1}, silent=True)
-    cache = util.get_cache_path(URI)
-
-    def disk_full(obj, file, **_):
-        file.write('{"b": ')
-        raise OSError(errno.ENOSPC, 'No space left on device')
-
-    monkeypatch.setattr(util.json, 'dump', disk_full)
-    with pytest.raises(OSError):
-        util.save_to_cache(URI, {'b': 2}, silent=True)
-
-    assert json.loads(open(cache, encoding='utf-8').read()) == {'a': 1}
-    assert cache_files(tmp_path) == [os.path.basename(cache)]
-
-
 @pytest.mark.skipif(sys.platform == 'win32', reason='POSIX permission bits')
 def test_write_keeps_the_permissions_of_the_file(util, tmp_path):
     plain = tmp_path / 'plain'

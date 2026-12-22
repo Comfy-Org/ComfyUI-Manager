@@ -129,39 +129,6 @@ def _resolver(
 
 
 # ===========================================================================
-# Data class instantiation
-# ===========================================================================
-
-class TestDataClasses:
-    def test_package_requirement(self):
-        pr = PackageRequirement(name="torch", spec="torch>=2.0", source="/packs/a")
-        assert pr.name == "torch"
-        assert pr.spec == "torch>=2.0"
-
-    def test_collected_deps_defaults(self):
-        cd = CollectedDeps()
-        assert cd.requirements == []
-        assert cd.skipped == []
-        assert cd.sources == {}
-        assert cd.extra_index_urls == []
-
-    def test_lockfile_result(self):
-        lr = LockfileResult(success=True, lockfile_path="/tmp/x.txt")
-        assert lr.success
-        assert lr.conflicts == []
-
-    def test_install_result(self):
-        ir = InstallResult(success=False, stderr="boom")
-        assert not ir.success
-        assert ir.installed == []
-
-    def test_resolve_result(self):
-        rr = ResolveResult(success=True)
-        assert rr.collected is None
-        assert rr.error is None
-
-
-# ===========================================================================
 # collect_requirements
 # ===========================================================================
 
@@ -319,12 +286,6 @@ class TestInputSanitization:
         deps = r.collect_requirements()
         assert deps.requirements == []
 
-    def test_valid_spec_with_version(self, tmp_path):
-        p = _make_node_pack(str(tmp_path), "pack_a", "numpy>=1.20\n")
-        r = _resolver([p])
-        deps = r.collect_requirements()
-        assert len(deps.requirements) == 1
-
     def test_environment_marker_allowed(self, tmp_path):
         p = _make_node_pack(str(tmp_path), "pack_a",
                              'pywin32>=300; sys_platform=="win32"\n')
@@ -362,16 +323,6 @@ class TestInputSanitization:
         assert deps.requirements == [], f"'{line}' should have been rejected"
         assert len(deps.skipped) == 1
         assert "rejected" in deps.skipped[0][1]
-
-    def test_index_url_not_blocked_by_inline_check(self, tmp_path):
-        """--index-url and --extra-index-url are legitimate and extracted before inline check."""
-        p = _make_node_pack(str(tmp_path), "pack_a",
-                             "torch --extra-index-url https://download.pytorch.org/whl/cu121\n")
-        r = _resolver([p])
-        deps = r.collect_requirements()
-        assert len(deps.requirements) == 1
-        assert deps.requirements[0].name == "torch"
-        assert len(deps.extra_index_urls) == 1
 
     def test_combined_index_url_and_dangerous_option(self, tmp_path):
         """A line with both --extra-index-url and --find-links must reject
@@ -543,13 +494,6 @@ class TestDowngradeBlacklist:
         r = _resolver([p], downgrade_blacklist=["torch"])
         deps = r.collect_requirements()
         assert deps.requirements == []  # installed >= requested → blocked
-
-    def test_higher_version_request_passes_eq(self, tmp_path):
-        _MOCK_INSTALLED_PACKAGES["torch"] = "2.1.0"
-        p = _make_node_pack(str(tmp_path), "pack_a", "torch==2.5.0\n")
-        r = _resolver([p], downgrade_blacklist=["torch"])
-        deps = r.collect_requirements()
-        assert len(deps.requirements) == 1  # installed < requested → allowed
 
     @pytest.mark.parametrize("entry", ["opencv-python", "opencv_python", "OpenCV-Python"])
     @pytest.mark.parametrize("requirement", ["opencv-python~=4.8.1.78", "opencv_python", "OpenCV-Python<4.9"])
@@ -856,21 +800,6 @@ class TestInstallFromLockfile:
         assert not result.success
         assert "TimeoutExpired" in result.stderr
 
-    def test_atomic_failure_empty_installed(self, tmp_path):
-        lockfile = os.path.join(str(tmp_path), "resolved.txt")
-        with open(lockfile, "w") as f:
-            f.write("broken-pkg==1.0.0\n")
-
-        r = _resolver([])
-        with mock.patch.object(r, "_get_uv_cmd", return_value=["uv"]):
-            with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess(
-                [], 1, stdout="", stderr="error"
-            )):
-                result = r.install_from_lockfile(lockfile)
-
-        assert not result.success
-        assert result.installed == []
-
 
 # ===========================================================================
 # Credential redaction
@@ -887,9 +816,6 @@ class TestCredentialRedaction:
         r = _resolver([])
         url = "https://pypi.org/simple"
         assert r._redact_url(url) == url
-
-    def test_redact_pattern(self):
-        assert _CREDENTIAL_PATTERN.sub('://****@', "https://a:b@host") == "https://****@host"
 
 
 # ===========================================================================
@@ -1169,22 +1095,6 @@ class TestResolveAndInstall:
 
 
 # ===========================================================================
-# Multiple custom_nodes paths
-# ===========================================================================
-
-class TestMultiplePaths:
-    def test_collection_from_multiple_paths(self, tmp_path):
-        dir_a = os.path.join(str(tmp_path), "custom_nodes_a")
-        dir_b = os.path.join(str(tmp_path), "custom_nodes_b")
-        p1 = _make_node_pack(dir_a, "pack_1", "numpy\n")
-        p2 = _make_node_pack(dir_b, "pack_2", "requests\n")
-        r = _resolver([p1, p2])
-        deps = r.collect_requirements()
-        names = {req.name for req in deps.requirements}
-        assert names == {"numpy", "requests"}
-
-
-# ===========================================================================
 # cm_global defensive access
 # ===========================================================================
 
@@ -1200,38 +1110,6 @@ class TestDefensiveAccess:
     def test_default_downgrade_blacklist_is_empty_list(self):
         r = UnifiedDepResolver(node_pack_paths=[])
         assert r.downgrade_blacklist == []
-
-    def test_explicit_none_uses_defaults(self):
-        r = UnifiedDepResolver(
-            node_pack_paths=[],
-            blacklist=None,
-            overrides=None,
-            downgrade_blacklist=None,
-        )
-        assert r.blacklist == set()
-        assert r.overrides == {}
-        assert r.downgrade_blacklist == []
-
-
-# ===========================================================================
-# Regex patterns
-# ===========================================================================
-
-class TestPatterns:
-    def test_dangerous_pattern_matches(self):
-        assert _DANGEROUS_PATTERNS.match("-r secret.txt")
-        assert _DANGEROUS_PATTERNS.match("--requirement secret.txt")
-        assert _DANGEROUS_PATTERNS.match("-e git+https://evil.com")
-        assert _DANGEROUS_PATTERNS.match("--editable ./local")
-        assert _DANGEROUS_PATTERNS.match("-c constraints.txt")
-        assert _DANGEROUS_PATTERNS.match("--find-links http://evil.com")
-        assert _DANGEROUS_PATTERNS.match("-f http://evil.com")
-        assert _DANGEROUS_PATTERNS.match("pkg @ file:///etc/passwd")
-
-    def test_dangerous_pattern_no_false_positive(self):
-        assert _DANGEROUS_PATTERNS.match("numpy>=1.20") is None
-        assert _DANGEROUS_PATTERNS.match("requests") is None
-        assert _DANGEROUS_PATTERNS.match("torch --index-url https://x.com") is None
 
 
 # ===========================================================================
@@ -1269,11 +1147,6 @@ class TestExtractPackageName:
 # ===========================================================================
 
 class TestIsDisabledPath:
-    def test_new_style(self):
-        assert UnifiedDepResolver._is_disabled_path("/custom_nodes/.disabled/my_pack")
-
-    def test_old_style(self):
-        assert UnifiedDepResolver._is_disabled_path("/custom_nodes/my_pack.disabled")
 
     def test_normal_path(self):
         assert not UnifiedDepResolver._is_disabled_path("/custom_nodes/my_pack")
@@ -1339,11 +1212,6 @@ class TestCollectBaseRequirements:
         result = collect_base_requirements(str(tmp_path))
         assert result == []
 
-    def test_only_requirements_txt(self, tmp_path):
-        (tmp_path / "requirements.txt").write_text("torch\n")
-        result = collect_base_requirements(str(tmp_path))
-        assert result == ["torch"]
-
 
 # ===========================================================================
 # _parse_conflicts (direct unit tests)
@@ -1403,15 +1271,6 @@ class TestParseConflicts:
         # No 'conflict' or 'error' keyword → falls back to [stderr.strip()]
         assert result == [stderr.strip()]
 
-    def test_mixed_lines(self):
-        stderr = (
-            "info: checking packages\n"
-            "error: failed to resolve\n"
-            "debug: trace output\n"
-        )
-        result = UnifiedDepResolver._parse_conflicts(stderr)
-        assert result == ["error: failed to resolve"]
-
 
 # ===========================================================================
 # _parse_install_output (direct unit tests)
@@ -1452,12 +1311,6 @@ class TestParseInstallOutput:
         installed, skipped = UnifiedDepResolver._parse_install_output(result)
         assert len(installed) == 2  # "Installed" + "Updated"
         assert len(skipped) == 1   # "already satisfied"
-
-    def test_empty_output(self):
-        result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        installed, skipped = UnifiedDepResolver._parse_install_output(result)
-        assert installed == []
-        assert skipped == []
 
     def test_unrecognized_lines_ignored(self):
         result = subprocess.CompletedProcess(

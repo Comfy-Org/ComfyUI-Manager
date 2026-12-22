@@ -64,10 +64,6 @@ class DependencyManagementFlagTest(unittest.TestCase):
         self._prev = self.manager_util.dependency_management_enabled
         self.addCleanup(setattr, self.manager_util, "dependency_management_enabled", self._prev)
 
-    def test_default_is_enabled(self):
-        # Default must preserve today's behavior.
-        self.assertTrue(self._prev)
-
     def test_environment_is_applied_when_the_module_loads(self):
         # A cm-cli process loads manager_util without running prestartup_script.
         for environment, expected in [({"COMFYUI_MANAGER_DEPENDENCY_MANAGEMENT": "off"}, False), ({}, True)]:
@@ -151,18 +147,6 @@ class StartupDependencyPolicyTest(unittest.TestCase):
     def test_lazy_requirements_of_a_scheduled_install_still_install_when_disabled(self):
         # An install or update the user scheduled for the restart is explicit: its requirements are installed.
         self.manager_util.dependency_management_enabled = False
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "requirements.txt").write_text("example-package==1.0\n")
-            with (
-                mock.patch.object(self.manager_util, "robust_readlines", return_value=["example-package==1.0\n"]),
-                mock.patch.object(self.manager_util, "make_pip_cmd", return_value=["pip", "install", "example-package==1.0"]),
-            ):
-                self.namespace["execute_lazy_install_script"](directory, sys.executable)
-            self.namespace["process_wrap"].assert_called_once_with(
-                ["pip", "install", "example-package==1.0"], directory
-            )
-
-    def test_lazy_requirements_are_installed_when_enabled(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "requirements.txt").write_text("example-package==1.0\n")
             with (

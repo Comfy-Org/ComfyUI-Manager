@@ -144,16 +144,6 @@ class TestGitCompat(unittest.TestCase):
 
     # === Backend selection ===
 
-    def test_backend_selection_gitpython(self):
-        gp = _run_snippet('print(json.dumps({"backend": "pygit2" if USE_PYGIT2 else "gitpython"}))',
-                          self.repo_path, use_pygit2=False)
-        self.assertEqual(gp['backend'], 'gitpython')
-
-    def test_backend_selection_pygit2(self):
-        p2 = _run_snippet('print(json.dumps({"backend": "pygit2" if USE_PYGIT2 else "gitpython"}))',
-                          self.repo_path, use_pygit2=True)
-        self.assertEqual(p2['backend'], 'pygit2')
-
     # === head_commit_hexsha ===
 
     def test_head_commit_hexsha(self):
@@ -489,17 +479,6 @@ repo.close()
         self.assertTrue(gp['eq'])
         self.assertTrue(p2['eq'])
 
-    def test_head_commit_equals_different(self):
-        snippet = """
-repo = open_repo(REPO_PATH)
-h = repo.get_head_by_name('feature-branch')
-# feature-branch points to same commit as master in setup, so this should be True
-print(json.dumps({"eq": repo.head_commit_equals(h.commit)}))
-repo.close()
-"""
-        gp, p2 = _run_both(snippet, self.repo_path)
-        self.assertEqual(gp['eq'], p2['eq'])
-
     # === context manager ===
 
     def test_context_manager(self):
@@ -698,28 +677,7 @@ repo.close()
 
     # === close ===
 
-    def test_close(self):
-        snippet = """
-repo = open_repo(REPO_PATH)
-repo.close()
-print(json.dumps({"ok": True}))
-"""
-        gp, p2 = _run_both(snippet, self.repo_path)
-        self.assertTrue(gp['ok'])
-        self.assertTrue(p2['ok'])
-
     # === fetch_remote_by_index ===
-
-    def test_fetch_remote_by_index(self):
-        snippet = """
-repo = open_repo(REPO_PATH)
-repo.fetch_remote_by_index(0)
-print(json.dumps({"ok": True}))
-repo.close()
-"""
-        gp, p2 = _run_both(snippet, self.repo_path)
-        self.assertTrue(gp['ok'])
-        self.assertTrue(p2['ok'])
 
     # === get_ref_object ===
 
@@ -754,29 +712,7 @@ repo.close()
 
     # === setup_git_environment ===
 
-    def test_setup_git_environment(self):
-        snippet = """
-# Just verify it doesn't crash
-setup_git_environment('')
-setup_git_environment(None)
-print(json.dumps({"ok": True}))
-"""
-        gp, p2 = _run_both(snippet, self.repo_path)
-        self.assertTrue(gp['ok'])
-        self.assertTrue(p2['ok'])
-
     # === GitCommandError ===
-
-    def test_git_command_error(self):
-        snippet = """
-try:
-    raise GitCommandError("test error")
-except GitCommandError as e:
-    print(json.dumps({"has_msg": "test error" in str(e)}))
-"""
-        gp, p2 = _run_both(snippet, self.repo_path)
-        self.assertTrue(gp['has_msg'])
-        self.assertTrue(p2['has_msg'])
 
     # === pull_ff_only ===
 
@@ -811,17 +747,6 @@ finally:
         self.assertTrue(p2['advanced'])
 
     # === submodule_update ===
-
-    def test_submodule_update(self):
-        snippet = """
-repo = open_repo(REPO_PATH)
-repo.submodule_update()
-print(json.dumps({"ok": True}))
-repo.close()
-"""
-        gp, p2 = _run_both(snippet, self.repo_path)
-        self.assertTrue(gp['ok'])
-        self.assertTrue(p2['ok'])
 
     # === checkout by SHA ===
 

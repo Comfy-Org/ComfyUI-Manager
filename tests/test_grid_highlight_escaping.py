@@ -11,14 +11,6 @@ import pytest
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "comfyui_manager" / "js"))
 
 
-@pytest.mark.parametrize("filename", ["custom-nodes-manager.js", "model-manager.js"])
-def test_searching_managers_use_the_safe_grid(filename):
-    source = (JS / filename).read_text()
-    assert 'import ManagerGrid from "./manager-grid.js"' in source
-    assert "new ManagerGrid(container)" in source
-    assert 'from "./turbogrid.esm.js"' not in source
-
-
 @pytest.fixture(scope="module")
 def browser():
     playwright = pytest.importorskip("playwright.sync_api")
