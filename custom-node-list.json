@@ -63214,7 +63214,7 @@
                 "https://github.com/apimodels/ComfyUI-APIMODELS"
             ],
             "install_type": "git-clone",
-            "description": "Zero-VRAM all-in-one ComfyUI custom nodes for 100+ cloud image, video, audio, and 3D models on one API key via api.apimodels.app — including 7 native 3D mesh nodes (Hunyuan 3D 3.6 & 3.6 Flash, Tripo H3.5/H3.1/P1/P2, and ByteDance Seed3D 3.0 with multi-view PBR up to 8K and GLB/OBJ/FBX/USDZ/3MF/STL export to output/3d/), plus Seedance 2.6, Kling 4.5 (3-45s & draft-to-1080p), Muse Video 2, Muse Image 2, HappyWan, PixVerse V7, and Nano Banana 3. Requires an APIMODELS_API_KEY via env var, node input, or ~/.apimodels/credentials.json."
+            "description": "Zero-VRAM all-in-one ComfyUI custom nodes for 100+ cloud image, video, audio, and 3D models on one API key via api.apimodels.app — including 7 native 3D mesh nodes (Hunyuan 3D 3.6 & 3.6 Flash, Tripo H3.5/H3.1/P1/P2, and ByteDance Seed3D 3.0 with multi-view PBR up to 8K and GLB/OBJ/FBX/USDZ/3MF/STL export to output/3d/), plus Seedance 2.6, Kling 4.5 (3-45s & draft-to-1080p), Muse Video 2, Muse Image 2, HappyWan, PixVerse V7, and Nano Banana 3. Requires an APIMODELS_API_KEY via ComfyUI Settings → APIMODELS, env var, or ~/.apimodels/credentials.json. The 3D and model-specific nodes also accept an api_key node input."
         },
         {
             "author": "APIMODELS",
