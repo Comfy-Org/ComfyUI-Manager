@@ -63362,6 +63362,16 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "strayly",
+            "title": "TelaBridge - Frame Pin Video Bridge",
+            "reference": "https://github.com/strayly/ComfyUI-TelaBridge",
+            "files": [
+                "https://github.com/strayly/ComfyUI-TelaBridge"
+            ],
+            "install_type": "git-clone",
+            "description": "Frame-pin video bridge for ComfyUI: regenerate one segment of a long Tela video (MiniMax H3 / Ref2VA) without rerunning the whole clip, or bridge and extend arbitrary MP4 clips by generating the connecting middle segment."
         }
     ]
 }
