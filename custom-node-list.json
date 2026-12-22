@@ -62143,9 +62143,7 @@
             "author": "yourknife",
             "title": "ComfyUI_SaveJPEG",
             "reference": "https://github.com/yourknife/ComfyUI_SaveJPEG",
-            "files": [
-                "https://github.com/yourknife/ComfyUI_SaveJPEG"
-            ],
+            "files": ["https://github.com/yourknife/ComfyUI_SaveJPEG"],
             "install_type": "git-clone",
             "description": "Saves any input image as JPEG to the ComfyUI output directory (selectable .jpg/.jpeg extension, quality, background fill for transparent pixels, timestamp filename prefix)."
         },
@@ -62498,9 +62496,7 @@
             "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
             "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
-            "files": [
-                "https://github.com/statite-ai/ComfyUI-StrideAR"
-            ],
+            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
             "install_type": "git-clone",
             "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
@@ -63211,14 +63207,14 @@
         },
         {
             "author": "APIMODELS",
-            "title": "ComfyUI-APIMODELS (Kling 4.5, PixVerse V7, HappyWan, Seedance, Wan Spicy & Nano Banana 3)",
+            "title": "ComfyUI-APIMODELS (Image, Video, Audio & 3D: Hunyuan 3D 3.6, Tripo, Seed3D 3.0, Seedance 2.6, Kling 4.5, Muse Video 2)",
             "id": "comfyui-apimodels",
             "reference": "https://github.com/apimodels/ComfyUI-APIMODELS",
             "files": [
                 "https://github.com/apimodels/ComfyUI-APIMODELS"
             ],
             "install_type": "git-clone",
-            "description": "Zero-VRAM ComfyUI custom nodes (APIMODELSUnifiedVideoNode, APIMODELSKling45DraftUpgrade, APIMODELSPixVerseV7MultiRef, APIMODELSKeyframeImageNode) for Kling 4.5 (3-45s video & 480p-to-1080p draft upgrade), PixVerse V7 (3-60s 2K multi-reference), HappyWan, Seedance 2.5, Wan 3.0 Spicy automatic moderation fallback, and Nano Banana 3 (1K-8K RGBA keyframes) via api.apimodels.app. Requires an APIMODELS_API_KEY via environment variable, node input, or ~/.apimodels/credentials.json."
+            "description": "Zero-VRAM all-in-one ComfyUI custom nodes for 100+ cloud image, video, audio, and 3D models on one API key via api.apimodels.app — including 7 native 3D mesh nodes (Hunyuan 3D 3.6 & 3.6 Flash, Tripo H3.5/H3.1/P1/P2, and ByteDance Seed3D 3.0 with multi-view PBR up to 8K and GLB/OBJ/FBX/USDZ/3MF/STL export to output/3d/), plus Seedance 2.6, Kling 4.5 (3-45s & draft-to-1080p), Muse Video 2, Muse Image 2, HappyWan, PixVerse V7, and Nano Banana 3. Requires an APIMODELS_API_KEY via env var, node input, or ~/.apimodels/credentials.json."
         },
         {
             "author": "APIMODELS",
