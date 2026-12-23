@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "BeatAPI",
+            "title": "Veo 3.1 for ComfyUI by BeatAPI",
+            "reference": "https://github.com/BeatAPI/comfyui-google-flow",
+            "files": [
+                "https://github.com/BeatAPI/comfyui-google-flow"
+            ],
+            "install_type": "git-clone",
+            "description": "Submit a paid Veo 3.1 Lite or Fast video job from a prompt and optional first frame, or resume an existing task by ID. Requires a BeatAPI key."
+        },
+        {
             "author": "modsignal-dev",
             "title": "ComfyUI ModSignal Guard",
             "id": "comfyui-modsignal-guard",

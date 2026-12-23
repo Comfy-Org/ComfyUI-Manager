@@ -63788,6 +63788,16 @@
             "description": "Pre-generation cross-modal safety guard (prompt + up to 6 ref images) and post-generation visual screening nodes for ComfyUI powered by ModSignal (46 disentangled risk signals, built-in policy presets, and zero heavy dependencies)."
         },
         {
+            "author": "BeatAPI",
+            "title": "Veo 3.1 for ComfyUI by BeatAPI",
+            "reference": "https://github.com/BeatAPI/comfyui-google-flow",
+            "files": [
+                "https://github.com/BeatAPI/comfyui-google-flow"
+            ],
+            "install_type": "git-clone",
+            "description": "Submit a paid Veo 3.1 Lite or Fast video job from a prompt and optional first frame, or resume an existing task by ID. Requires a BeatAPI key."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -64005,16 +64015,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "BeatAPI",
-            "title": "Veo 3.1 for ComfyUI by BeatAPI",
-            "reference": "https://github.com/BeatAPI/comfyui-google-flow",
-            "files": [
-                "https://github.com/BeatAPI/comfyui-google-flow"
-            ],
-            "install_type": "git-clone",
-            "description": "Submit a paid Veo 3.1 Lite or Fast video job from a prompt and optional first frame, or resume an existing task by ID. Requires a BeatAPI key."
         }
     ]
 }
