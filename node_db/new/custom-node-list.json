@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "modsignal-dev",
+            "title": "ComfyUI ModSignal Guard",
+            "id": "comfyui-modsignal-guard",
+            "reference": "https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard",
+            "files": [
+                "https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard"
+            ],
+            "install_type": "git-clone",
+            "description": "Pre-generation cross-modal safety guard (prompt + up to 6 ref images) and post-generation visual screening nodes for ComfyUI powered by ModSignal (46 disentangled risk signals, built-in policy presets, and zero heavy dependencies)."
+        },
+        {
             "author": "timesaver",
             "title": "TS Nodes Wizard",
             "reference": "https://github.com/AlexYez/comfyui-ts-nodes-vizard",
