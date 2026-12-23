@@ -120,8 +120,8 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 	if(text) {
 		body.push(...text.split("\n").map((line) => $el("p", { textContent: line })));
 	}
-	for(const { heading, kind: listKind = kind, items } of lists) {
-		body.push($el(`section.cm-message-list.cm-message-${listKind}`, [
+	for(const { heading, items } of lists) {
+		body.push($el("section.cm-message-list", [
 			heading ? $el("h3", [$el("span", { textContent: heading }), $el("span.cm-message-count", { textContent: items.length })]) : "",
 			$el("ul", items.map((item) => {
 				const { name, url, reason } = typeof item == "object" ? item : { name: item };
@@ -271,7 +271,7 @@ function flagRefusal(feature, flag) {
 		title: `${feature} is turned off`,
 		reason: `${feature} is turned off.`,
 		text: "It needs both of these:",
-		lists: [{ kind: "info", items: [
+		lists: [{ items: [
 			{ name: `${flag} = true`, reason: "in config.ini of the Manager, in the [default] section" },
 			{ name: "--listen 127.0.0.1 or ::1", reason: "ComfyUI listens on 127.0.0.1 when it starts without --listen" }
 		] }],

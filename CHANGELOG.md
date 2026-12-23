@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### The Snapshot Manager tells the outcome of an action when its list cannot be read again
+
+The Snapshot Manager reads the list of snapshots again after **Save snapshot**,
+**Remove** and **Restore**. When that read failed, the page said nothing: a
+snapshot that was saved showed neither `Current snapshot saved.` nor a
+message, a snapshot that was removed stayed in the list, and a restore that
+was scheduled did not ask for the restart. After a save or a removal the
+message is now **Snapshot saved** or **Snapshot removed**, as a warning: it
+says that the list could not be read again and why, and the Snapshot Manager
+closes, as it does when the list cannot be read at its opening. An action that
+failed shows its own reason, as before, and the list stays as it was. When the
+server answers the read of the list with an error, the message gives that
+answer as the reason.
+
+The Snapshot Manager does one thing at a time: its buttons are off from a
+click until the action and the read of the list after it are done, and while
+it reads the list at its opening. An action goes on when the Snapshot Manager
+is closed: when it is opened again before the action is done, its buttons stay
+off until then, and the action shows the list and tells its outcome there as
+it does otherwise. The read of the list at an opening that ends after the
+Snapshot Manager was closed is not shown: it does not close the Snapshot
+Manager that was opened again, and it does not put an older list there.
+
+A restore that is scheduled says so in the message **Snapshot restore
+scheduled**, with the name of the snapshot and **Restart** beside **Close**,
+as an install by Git URL or of pip packages does. The Snapshot Manager wrote a
+sentence under its list with a RESTART button in the middle of it. On Comfy
+Desktop that button restarted the app and then raised an error in the page.
+
+### The rows of a message have no mark in the color of its kind
+
+A message of the Manager is drawn after a node of Nodes 2.0, and the row of a
+widget of such a node has no mark. A row of a list of a message had a dot
+before it, and the first line of a reason of several lines had a bar at its
+left, both in the color of the kind. Both are gone. The kind shows in the icon
+of the title, and in the ring of a failure or a warning. A list no longer has
+a kind of its own, which only the dot showed: the result of **Update All**
+tells **Not updated** and **Updated** apart by their headings.
+
 ### `cm-cli save-snapshot --output` says the path it saved to
 
 For a `.json` path, `cm-cli save-snapshot --output <path>` said the snapshot was saved

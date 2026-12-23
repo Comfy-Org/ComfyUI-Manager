@@ -53,7 +53,7 @@ function dependencyQuestion(checks) {
 			{ heading: "Lines not checked", items: lines(asked[0].notChecked) },
 		].filter((list) => list.items.length);
 	if(failed.length) {
-		lists.push({ heading: "Not checked", kind: "error", items: failures });
+		lists.push({ heading: "Not checked", items: failures });
 	}
 	if(!changed.length) {
 		return {
