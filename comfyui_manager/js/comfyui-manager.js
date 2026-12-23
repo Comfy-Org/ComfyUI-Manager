@@ -772,10 +772,10 @@ async function onQueueStatus(event) {
 function showUpdateResult({ title, kind, summary, updated, failed, need_restart }) {
 	const lists = [];
 	if(failed.length > 0) {
-		lists.push({ heading: "Not updated", kind: "error", items: failed });
+		lists.push({ heading: "Not updated", items: failed });
 	}
 	if(updated.length > 0) {
-		lists.push({ heading: "Updated", kind: "done", items: updated });
+		lists.push({ heading: "Updated", items: updated });
 	}
 	show_message({ kind, title, text: summary, lists, restart: need_restart && "Restart ComfyUI to apply the updates." });
 }

@@ -321,9 +321,8 @@ def test_what_failed_is_a_list_of_its_own_and_no_text_is_in_the_color_of_an_erro
     finish(page, {"comfyui": COMFYUI_FAILED, "comfyui-techstoolz": UPDATED, "comfyui-manager": FAILED})
     result(page)
     lists = page.locator(RESULT + " .cm-message-list").evaluate_all("""lists => lists.map((list) => [
-        [...list.classList].find((name) => name != 'cm-message-list'), list.querySelector('h3 > span').innerText,
-        [...list.querySelectorAll('li > :first-child')].map((name) => name.innerText)])""")
-    assert lists == [["cm-message-error", "Not updated", ["ComfyUI", FAILED["title"]]], ["cm-message-done", "Updated", [UPDATED["title"]]]]
+        list.querySelector('h3 > span').innerText, [...list.querySelectorAll('li > :first-child')].map((name) => name.innerText)])""")
+    assert lists == [["Not updated", ["ComfyUI", FAILED["title"]]], ["Updated", [UPDATED["title"]]]]
     colors = page.locator(RESULT).evaluate("""box => [...box.querySelectorAll('*')]
         .filter((element) => element.childElementCount == 0 && element.textContent.trim())
         .map((element) => getComputedStyle(element).color)""")

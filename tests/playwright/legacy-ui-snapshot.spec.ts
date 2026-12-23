@@ -185,7 +185,7 @@ test.describe('Snapshot Manager', () => {
         expect((await messageDialog(page)).text).not.toContain('Bad Gateway<');
         expect((await messageDialog(page)).markup).toBe(0);
         // Nothing was scheduled, so there is nothing to restart for.
-        await expect(page.locator('#cm-reboot-button2')).toHaveCount(0);
+        await expect(page.locator('#cm-message-dialog .cm-message-restart')).toHaveCount(0);
         expect(errors).toEqual([]);
       });
     }
@@ -196,12 +196,15 @@ test.describe('Snapshot Manager', () => {
 
     await expect.poll(async () => (await messageDialog(page)).title).toBe('Not allowed');
     expect((await messageDialog(page)).text).toContain('The security level of the Manager does not allow this action.');
-    await expect(page.locator('#cm-reboot-button2')).toHaveCount(0);
+    await expect(page.locator('#cm-message-dialog .cm-message-restart')).toHaveCount(0);
   });
 
   test('an accepted Restore asks for a restart', async ({ page }) => {
-    await clickAction(page, 'Restore', 200, '');
+    const name = await clickAction(page, 'Restore', 200, '');
 
-    await expect(page.locator('#cm-reboot-button2')).toBeVisible();
+    await expect.poll(async () => (await messageDialog(page)).title).toBe('Snapshot restore scheduled');
+    expect((await messageDialog(page)).items).toEqual([[name]]);
+    expect((await messageDialog(page)).markup).toBe(0);
+    await expect(page.locator('#cm-message-dialog .cm-message-restart')).toHaveText('Restart ComfyUI to restore it.');
   });
 });

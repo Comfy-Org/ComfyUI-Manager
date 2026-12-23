@@ -58,7 +58,7 @@ WAITING = [
     Flow("update-all", update_all, TITLE % "Update All"),
     Flow("git-url", git_url, TITLE % "Nodepack installed"),
     Flow("pip", pip, TITLE % "Pip packages scheduled"),
-    Flow("snapshot", in_snapshot_manager("Restore"), "document.querySelector('#cm-reboot-button2')"),
+    Flow("snapshot", in_snapshot_manager("Restore"), TITLE % "Snapshot restore scheduled"),
     Flow("custom-nodes-manager", disable_in_the_custom_nodes_manager, "document.querySelector('.cn-manager-restart')?.checkVisibility()"),
 ]
 GIT_URL_FLOW = WAITING[1]
@@ -251,10 +251,8 @@ def test_a_restore_whose_list_cannot_be_read_again_is_asked_about(page):
     restore.wait_for()
     page.evaluate("(window.unreachable ??= []).push('/v2/snapshot/getlist')")
     restore.click()
-    page.wait_for_function("requested.some((request) => request.path.startsWith('/v2/snapshot/restore'))")
-    page.wait_for_timeout(300)
+    page.wait_for_function(TITLE % "Snapshot restore scheduled")
 
-    page.evaluate("errors.length = 0")
     reconnect(page, restarted=True)
     assert asked(page) == 1
 
