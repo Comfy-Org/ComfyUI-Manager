@@ -13,6 +13,7 @@ from aiohttp import web
 
 from _install_flags_testutil import import_reader
 from legacy_html_testutil import PACKAGE
+from test_safe_file_path import FOLDERS, NAMES as FILE_NAMES
 
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
@@ -31,8 +32,11 @@ def manager_security():
     return module
 
 
-def send(batch, security_level="normal", allow_git_url_install=False):
+def post(body, security_level="normal", allow_git_url_install=False, rules=None):
     queued = []
+    security = manager_security()
+    path, history = FOLDERS[rules] if rules else (os.path, os.path.abspath("batch_history"))
+    security.os = SimpleNamespace(path=path)
 
     async def high_risk(files, pip_packages):
         return "high+"
@@ -40,7 +44,8 @@ def send(batch, security_level="normal", allow_git_url_install=False):
     namespace = {
         "web": web, "json": json, "os": os, "logging": logging, "threading": threading,
         "routes": SimpleNamespace(post=lambda path: lambda handler: handler),
-        "manager_security": manager_security(), "args": SimpleNamespace(listen="127.0.0.1"), "is_local_mode": True,
+        "manager_security": security, "args": SimpleNamespace(listen="127.0.0.1"), "is_local_mode": True,
+        "context": SimpleNamespace(manager_batch_history_path=history),
         "core": SimpleNamespace(get_config=lambda: {"security_level": security_level, "network_mode": "public",
                                                     "allow_git_url_install": allow_git_url_install},
                                 unknown_node_id=import_reader("legacy").unknown_node_id),
@@ -52,10 +57,15 @@ def send(batch, security_level="normal", allow_git_url_install=False):
     nodes = [node for node in ast.parse(SERVER.read_text(encoding="utf-8")).body if getattr(node, "name", None) in NAMES]
     exec(compile(ast.Module(nodes, []), str(SERVER), "exec"), namespace)
 
-    async def body():
-        return {"batch_id": "the batch", **batch}
+    async def read_json():
+        return body
 
-    answer = asyncio.run(namespace["queue_batch"](SimpleNamespace(json=body, content_type="application/json")))
+    answer = asyncio.run(namespace["queue_batch"](SimpleNamespace(json=read_json, content_type="application/json")))
+    return answer, queued
+
+
+def send(batch, security_level="normal", allow_git_url_install=False):
+    answer, queued = post({"batch_id": "the batch", **batch}, security_level, allow_git_url_install)
     assert answer.status == 200
     return json.loads(answer.text), queued
 
@@ -98,3 +108,34 @@ def test_an_install_the_git_url_setting_allows_is_queued():
 
     assert answer == {"failed": [], "reasons": {}}
     assert [kind for kind, _ in queued] == ["install"]
+
+
+@pytest.mark.parametrize("batch_id", ["sub/batch", "sub\\batch", "..", "a..b", 7, ["batch"], {"id": "batch"}],
+                         ids=["a folder and a name", "a folder and a name of Windows", "the folder above",
+                              "two dots inside", "a number", "a list", "an object"])
+def test_a_batch_whose_id_is_not_a_file_name_is_refused_and_queues_nothing(batch_id):
+    answer, queued = post({"batch_id": batch_id, "uninstall": [item(REGISTERED)]})
+
+    assert (answer.status, answer.text) == (400, "Invalid batch id")
+    assert queued == []
+
+
+@pytest.mark.parametrize("body", [{}, {"batch_id": None}, {"batch_id": "0b0c9f3e-5d6a-4c1e-9c57-7f2f0c1c2a11"}],
+                         ids=["no id", "null", "an id of the page"])
+def test_a_batch_without_an_id_or_with_a_file_name_is_queued(body):
+    answer, queued = post({**body, "uninstall": [item(REGISTERED)]})
+
+    assert answer.status == 200
+    assert queued == [("uninstall", ("the row", "registered-pack", False))]
+
+
+@pytest.mark.parametrize("rules", FOLDERS)
+@pytest.mark.parametrize("batch_id", FILE_NAMES)
+def test_a_batch_is_queued_only_when_the_file_of_its_id_is_in_the_history_folder(rules, batch_id):
+    path, history = FOLDERS[rules]
+
+    answer, queued = post({"batch_id": batch_id, "uninstall": [item(REGISTERED)]}, rules=rules)
+
+    if path.dirname(path.abspath(path.join(history, f"{batch_id}.json"))) != history:
+        assert answer.status == 400
+    assert (answer.status, queued) in [(400, []), (200, [("uninstall", ("the row", "registered-pack", False))])]
