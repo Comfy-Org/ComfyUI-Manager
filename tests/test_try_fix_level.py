@@ -9,11 +9,12 @@ import traceback
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 from aiohttp import web
 
-from legacy_html_testutil import PACKAGE
+from legacy_html_testutil import PACKAGE, load_functions
 
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
@@ -52,10 +53,13 @@ def legacy_server(security_level, listener, history):
         unified_manager=SimpleNamespace(reload=reload, unified_fix=lambda name, version: fixed.append(name) or SimpleNamespace(result=True)))
     update_check_done = threading.Event()
     update_check_done.set()
+    safe_path = load_functions(PACKAGE / "common/manager_security.py", {"is_safe_path_target", "get_safe_file_path"},
+                               {"os": os, "Optional": Optional})
     namespace = {
         "web": web, "json": json, "os": os, "asyncio": asyncio, "threading": threading, "logging": logging,
         "traceback": traceback, "routes": SimpleNamespace(post=lambda path: lambda handler: handler),
-        "manager_security": SimpleNamespace(reject_non_json_post=lambda request: None), "core": core,
+        "manager_security": SimpleNamespace(reject_non_json_post=lambda request: None,
+                                            get_safe_file_path=safe_path["get_safe_file_path"]), "core": core,
         "is_local_mode": listener == "loopback", "context": SimpleNamespace(manager_batch_history_path=str(history)),
         "PromptServer": SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: sent.append(data))),
         "temp_queue_batch": [], "task_batch_queue": deque(), "tasks_in_progress": set(),

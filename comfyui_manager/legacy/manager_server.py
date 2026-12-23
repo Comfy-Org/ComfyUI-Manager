@@ -796,6 +796,12 @@ async def queue_batch(request):
 
     json_data = await request.json()
 
+    batch_id = json_data.get('batch_id')
+    if batch_id is not None:
+        if not isinstance(batch_id, str) or manager_security.get_safe_file_path(batch_id, context.manager_batch_history_path) is None:
+            logging.warning(f"[Security] Invalid batch id rejected: {batch_id}")
+            return web.Response(text="Invalid batch id", status=400)
+
     failed = set()
     reasons = {}
 

@@ -46,7 +46,7 @@ def server(policy="stable-comfyui", comfy_path=None, **core):
     route = lambda path: lambda handler: handler  # noqa: E731
     handlers = load_functions(SERVER, NAMES & defined, {
         "web": web, "logging": logging, "json": json, "sys": sys, "git": git,
-        "context": SimpleNamespace(comfy_path=comfy_path),
+        "context": SimpleNamespace(comfy_path=comfy_path, manager_batch_history_path="batch_history"),
         "routes": SimpleNamespace(get=route, post=route),
         "core": SimpleNamespace(get_config=lambda: {"update_policy": policy}, **core),
         "manager_security": manager_security(),
