@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A request that removes or restores a snapshot, or reads a batch history,
+  gives its name, and a batch of the legacy UI gives the name its history is
+  saved under. The name is taken when the file it names is in the folder of
+  the snapshots or of the batch histories, and refused otherwise. A batch
+  with a refused name is answered 400 and queues nothing.
 - Two models that share a name and a reference keep their own download
   results in the Model Manager of the legacy UI. The list has such models:
   they differ in the file they download. The page gave both rows one key, and

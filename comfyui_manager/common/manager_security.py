@@ -203,8 +203,11 @@ def get_safe_file_path(target: str, base_dir: str, extension: str = ".json") -> 
         extension: File extension to append (default: ".json")
 
     Returns:
-        Safe file path or None if input contains path traversal attempts
+        Safe file path or None if the name is not that of a file in base_dir
     """
     if not is_safe_path_target(target):
         return None
-    return os.path.join(base_dir, f"{target}{extension}")
+    path = os.path.join(base_dir, f"{target}{extension}")
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(base_dir):
+        return None
+    return path
