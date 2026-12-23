@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "alphadl",
+            "title": "ComfyUI Mesh Repair",
+            "reference": "https://github.com/alphadl/ComfyUI-MeshRepair",
+            "files": [
+                "https://github.com/alphadl/ComfyUI-MeshRepair"
+            ],
+            "install_type": "git-clone",
+            "description": "TRIMESH topology inspection, optional exact cleanup on a copy, JSON evidence reports and an explicit ready/needs_review/failed gate. Uses Mesh Repair MCP's Python engine without a server or GPU. Geometry cleanup belongs before UV wrapping and texturing."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
