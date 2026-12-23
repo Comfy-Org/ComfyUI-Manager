@@ -1,6 +1,39 @@
 {
     "custom_nodes": [
         {
+            "author": "0xBeycan",
+            "title": "ComfyUI-ConvRot-ControlNet",
+            "id": "comfyui-convrot-controlnet",
+            "reference": "https://github.com/0xBeycan/ComfyUI-ConvRot-ControlNet",
+            "files": [
+                "https://github.com/0xBeycan/ComfyUI-ConvRot-ControlNet"
+            ],
+            "install_type": "git-clone",
+            "description": "Load INT8 ConvRot (.comfy_quant) quantized ControlNet and model-patch files in stock ComfyUI loaders. No new nodes; patches ControlNetLoader, DiffControlNetLoader and ModelPatchLoader."
+        },
+        {
+            "author": "0xBeycan",
+            "title": "ComfyUI-BCVideoNodes",
+            "id": "comfyui-bcvideonodes",
+            "reference": "https://github.com/0xBeycan/ComfyUI-BCVideoNodes",
+            "files": [
+                "https://github.com/0xBeycan/ComfyUI-BCVideoNodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Video and audio nodes for ComfyUI: load, prepare, generate, check and save videos of any length, with their speech, voice and sound, from small nodes that work in any video pipeline. Every node is built to be fast and light on RAM and VRAM."
+        },
+        {
+            "author": "0xBeycan",
+            "title": "ComfyUI-BCNodes",
+            "id": "comfyui-bcnodes",
+            "reference": "https://github.com/0xBeycan/ComfyUI-BCNodes",
+            "files": [
+                "https://github.com/0xBeycan/ComfyUI-BCNodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Utility nodes for ComfyUI, mostly for image work: prepare, generate, refine, check and save images, and keep workflows simple. Every node is built to be fast and light on RAM and VRAM."
+        },
+        {
             "author": "flamin-galah",
             "title": "Flamin Galah",
             "id": "comfyui-flamin-galah",
