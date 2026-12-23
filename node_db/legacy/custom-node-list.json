@@ -1,6 +1,98 @@
 {
     "custom_nodes": [
         {
+            "author": "leacvikas0",
+            "title": "ComfyUI-Presence [WIP] [REMOVED]",
+            "reference": "https://github.com/leacvikas0/ComfyUI-Presence",
+            "files": [
+                "https://github.com/leacvikas0/ComfyUI-Presence"
+            ],
+            "install_type": "git-clone",
+            "description": "NODES: BeautifulTextNode, FluxAdaptiveInjector, InspectNode, PresenceDirector, PresenceDirectorFireworks, PresenceDirectorVertex, PresenceSaver, UnaliverBundlePreview, UnaliverNode, UnaliverPlanner, UnaliverStepIterato, ...\nNOTE: The files in the repo are not organized."
+        },
+        {
+            "author": "DiffusionWave-YT",
+            "title": "DiffusionWave_PickResolution [WIP] [REMOVED]",
+            "reference": "https://github.com/DiffusionWave-YT/DiffusionWave_PickResolution",
+            "files": [
+                "https://github.com/DiffusionWave-YT/DiffusionWave_PickResolution"
+            ],
+            "install_type": "git-clone",
+            "description": "Change of resolutions for ComfyUI and Upscalers\nNOTE: The files in the repo are not organized."
+        },
+        {
+            "author": "charlierz",
+            "title": "comfyui-charlierz [REMOVED]",
+            "reference": "https://github.com/charlierz/comfyui-charlierz",
+            "files": [
+                "https://github.com/charlierz/comfyui-charlierz"
+            ],
+            "install_type": "git-clone",
+            "description": "NODES: BackgroundColor, ScaleDimensions"
+        },
+        {
+            "author": "Verolelb",
+            "title": "Video Compressor (Unified) [REMOVED]",
+            "id": "Video compressor",
+            "reference": "https://github.com/Verolelb/ComfyUI-VideoCompressor",
+            "files": [
+                "https://github.com/Verolelb/ComfyUI-VideoCompressor"
+            ],
+            "install_type": "git-clone",
+            "description": "Compress video in comfyui."
+        },
+        {
+            "author": "rikunarita",
+            "title": "ComfyUI-ModelMergeCosmosPredict-2B-Slerp [REMOVED]",
+            "reference": "https://github.com/rikunarita/ComfyUI-ModelMergeCosmosPredict-2B-Slerp",
+            "files": [
+                "https://github.com/rikunarita/ComfyUI-ModelMergeCosmosPredict-2B-Slerp"
+            ],
+            "install_type": "git-clone",
+            "description": "Slerp model merging node specifically for Cosmos Predict 2B. Supports layer-wise ratio adjustment."
+        },
+        {
+            "author": "omar92",
+            "title": "Quality of life Suit:V2 [REMOVED]",
+            "id": "qol",
+            "reference": "https://github.com/omar92/ComfyUI-QualityOfLifeSuit_Omar92",
+            "files": [
+                "https://github.com/omar92/ComfyUI-QualityOfLifeSuit_Omar92"
+            ],
+            "install_type": "git-clone",
+            "description": "openAI suite, String suite, Latent Tools, Image Tools: These custom nodes provide expanded functionality for image and string processing, latent processing, as well as the ability to interface with models such as ChatGPT/DallE-2.\nNOTE: Currently, this extension does not support the new OpenAI API, leading to compatibility issues."
+        },
+        {
+            "author": "matchbull6",
+            "title": "ComfyUI-Nodebox [REMOVED]",
+            "reference": "https://github.com/matchbull6/ComfyUI-Nodebox",
+            "files": [
+                "https://github.com/matchbull6/ComfyUI-Nodebox"
+            ],
+            "install_type": "git-clone",
+            "description": "A growing collection of custom ComfyUI nodes built while learning AI image generation — practical tools and helpers picked up along the way."
+        },
+        {
+            "author": "FewBox",
+            "title": "fewbox-outfit-comfyui [REMOVED]",
+            "reference": "https://github.com/FewBox/fewbox-outfit-comfyui",
+            "files": [
+                "https://github.com/FewBox/fewbox-outfit-comfyui"
+            ],
+            "install_type": "git-clone",
+            "description": "Comfy Custom Node for Try-on."
+        },
+        {
+            "author": "facefusion",
+            "title": "FaceFusion ComfyUI [REMOVED]",
+            "reference": "https://github.com/facefusion/facefusion-comfyui",
+            "files": [
+                "https://github.com/facefusion/facefusion-comfyui"
+            ],
+            "install_type": "git-clone",
+            "description": "Industry leading face manipulation platform"
+        },
+        {
             "author": "xWris3",
             "title": "jus_multifruit_comfyui [REMOVED]",
             "reference": "https://github.com/xWris3/jus_multifruit_comfyui",

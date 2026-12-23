@@ -2919,16 +2919,6 @@
             "description": "A visual noise encryption custom node for ComfyUI, supporting Image and Video privacy protection."
         },
         {
-            "author": "charlierz",
-            "title": "comfyui-charlierz",
-            "reference": "https://github.com/charlierz/comfyui-charlierz",
-            "files": [
-                "https://github.com/charlierz/comfyui-charlierz"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: BackgroundColor, ScaleDimensions"
-        },
-        {
             "author": "lrzjason",
             "title": "Comfyui-DiffusersUtils [WIP]",
             "reference": "https://github.com/lrzjason/Comfyui-DiffusersUtils",
@@ -3027,16 +3017,6 @@
             ],
             "install_type": "git-clone",
             "description": "ComfyUI custom node collection for unified control of checkpoints, steps, CFG, samplers, LoRA and prompt parameters with local LLM integration. (Description by CC)\nNOTE: The files in the repo are not organized."
-        },
-        {
-            "author": "leacvikas0",
-            "title": "ComfyUI-Presence [WIP]",
-            "reference": "https://github.com/leacvikas0/ComfyUI-Presence",
-            "files": [
-                "https://github.com/leacvikas0/ComfyUI-Presence"
-            ],
-            "install_type": "git-clone",
-            "description": "NODES: BeautifulTextNode, FluxAdaptiveInjector, InspectNode, PresenceDirector, PresenceDirectorFireworks, PresenceDirectorVertex, PresenceSaver, UnaliverBundlePreview, UnaliverNode, UnaliverPlanner, UnaliverStepIterato, ...\nNOTE: The files in the repo are not organized."
         },
         {
             "author": "Kraven1109",
@@ -6162,16 +6142,6 @@
             ],
             "install_type": "git-clone",
             "description": "The API node library of gemini can be translated and recognized.The API node library of gemini can be translated and recognized.\nNOTE: The files in the repo are not organized."
-        },
-        {
-            "author": "DiffusionWave-YT",
-            "title": "DiffusionWave_PickResolution [WIP]",
-            "reference": "https://github.com/DiffusionWave-YT/DiffusionWave_PickResolution",
-            "files": [
-                "https://github.com/DiffusionWave-YT/DiffusionWave_PickResolution"
-            ],
-            "install_type": "git-clone",
-            "description": "Change of resolutions for ComfyUI and Upscalers\nNOTE: The files in the repo are not organized."
         },
         {
             "author": "PeterMikhai",
