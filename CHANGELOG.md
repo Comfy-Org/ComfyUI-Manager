@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A snapshot is removed and restored by the name of its file in the snapshot folder
+
+A request that removes or restores a snapshot gives its name. The name is taken
+when the file it names is in the snapshot folder, and refused otherwise.
+
 ### The page asks to be loaded again after a restart of ComfyUI, and only then
 
 A change that a restart of ComfyUI applies, such as an install or an update,

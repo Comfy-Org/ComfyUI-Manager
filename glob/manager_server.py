@@ -1252,7 +1252,10 @@ def get_safe_snapshot_path(target):
     """
     if '/' in target or '\\' in target or '..' in target or '\x00' in target:
         return None
-    return os.path.join(core.manager_snapshot_path, f"{target}.json")
+    path = os.path.join(core.manager_snapshot_path, f"{target}.json")
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(core.manager_snapshot_path):
+        return None
+    return path
 
 
 @routes.post("/snapshot/remove")
