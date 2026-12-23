@@ -1,7 +1,6 @@
 import pytest
 
 import test_update_all_result
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_update_all_result import EXTENSION, ROWS, TOKENS
 
 page = test_update_all_result.page

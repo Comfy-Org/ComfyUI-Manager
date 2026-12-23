@@ -4,7 +4,6 @@ import test_invalid_installation
 from test_cm_cli_output import CLI
 from test_custom_nodes_queue_status import EXTENSION, page  # noqa: F401 -- fixture
 from test_custom_nodes_queue_status import pack as page_row
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_install_flags_config import _run_child
 from test_nightly_install_address import THROUGH_THE_QUEUE
 from test_show_installed import PACKS

@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_update_all_result import ROWS, TOKENS
 
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js"))
@@ -75,7 +74,7 @@ def node_packs(state):
 
 
 @pytest.fixture
-def page(browser):  # noqa: F811
+def page(browser):
     page = browser.new_page(viewport={"width": 1600, "height": 900})
 
     def route(request):

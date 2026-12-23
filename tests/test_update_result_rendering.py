@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 
 from js_lift import JsSource
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 
 JS = JsSource(Path(__file__).resolve().parent.parent / "js")
 

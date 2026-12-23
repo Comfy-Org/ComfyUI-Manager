@@ -43,12 +43,12 @@ imported (NEVER `manager_server`: module level starts a network thread at
 """
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+import warm_python
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -107,14 +107,7 @@ def _run_child(body):
     """Run a scenario body in the isolated child; return its JSON payload."""
     script = _CHILD_PREAMBLE.format(glob_path=str(REPO_ROOT / "glob")) + textwrap.dedent(body)
     with tempfile.TemporaryDirectory() as tmp:
-        proc = subprocess.run(
-            [sys.executable, "-c", script],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            cwd=str(REPO_ROOT),
-            env={**os.environ, "TMPDIR": tmp},
-        )
+        proc = warm_python.run(script, timeout=180, cwd=REPO_ROOT, env={**os.environ, "TMPDIR": tmp})
     if proc.returncode != 0:
         raise AssertionError(
             "write-config-harness child failed (rc=%d). stderr tail:\n%s"

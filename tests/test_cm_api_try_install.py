@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_reload_after_restart import HOLD_THE_NEXT_READ
 from test_update_all_result import STAND_INS
 
@@ -97,7 +96,7 @@ SCRIPTS = {
 
 
 @pytest.fixture
-def page(browser):  # noqa: F811
+def page(browser):
     page = browser.new_page()
 
     def route(request):

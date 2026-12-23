@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 import pytest
 
 import test_update_all_result
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_manager_messages import (GIT_URL, MANAGER_MENU, PIP, PLAIN_TEXT, QUEUE_ENDS, REFUSED, RESTORE, ROW_BUTTON, SNAPSHOT_LIST, UPDATE_ALL, URL,
                                    drive, node_list, prepare, row_pack, usage_list)
 from test_update_all_result import ANSWERS, BOOT, FIRST_START

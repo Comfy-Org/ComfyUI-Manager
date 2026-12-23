@@ -3,7 +3,6 @@ import ast
 import pytest
 
 from manager_test_utils import GLOB_DIR
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_share_dialog_matrix_password import EXTENSION, page  # noqa: F401 -- fixture
 
 
