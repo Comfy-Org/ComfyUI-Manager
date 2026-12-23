@@ -63156,6 +63156,17 @@
             "description": "MIT-licensed ComfyUI custom nodes (6 nodes + 2 example workflows) for Seedance 2.5, Kling 4.0, Wan 3.0, MiniMax H3, Nano Banana 3, Qwen-Image 3.0 Pro, and /v1/generation per-call usage receipts. Supports image/tensor inputs, async task polling, and GETAPI_API_KEY configuration."
         },
         {
+            "author": "detongz",
+            "title": "Comfy Eval Bench",
+            "id": "comfy-eval-bench",
+            "reference": "https://github.com/detongz/comfy-eval-bench",
+            "files": [
+                "https://github.com/detongz/comfy-eval-bench"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom node (EvalMetadataLogger) for structured .eval.json sidecar logging alongside outputs, paired with a zero-dependency Python 3.8+ fixed-seed batch evaluation runner and local HTML pairwise A/B blind-review board for LoRA and ControlNet workflows."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63373,17 +63384,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "detongz",
-            "title": "Comfy Eval Bench",
-            "id": "comfy-eval-bench",
-            "reference": "https://github.com/detongz/comfy-eval-bench",
-            "files": [
-                "https://github.com/detongz/comfy-eval-bench"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI custom node (EvalMetadataLogger) for structured .eval.json sidecar logging alongside outputs, paired with a zero-dependency Python 3.8+ fixed-seed batch evaluation runner and local HTML pairwise A/B blind-review board for LoRA and ControlNet workflows."
         }
     ]
 }
