@@ -63185,6 +63185,17 @@
             "description": "ComfyUI custom node (EvalMetadataLogger) for structured .eval.json sidecar logging alongside outputs, paired with a zero-dependency Python 3.8+ fixed-seed batch evaluation runner and local HTML pairwise A/B blind-review board for LoRA and ControlNet workflows."
         },
         {
+            "author": "flamin-galah",
+            "title": "Flamin Galah",
+            "id": "comfyui-flamin-galah",
+            "reference": "https://github.com/flamin-galah/ComfyUI-Flamin-Galah",
+            "files": [
+                "https://github.com/flamin-galah/ComfyUI-Flamin-Galah"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI nodes that write MiniMax H3 T2VA, I2VA and Ref2VA prompts from filmmaker fields and up to eight reference stills, via local Ollama or the xAI Grok API. Every node outputs h3_prompt."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63402,17 +63413,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "flamin-galah",
-            "title": "Flamin Galah",
-            "id": "comfyui-flamin-galah",
-            "reference": "https://github.com/flamin-galah/ComfyUI-Flamin-Galah",
-            "files": [
-                "https://github.com/flamin-galah/ComfyUI-Flamin-Galah"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI nodes that write MiniMax H3 T2VA, I2VA and Ref2VA prompts from filmmaker fields and up to eight reference stills, via local Ollama or the xAI Grok API. Every node outputs h3_prompt."
         }
     ]
 }
