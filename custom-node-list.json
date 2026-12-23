@@ -63145,6 +63145,17 @@
             "description": "Zero-dependency ComfyUI node pack and MCP helper for consistent multi-view character sheet specs, outfit-lock prompt matrices, and storyboard continuity frames."
         },
         {
+            "author": "getapi-pro",
+            "title": "GetAPI AI Video & Image Nodes",
+            "id": "getapi-comfyui-nodes",
+            "reference": "https://github.com/getapi-pro/getapi-comfyui-nodes",
+            "files": [
+                "https://github.com/getapi-pro/getapi-comfyui-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "MIT-licensed ComfyUI custom nodes (6 nodes + 2 example workflows) for Seedance 2.5, Kling 4.0, Wan 3.0, MiniMax H3, Nano Banana 3, Qwen-Image 3.0 Pro, and /v1/generation per-call usage receipts. Supports image/tensor inputs, async task polling, and GETAPI_API_KEY configuration."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -63362,17 +63373,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "getapi-pro",
-            "title": "GetAPI AI Video & Image Nodes",
-            "id": "getapi-comfyui-nodes",
-            "reference": "https://github.com/getapi-pro/getapi-comfyui-nodes",
-            "files": [
-                "https://github.com/getapi-pro/getapi-comfyui-nodes"
-            ],
-            "install_type": "git-clone",
-            "description": "MIT-licensed ComfyUI custom nodes (6 nodes + 2 example workflows) for Seedance 2.5, Kling 4.0, Wan 3.0, MiniMax H3, Nano Banana 3, Qwen-Image 3.0 Pro, and /v1/generation per-call usage receipts. Supports image/tensor inputs, async task polling, and GETAPI_API_KEY configuration."
         }
     ]
 }

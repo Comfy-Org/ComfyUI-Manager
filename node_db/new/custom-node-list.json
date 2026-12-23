@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "getapi-pro",
+            "title": "GetAPI AI Video & Image Nodes",
+            "id": "getapi-comfyui-nodes",
+            "reference": "https://github.com/getapi-pro/getapi-comfyui-nodes",
+            "files": [
+                "https://github.com/getapi-pro/getapi-comfyui-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "MIT-licensed ComfyUI custom nodes (6 nodes + 2 example workflows) for Seedance 2.5, Kling 4.0, Wan 3.0, MiniMax H3, Nano Banana 3, Qwen-Image 3.0 Pro, and /v1/generation per-call usage receipts. Supports image/tensor inputs, async task polling, and GETAPI_API_KEY configuration."
+        },
+        {
             "author": "BSAI",
             "title": "BSAI-viggle_turbo",
             "reference": "https://github.com/xm6018924/BSAI-viggle_turbo",
