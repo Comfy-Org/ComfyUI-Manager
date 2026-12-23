@@ -1,6 +1,24 @@
 {
     "custom_nodes": [
         {
+            "author": "matthewfriedrichs",
+            "title": "Asset Dock",
+            "id": "assetdock",
+            "reference": "https://github.com/matthewfriedrichs/ComfyUI-AssetDock",
+            "files": [
+                "https://github.com/matthewfriedrichs/ComfyUI-AssetDock"
+            ],
+            "install_type": "git-clone",
+            "tags": [
+                "gallery",
+                "assets",
+                "ui",
+                "media",
+                "lora"
+            ],
+            "description": "Bottom-docked gallery for ComfyUI-generated media and indexed model files (LoRAs, checkpoints, VAEs, ControlNets): wrapping grid with infinite scroll, fit toggle, zoom lightbox, client-side prompt search via PNG chunk parsing, favorites, batch actions, drag-out to loader nodes, workflow reuse in a new tab, metadata inspector, and per-model cover images. Pure frontend over the official assets API - no nodes, no server-side code of its own. Requires ComfyUI started with --enable-assets."
+        },
+        {
             "author": "detongz",
             "title": "Comfy Eval Bench",
             "id": "comfy-eval-bench",
