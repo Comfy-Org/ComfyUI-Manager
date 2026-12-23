@@ -24641,6 +24641,16 @@
             "description": "Revolutionize your workflow with the ultimate LoRA companion for ComfyUI!"
         },
         {
+            "author": "Jacid23",
+            "title": "Basement Nodes",
+            "reference": "https://github.com/Jacid23/Basement-Nodes",
+            "files": [
+                "https://github.com/Jacid23/Basement-Nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Visual model and LoRA loaders, live previews, image metadata tools and scene presets. Save for BasementUI accepts images or latents with a VAE."
+        },
+        {
             "author": "tigeryy2",
             "title": "ComfyUI Structured Outputs",
             "reference": "https://github.com/tigeryy2/comfyui-structured-outputs",
