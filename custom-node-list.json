@@ -63994,6 +63994,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "modsignal-dev",
+            "title": "ComfyUI ModSignal Guard",
+            "id": "comfyui-modsignal-guard",
+            "reference": "https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard",
+            "files": [
+                "https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard"
+            ],
+            "install_type": "git-clone",
+            "description": "Pre-generation cross-modal safety guard (prompt + up to 6 ref images) and post-generation visual screening nodes for ComfyUI powered by ModSignal (46 disentangled risk signals, built-in policy presets, and zero heavy dependencies)."
         }
     ]
 }
