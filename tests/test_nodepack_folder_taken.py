@@ -10,9 +10,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from legacy_html_testutil import PACKAGE
+from legacy_html_testutil import PACKAGE, generated_models
 from test_invalid_installation import (BAR_URL, FOO_URL, NodeInstallError, cm_cli_function, core, custom_nodes,  # noqa: F401
-                                       data_models, pack, registry_api, reload, run_glob_worker)
+                                       pack, registry_api, reload, run_glob_worker)
 
 UNKNOWN, VERSION, NIGHTLY = {'git_url': BAR_URL}, {'project_name': 'comfyui-foo', 'tracking': True}, {'project_name': 'comfyui-foo', 'git_url': FOO_URL}
 KINDS = pytest.mark.parametrize('name, made_with, disabled, version', [
@@ -201,7 +201,7 @@ def test_the_v4_queue_tells_the_page_that_a_disable_failed_and_the_terminal_why(
     for folder in ('ComfyUI-Bar', '.disabled/ComfyUI-Bar'):
         pack(custom_nodes / folder, **UNKNOWN)
     reload(core)
-    task = data_models(monkeypatch).QueueTaskItem.model_validate({
+    task = generated_models(monkeypatch).QueueTaskItem.model_validate({
         'ui_id': 'ui', 'client_id': 'client', 'kind': 'disable', 'params': {'node_name': 'ComfyUI-Bar', 'is_unknown': True}})
 
     assert [run_glob_worker(monkeypatch, core, task), folders(custom_nodes)] == [
@@ -230,7 +230,7 @@ def a_version_whose_folder_is_taken(module, path):
 @pytest.mark.parametrize('core', ['glob'], indirect=True)
 def test_the_v4_queue_tells_the_page_that_an_enable_failed_and_the_terminal_why(core, custom_nodes, monkeypatch, caplog):  # noqa: F811
     a_version_whose_folder_is_taken(core, custom_nodes)
-    task = data_models(monkeypatch).QueueTaskItem.model_validate({
+    task = generated_models(monkeypatch).QueueTaskItem.model_validate({
         'ui_id': 'ui', 'client_id': 'client', 'kind': 'enable', 'params': {'cnr_id': 'comfyui-foo'}})
 
     assert [run_glob_worker(monkeypatch, core, task), folders(custom_nodes)] == [

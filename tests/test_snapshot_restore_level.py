@@ -1,15 +1,13 @@
 import asyncio
-import importlib.util
 import logging
 import os
 import shutil
-import sys
 from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
 
-from legacy_html_testutil import PACKAGE, load_functions
+from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
 LEVELS = ["strong", "normal", "normal-", "weak"]
 LISTENERS = ["loopback", "personal_cloud", "public"]
@@ -45,10 +43,7 @@ def server(request, monkeypatch, tmp_path):
             "SECURITY_MESSAGE_HIGH_P": "",
         }
         if request.param == "glob":
-            spec = importlib.util.spec_from_file_location("_generated_models", PACKAGE / "data_models/generated_models.py")
-            models = importlib.util.module_from_spec(spec)
-            monkeypatch.setitem(sys.modules, spec.name, models)
-            spec.loader.exec_module(models)
+            models = generated_models(monkeypatch)
             security = load_functions(package / "utils/security_utils.py", {"is_allowed_security_level"}, {
                 "core": core, "args": SimpleNamespace(listen=listen), "is_loopback": IS_LOOPBACK["glob"],
                 "SecurityLevel": models.SecurityLevel, "RiskLevel": models.RiskLevel,

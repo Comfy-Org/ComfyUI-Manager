@@ -12,7 +12,8 @@ import pytest
 
 from _install_flags_testutil import GIT_LOCATION
 from test_check_update_server import ended
-from test_glob_comfyui_fetch import generated_models, handler
+from legacy_html_testutil import generated_models
+from test_glob_comfyui_fetch import handler
 from test_invalid_installation import core, custom_nodes  # noqa: F401 -- fixtures
 
 pytest.importorskip('pygit2')

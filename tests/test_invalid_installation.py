@@ -1,7 +1,6 @@
 import ast
 import asyncio
 import concurrent.futures
-import importlib.util
 import io
 import logging
 import os
@@ -20,7 +19,7 @@ import rich.console
 
 from _install_flags_testutil import import_reader
 from js_lift import NODE, TEXT_OF_HTML, JsSource, line_containing, parse, run_node, slice_braced
-from legacy_html_testutil import PACKAGE, load_functions
+from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
 REGISTRY = [
     {'id': 'comfyui-foo', 'name': 'Foo', 'repository': 'https://github.com/example/ComfyUI-Foo',
@@ -475,7 +474,7 @@ def test_a_reinstall_finds_an_invalid_installation_that_disable_or_enable_moved(
 def test_by_its_folder_name_the_v4_queue_disables_enables_and_uninstalls_an_invalid_installation(core, custom_nodes,
                                                                                                monkeypatch):
     pack(custom_nodes / 'ComfyUI-Foo-main', 'comfyui-foo')
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
 
     def run(kind, params):
         task = models.QueueTaskItem.model_validate({'ui_id': 'ui', 'client_id': 'client', 'kind': kind, 'params': params})
@@ -559,7 +558,7 @@ def test_the_startup_notice_does_not_depend_on_the_network_mode(core, custom_nod
                                    write_cache_file=lambda *args: False)
     startup = load_functions(PACKAGE / server / 'manager_server.py', {'default_cache_update'}, {
         'os': os, 'logging': logging, 'traceback': SimpleNamespace(print_exc=lambda: None), 'asyncio': asyncio,
-        'manager_util': manager_util, 'core': core, 'ManagerDatabaseSource': data_models(monkeypatch).ManagerDatabaseSource})
+        'manager_util': manager_util, 'core': core, 'ManagerDatabaseSource': generated_models(monkeypatch).ManagerDatabaseSource})
 
     asyncio.run(startup['default_cache_update']())
 
@@ -622,7 +621,7 @@ def test_fetching_updates_reaches_a_git_pack_whose_id_a_stray_invalid_folder_sha
 
 
 def update_all(monkeypatch, core):
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     queued = []
     server = core.__name__.split('.')[-2]
 
@@ -1316,16 +1315,8 @@ def test_a_reload_in_the_middle_of_a_reinstall_leaves_nothing_set_aside(core, cu
     assert listing(custom_nodes) == ['comfyui-foo']
 
 
-def data_models(monkeypatch):
-    spec = importlib.util.spec_from_file_location('_generated_models', PACKAGE / 'data_models/generated_models.py')
-    models = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, models)
-    spec.loader.exec_module(models)
-    return models
-
-
 def run_glob_worker(monkeypatch, core, task, allowed_levels=('middle', 'middle+')):
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     done = []
 
     class Queue:
@@ -1369,7 +1360,7 @@ def traceback_module():
 
 
 def reinstall_task(monkeypatch):
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     return models.QueueTaskItem.model_validate({
         'ui_id': 'ui', 'client_id': 'client', 'kind': 'reinstall',
         'params': {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': 'latest',
@@ -1402,7 +1393,7 @@ def test_the_v4_queue_checks_a_reinstall_as_an_install(core, custom_nodes, monke
 @pytest.mark.parametrize('core', ['glob'], indirect=True)
 def test_the_v4_queue_says_why_an_update_of_an_invalid_installation_fails(core, custom_nodes, monkeypatch):
     folder = pack(custom_nodes / 'ComfyUI-Foo-main', 'comfyui-foo')
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     task = models.QueueTaskItem.model_validate({
         'ui_id': 'ui', 'client_id': 'client', 'kind': 'update',
         'params': {'node_name': 'comfyui-foo', 'node_ver': 'nightly'}})
@@ -1421,7 +1412,7 @@ def test_the_v4_installed_map_carries_the_flag(core, custom_nodes, monkeypatch):
     pack(custom_nodes / 'ComfyUI-Foo-main', 'comfyui-foo')
     pack(custom_nodes / 'comfyui-baz', 'comfyui-baz', version='2.0.0', tracking=True)
     reload(core)
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
 
     state = models.TaskStateMessage(history={}, running_queue=[], pending_queue=[],
                                     installed_packs=core.get_installed_node_packs())
@@ -1436,7 +1427,7 @@ def test_the_console_line_of_a_failed_update_says_why(monkeypatch, caplog, core,
     server = core.__name__.split('.')[-2]
     pack(custom_nodes / 'ComfyUI-Bar')
     reload(core)
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     namespace = {'core': core, 'logging': logging, 'os': os, 'traceback': traceback_module(),
                  'manager_util': SimpleNamespace(clear_pip_cache=lambda: None),
                  'OperationResult': models.OperationResult, 'UpdatePackParams': models.UpdatePackParams}

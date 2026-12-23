@@ -2,7 +2,6 @@ import logging
 import os
 import subprocess
 
-import git
 import pytest
 
 from _install_flags_testutil import GIT_LOCATION

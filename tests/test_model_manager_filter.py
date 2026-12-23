@@ -1,6 +1,6 @@
 import pytest
 
-from test_workflow_nodepack_lookup import EXTENSION, browser, page  # noqa: F401 -- fixture
+from test_workflow_nodepack_lookup import EXTENSION, page  # noqa: F401 -- fixture
 
 
 def model(name, model_type, base, save_path, filename, installed):

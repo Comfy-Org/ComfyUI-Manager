@@ -1,5 +1,6 @@
 """Execute the legacy renderer without starting ComfyUI or its network threads."""
 import ast
+import functools
 import importlib.util
 import json
 import re
@@ -11,13 +12,37 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / 'comfyui_manager'
 
 
-def load_functions(path, names, namespace=None):
-    namespace = {} if namespace is None else namespace
+@functools.cache
+def _functions(path, names):
     nodes = [node for node in ast.parse(path.read_text(encoding='utf-8')).body
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
     assert len(nodes) == len(names)
-    exec(compile(ast.Module(nodes, []), str(path), 'exec'), namespace)
+    return compile(ast.Module(nodes, []), str(path), 'exec')
+
+
+def load_functions(path, names, namespace=None):
+    """The functions of the file with these names, defined anew in the namespace. The file is read once for a run."""
+    namespace = {} if namespace is None else namespace
+    exec(_functions(path, frozenset(names)), namespace)
     return namespace
+
+
+@functools.cache
+def _generated_models():
+    spec = importlib.util.spec_from_file_location('_generated_models', PACKAGE / 'data_models/generated_models.py')
+    models = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(models)
+    finally:
+        del sys.modules[spec.name]
+    return models
+
+
+def generated_models(monkeypatch):
+    """The data models of the glob server, where what a test loads finds them. They are built once for a run."""
+    models = _generated_models()
+    monkeypatch.setitem(sys.modules, models.__name__, models)
+    return models
 
 
 def load_renderer():

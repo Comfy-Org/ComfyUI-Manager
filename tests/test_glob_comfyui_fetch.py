@@ -5,7 +5,6 @@ core and a clone.
 """
 import ast
 import asyncio
-import importlib.util
 import logging
 import os
 import subprocess
@@ -16,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from _install_flags_testutil import import_reader
-from legacy_html_testutil import PACKAGE
+from legacy_html_testutil import PACKAGE, generated_models
 from test_invalid_installation import custom_nodes  # noqa: F401 -- fixture
 
 SERVER = PACKAGE / "glob/manager_server.py"
@@ -44,14 +43,6 @@ def handler(name, namespace):
     nodes[0].decorator_list = []
     exec(compile(ast.Module(nodes, []), str(SERVER), "exec"), namespace)
     return namespace[name]
-
-
-def generated_models(monkeypatch):
-    spec = importlib.util.spec_from_file_location("_generated_models", PACKAGE / "data_models/generated_models.py")
-    models = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, models)
-    spec.loader.exec_module(models)
-    return models
 
 
 def update(core, monkeypatch, comfyui, stable):

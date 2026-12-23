@@ -11,17 +11,6 @@ import pytest
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "comfyui_manager" / "js"))
 
 
-@pytest.fixture(scope="module")
-def browser():
-    playwright = pytest.importorskip("playwright.sync_api")
-    with playwright.sync_playwright() as driver:
-        if not Path(driver.chromium.executable_path).exists():
-            pytest.skip("install Chromium with: playwright install chromium")
-        instance = driver.chromium.launch()
-        yield instance
-        instance.close()
-
-
 @pytest.fixture
 def page(browser):
     page = browser.new_page()

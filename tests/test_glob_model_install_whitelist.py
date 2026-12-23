@@ -7,14 +7,13 @@ nothing is fetched.
 """
 import ast
 import asyncio
-import importlib.util
 import logging
 import sys
 from types import SimpleNamespace
 
 import pytest
 
-from legacy_html_testutil import PACKAGE, load_functions
+from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
 SAFETENSORS = {"name": "a", "type": "checkpoint", "base": "SDXL", "save_path": "checkpoints",
                "filename": "a.safetensors", "url": "https://huggingface.co/a/resolve/main/a.safetensors"}
@@ -23,21 +22,13 @@ PICKLE = {"name": "b", "type": "upscale", "base": "upscale", "save_path": "upsca
 OTHER_URL = "http://other.example/x.bin"
 
 
-def load_data_models(monkeypatch):
-    spec = importlib.util.spec_from_file_location("_generated_models", PACKAGE / "data_models/generated_models.py")
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, module)
-    spec.loader.exec_module(module)
-    return module
-
-
 def install(monkeypatch, item, channel_models, default_models, local_models=(), high_plus=False):
     """What the worker answers for `item`, and the downloads it started.
 
     The three arguments are the model lists of the configured channel, of the default
     channel, and of the local file; None stands for a list file without `models`.
     """
-    models = load_data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     monkeypatch.setitem(sys.modules, "comfyui_manager.data_models", models)
 
     async def get_data_by_mode(mode, filename, channel_url=None):

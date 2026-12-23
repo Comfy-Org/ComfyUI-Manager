@@ -1,15 +1,13 @@
 import ast
 import asyncio
 import functools
-import importlib.util
 import logging
-import sys
 from types import SimpleNamespace
 
 import pytest
 from packaging import version
 
-from legacy_html_testutil import PACKAGE, load_functions
+from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
 LEVELS = ["strong", "normal", "normal-", "weak"]
 LISTENERS = ["loopback", "personal_cloud", "public"]
@@ -72,10 +70,7 @@ def load(monkeypatch, server, security_level, listener, active=None, nightly_ina
     namespace = {"logging": logging, "core": core, "SECURITY_MESSAGE_MIDDLE_P": ""}
 
     if server == "glob":
-        spec = importlib.util.spec_from_file_location("_generated_models", PACKAGE / "data_models/generated_models.py")
-        models = importlib.util.module_from_spec(spec)
-        monkeypatch.setitem(sys.modules, spec.name, models)
-        spec.loader.exec_module(models)
+        models = generated_models(monkeypatch)
         security = load_functions(package / "utils/security_utils.py", {"is_allowed_security_level"}, {
             "core": core, "args": SimpleNamespace(listen="127.0.0.1" if listener == "loopback" else "0.0.0.0"),
             "is_loopback": load_functions(PACKAGE / "common/manager_security.py", {"is_loopback"})["is_loopback"],

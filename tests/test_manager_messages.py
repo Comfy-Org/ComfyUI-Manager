@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_update_all_result import BOOT, ERROR_COLOR, EXTENSION, JS, NEXT_START, REBOOT, ROWS, TOKENS, UPDATED, finish, open_menu, page  # noqa: F401 -- fixture
 
 playwright = pytest.importorskip("playwright.sync_api")

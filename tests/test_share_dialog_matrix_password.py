@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 
 JS = Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "comfyui_manager" / "js"))
 EXTENSION = "http://manager.test/extensions/comfyui-manager/"
@@ -56,7 +55,7 @@ SCRIPTS = {
 
 
 @pytest.fixture
-def page(browser):  # noqa: F811
+def page(browser):
     page = browser.new_page()
 
     def route(request):

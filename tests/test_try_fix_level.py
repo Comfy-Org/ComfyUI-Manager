@@ -14,7 +14,6 @@ import pytest
 from aiohttp import web
 
 from legacy_html_testutil import PACKAGE
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
@@ -154,7 +153,7 @@ SCRIPTS = {
 
 
 @pytest.fixture
-def page(browser):  # noqa: F811
+def page(browser):
     page = browser.new_page(viewport={"width": 1600, "height": 900})
 
     def route(request):

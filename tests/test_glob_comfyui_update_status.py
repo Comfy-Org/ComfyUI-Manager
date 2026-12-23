@@ -20,7 +20,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from legacy_html_testutil import PACKAGE, load_functions
-from test_invalid_installation import data_models
+from legacy_html_testutil import generated_models
 
 
 class Core:
@@ -65,7 +65,7 @@ def request(query=None, body=None):
 
 
 def run(monkeypatch, tmp_path, core, queue_request):
-    models = data_models(monkeypatch)
+    models = generated_models(monkeypatch)
     spec = importlib.util.spec_from_file_location("_timestamp_utils", PACKAGE / "common/timestamp_utils.py")
     stamps = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(stamps)

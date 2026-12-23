@@ -6,13 +6,12 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import traceback
 from types import SimpleNamespace
 
 import pytest
 
-from legacy_html_testutil import PACKAGE, load_functions
+from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
 LEVELS = ["strong", "normal", "normal-", "weak"]
 LISTENERS = ["loopback", "personal_cloud", "public"]
@@ -37,10 +36,7 @@ class Repo:
 
 
 def load(monkeypatch, security_level, listener, described="v0.3.60"):
-    spec = importlib.util.spec_from_file_location("_generated_models", PACKAGE / "data_models/generated_models.py")
-    models = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, models)
-    spec.loader.exec_module(models)
+    models = generated_models(monkeypatch)
 
     switched, updated = [], []
     downgrade = load_functions(PACKAGE / "glob/manager_core.py", {"parse_semver", "is_comfyui_downgrade"}, {
