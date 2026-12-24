@@ -242,6 +242,7 @@ else:
 
 ALLOWED_COMPONENT_POLICIES = ('workflow', 'higher', 'mine')
 ALLOWED_UPDATE_POLICIES = ('stable-comfyui', 'nightly-comfyui')
+ALLOWED_DEPENDENCY_POLICIES = ('none', 'ask')
 ALLOWED_DB_MODES = ('cache', 'local', 'remote')
 
 
@@ -254,6 +255,11 @@ def set_update_policy(mode):
     if mode not in ALLOWED_UPDATE_POLICIES:
         raise ValueError(f"Invalid update_policy {mode!r}; must be one of {ALLOWED_UPDATE_POLICIES}")
     core.get_config()['update_policy'] = mode
+
+def set_dependency_policy(mode):
+    if mode not in ALLOWED_DEPENDENCY_POLICIES:
+        raise ValueError(f"Invalid dependency_policy {mode!r}; must be one of {ALLOWED_DEPENDENCY_POLICIES}")
+    core.get_config()['dependency_policy'] = mode
 
 def set_db_mode(mode):
     if mode not in ALLOWED_DB_MODES:
@@ -1544,16 +1550,10 @@ async def _queue_node_install(request, operation):
 
     json_data = await request.json()
 
-    # CNR version status is checked by the worker before installation.
-    risky_level = None
     cnr_id = json_data.get('id')
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
-    git_url = None
-    nightly_url = None
-
-    selected_version = json_data.get('selected_version')
-    if json_data['version'] != 'unknown' and selected_version != 'unknown':
+    if json_data['version'] != 'unknown' and json_data.get('selected_version') != 'unknown':
         if skip_post_install:
             if cnr_id in core.unified_manager.nightly_inactive_nodes or cnr_id in core.unified_manager.cnr_inactive_nodes:
                 res = core.unified_manager.unified_enable(cnr_id)
@@ -1583,7 +1583,28 @@ async def _queue_node_install(request, operation):
                      'restart_required': True,
                      'total_count': 1, 'done_count': 1})
                 return web.Response(status=200)
-        elif selected_version is None:
+
+    node_spec_str, nightly_url, refusal = await _install_target(json_data, skip_post_install)
+    if refusal is not None:
+        return refusal
+
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
+    task_queue.put((operation, install_item))
+
+    return web.Response(status=200)
+
+
+async def _install_target(json_data, skip_post_install):
+    # CNR version status is checked by the worker before installation.
+    risky_level = None
+    cnr_id = json_data.get('id')
+
+    git_url = None
+    nightly_url = None
+
+    selected_version = json_data.get('selected_version')
+    if json_data['version'] != 'unknown' and selected_version != 'unknown':
+        if selected_version is None and not skip_post_install:
             selected_version = 'latest'
 
         if selected_version != 'nightly':
@@ -1596,13 +1617,13 @@ async def _queue_node_install(request, operation):
                 git_url = [nightly_url]
             except core.InvalidChannel as e:
                 logging.warning(f"[ComfyUI-Manager] {e.reason}")
-                return web.Response(status=404, text=e.reason)
+                return None, None, web.Response(status=404, text=e.reason)
             except LookupError:
                 logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
-                return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
+                return None, None, web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
-        return web.Response(status=400, text="Invalid installation request")
+        return None, None, web.Response(status=400, text="Invalid installation request")
     else:
         # unknown
         unknown_name = core.unknown_node_id(json_data['files'][0])
@@ -1614,7 +1635,7 @@ async def _queue_node_install(request, operation):
         if git_url is not None:
             risky_level = await get_risky_level(git_url, json_data.get('pip', []))
         else:
-            return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
+            return None, None, web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
 
     if risky_level == 'high':
         # unknown-URL arm: governed by the dedicated flag predicate
@@ -1623,17 +1644,50 @@ async def _queue_node_install(request, operation):
         # no network-position term.
         if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen):
             logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(listen=args.listen))
-            return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+            return None, None, web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
     elif not is_allowed_security_level(risky_level):
         # 'block' arm stays an unconditional deny (is_allowed_security_level
         # returns False for 'block'); 'middle'/'low' arms unchanged.
         logging.error(SECURITY_MESSAGE_BLOCKED_RISK)
-        return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+        return None, None, web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
-    task_queue.put((operation, install_item))
+    return node_spec_str, nightly_url, None
 
-    return web.Response(status=200)
+
+@routes.post("/customnode/dependency_changes")
+async def dependency_changes(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
+
+    json_data = await request.json()
+
+    skip_post_install = json_data.get('skip_post_install')
+    node_spec_str, nightly_url, refusal = await _install_target(json_data, skip_post_install)
+    if refusal is not None:
+        return refusal
+
+    if skip_post_install:
+        # such an install runs no pip command
+        return web.json_response({'changes': [], 'not_checked': []})
+
+    node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
+    if node_spec is None:
+        return web.Response(status=422, text=f"Cannot resolve install target: '{node_spec_str}'")
+
+    node_name, version_spec, _ = node_spec
+    try:
+        res = await core.unified_manager.dependency_changes(node_name, version_spec, json_data['channel'], json_data['mode'], repo_url=nightly_url)
+    except manager_util.FlaggedInstallNotAllowed as e:
+        return web.Response(status=400, text=str(e))
+    if not res.result:
+        return web.Response(status=422, text=res.msg)
+
+    return web.json_response({'changes': res.items, 'not_checked': res.not_checked})
 
 
 task_worker_thread:threading.Thread = None
@@ -1994,6 +2048,28 @@ async def set_update_policy_handler(request):
     json_data = await request.json()
     try:
         set_update_policy(json_data['value'])
+    except (KeyError, TypeError):
+        return web.Response(status=400, text='Invalid request')
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
+    core.write_config()
+    return web.Response(status=200)
+
+
+@routes.get("/manager/policy/dependency")
+async def get_dependency_policy(request):
+    return web.Response(text=core.get_config()['dependency_policy'], status=200)
+
+
+@routes.post("/manager/policy/dependency")
+async def set_dependency_policy_handler(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    json_data = await request.json()
+    try:
+        set_dependency_policy(json_data['value'])
     except (KeyError, TypeError):
         return web.Response(status=400, text='Invalid request')
     except ValueError as e:

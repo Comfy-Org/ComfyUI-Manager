@@ -27,6 +27,48 @@ function notDoneTitle(mode, count) {
 	return `${count > 1 ? "Nodepacks" : "Nodepack"} not ${ACTION_DONE[mode]}`;
 }
 
+function dependencyQuestion(checks) {
+	const asked = checks.filter(({ changes, notChecked }) => changes?.length || notChecked?.length);
+	const changed = asked.filter(({ changes }) => changes.length);
+	const failed = checks.filter(({ failure }) => failure);
+	const failures = failed.map(({ name, failure }) => ({ name, reason: failure.reason }));
+	if(!asked.length) {
+		return failed.length ? {
+			kind: failed[0].failure.kind, title: "Dependencies not checked", lists: [{ items: failures }],
+			hint: `The ${failed.length > 1 ? "nodepacks" : "nodepack"} can be installed without the check.`, confirm: "Install anyway"
+		} : undefined;
+	}
+
+	const items = (changes) => changes.map(({ name, installed, version }) => ({ name, reason: `${installed} → ${version ?? "a file or a URL, version not known"}` }));
+	const lines = (notChecked) => notChecked.map(({ requirement, reason }) => ({ name: requirement, reason }));
+	const lists = asked.length > 1
+		? asked.flatMap(({ name, changes, notChecked }) => [
+			{ heading: name, items: items(changes) },
+			{ heading: `${name}: lines not checked`, items: lines(notChecked) },
+		]).filter((list) => list.items.length)
+		: [
+			{ heading: "Downgrade", items: items(asked[0].changes.filter((change) => change.downgrade)) },
+			{ heading: "Upgrade", items: items(asked[0].changes.filter((change) => !change.downgrade && change.version != null)) },
+			{ heading: "Version not known", items: items(asked[0].changes.filter((change) => change.version == null)) },
+			{ heading: "Lines not checked", items: lines(asked[0].notChecked) },
+		].filter((list) => list.items.length);
+	if(failed.length) {
+		lists.push({ heading: "Not checked", kind: "error", items: failures });
+	}
+	if(!changed.length) {
+		return {
+			kind: "warning", title: "Dependencies not checked",
+			text: `What some requirements of ${asked.length > 1 ? "these nodepacks" : `'${asked[0].name}'`} install is not known.`,
+			lists, hint: "They can change Python packages that are already installed.", confirm: "Install anyway"
+		};
+	}
+	return {
+		kind: "warning", title: "Change installed packages?",
+		text: changed.length > 1 ? "Installing these nodepacks changes Python packages that are already installed." : `Installing '${changed[0].name}' changes Python packages that are already installed.`,
+		lists, hint: "Other nodepacks that use these packages can stop working.", confirm: "Install"
+	};
+}
+
 const INVALID_INSTALLATION_GUIDANCE = "This nodepack was not installed through ComfyUI-Manager, or its installation is damaged, so the Manager cannot update it. Reinstalling deletes its folder and installs the nodepack again.";
 
 // Compare dot-separated numeric version specs. Returns 1 if a > b, -1 if a < b,
@@ -1553,12 +1595,18 @@ export class CustomNodesManager {
 		}
 	}
 
+	async alertIfQueueBusy() {
+		let stats = await api.fetchApi('/manager/queue/status');
+		stats = await stats.json();
+		if(stats.is_processing) {
+			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
+		}
+		return stats.is_processing;
+	}
+
 	async installNodes(list, btn, title, selected_version) {
 		try {
-			let stats = await api.fetchApi('/manager/queue/status');
-			stats = await stats.json();
-			if(stats.is_processing) {
-				customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
+			if(await this.alertIfQueueBusy()) {
 				return;
 			}
 
@@ -1585,6 +1633,18 @@ export class CustomNodesManager {
 
 			target.classList.add("cn-btn-loading");
 			this.showError("");
+
+			const policy = (mode == "install" || mode == "switch") ? await api.fetchApi('/manager/policy/dependency') : undefined;
+			// a setting that the server does not tell is taken as "ask"
+			if(policy && (!policy.ok || await policy.text() == "ask")) {
+				const status = this.element.querySelector(".cn-manager-status").innerHTML;
+				const question = dependencyQuestion(await this.checkDependencies(list, selected_version));
+				if((question && !await show_message(question)) || await this.alertIfQueueBusy()) {
+					target.classList.remove("cn-btn-loading");
+					this.showStatus(status);
+					return;
+				}
+			}
 
 			let needRestart = false;
 			let errorMsg = "";
@@ -1679,6 +1739,36 @@ export class CustomNodesManager {
 			this.element.querySelectorAll(".cn-btn-loading").forEach(button => button.classList.remove("cn-btn-loading"));
 			this.install_context = undefined;
 		}
+	}
+
+	async checkDependencies(list, selected_version) {
+		const checks = [];
+		for(const hash of list) {
+			const item = this.grid.getRowItemBy("hash", hash);
+			if(!item) {
+				continue;
+			}
+
+			this.showStatus(`Checking dependencies of ${item.title} ...`);
+
+			const res = await api.fetchApi('/customnode/dependency_changes', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ ...item.originalData, selected_version, channel: this.channel, mode: this.mode, ui_id: hash, skip_post_install: false })
+			});
+
+			const name = textOfHTML(item.title);
+			const refusedAsTheInstallIs = [400, 403, 404].includes(res.status);
+			if(res.status == 200) {
+				const { changes, not_checked: notChecked } = await res.json().catch(() => null) ?? {};
+				checks.push(Array.isArray(changes) && Array.isArray(notChecked) ? { name, changes, notChecked }
+					: { name, failure: { kind: "error", reason: "The answer of the check has no list of changes and of lines that were not checked." } });
+			}
+			else if(!refusedAsTheInstallIs) {
+				checks.push({ name, failure: await failureOf(res) });
+			}
+		}
+		return checks;
 	}
 
 	async checkUpdate(mode) {

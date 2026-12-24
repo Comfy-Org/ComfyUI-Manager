@@ -310,7 +310,7 @@ class PackOperationErrorTest(_InertAssertions):
     def test_failed_operations_keep_server_escaped_titles_readable(self):
         populate = load_markdown_functions(load_manager_util())["populate_markdown"]
         methods = ",\n".join(slice_braced(JS.text(MANAGER), "\n\t" + marker) for marker in [
-            "async installNodes(list, btn, title, selected_version)",
+            "async installNodes(list, btn, title, selected_version)", "async alertIfQueueBusy()",
             "showError(err)", "showMessage(msg, color)", "showStatus(msg, color)",
         ])
         for title in ("Pack <Flux> & friends", TEXT_PAYLOAD):
@@ -324,9 +324,11 @@ class PackOperationErrorTest(_InertAssertions):
                             const item = %s;
                             const elements = {};
                             const messages = {};
-                            const api = {fetchApi: async () => ({status: %d, statusText: '',
-                                headers: new Headers({'Content-Type': 'text/plain'}),
-                                json: async () => ({is_processing: false}), text: async () => %s})};
+                            const api = {fetchApi: async path => path == '/manager/policy/dependency'
+                                ? {ok: true, text: async () => 'none'}
+                                : {status: %d, statusText: '',
+                                    headers: new Headers({'Content-Type': 'text/plain'}),
+                                    json: async () => ({is_processing: false}), text: async () => %s}};
                             const show_message = message => messages.dialog = message;
                             %s
                             %s

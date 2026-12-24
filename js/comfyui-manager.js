@@ -12,7 +12,7 @@ import {
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, customAlert, customPrompt,
-	infoToast, showTerminal, handle403Response, outcomeKind, show_no_connection
+	infoToast, showTerminal, handle403Response, outcomeKind, show_no_connection, failureOf
 } from "./common.js";
 import { ComponentBuilderDialog, getPureName, load_components, set_component_policy } from "./components-manager.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
@@ -1217,6 +1217,44 @@ class ManagerMenuDialog extends ComfyDialog {
 		if(isElectron)
 			updateSetttingItem.style.display = 'none';
 
+		let dependency_policy_combo = document.createElement("select");
+		dependency_policy_combo.setAttribute("title", "Before an install, check whether it changes Python packages that are already installed.");
+		dependency_policy_combo.className = "cm-menu-combo cm-ui-input";
+		dependency_policy_combo.appendChild($el('option', { value: 'none', text: 'Do not check' }, []));
+		dependency_policy_combo.appendChild($el('option', { value: 'ask', text: 'Ask before changes' }, []));
+		let dependency_policy_chosen = false;
+		let dependency_policy_before = dependency_policy_combo.value;
+		api.fetchApi('/manager/policy/dependency')
+			.then(response => response.text())
+			.then(data => {
+				if(!dependency_policy_chosen)
+					dependency_policy_before = dependency_policy_combo.value = data;
+			});
+
+		dependency_policy_combo.addEventListener('change', async function (event) {
+			dependency_policy_chosen = true;
+			const value = event.target.value;
+			try {
+				const res = await api.fetchApi('/manager/policy/dependency', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
+				if(res.ok) {
+					dependency_policy_before = value;
+					return;
+				}
+				show_message({ kind: "error", title: "Setting not saved", text: (await failureOf(res)).reason });
+				// the server can run with a value that it could not write to its file
+				const saved = await api.fetchApi('/manager/policy/dependency');
+				if(saved.ok) {
+					dependency_policy_before = await saved.text();
+				}
+			}
+			catch(exception) {
+				show_no_connection(exception);
+			}
+			dependency_policy_combo.value = dependency_policy_before;
+		});
+
+		const dependencySetttingItem = createSettingsCombo("Dependency", dependency_policy_combo);
+
 		return [
 			dbRetrievalSetttingItem,
 			channelSetttingItem,
@@ -1224,6 +1262,7 @@ class ManagerMenuDialog extends ComfyDialog {
 			shareSetttingItem,
 			componentSetttingItem,
 			updateSetttingItem,
+			dependencySetttingItem,
 			//[TODO] replace mt-2 with wrapper div with flex column gap
 			$el("filedset.cm-experimental.mt-auto", {}, [
 					$el("legend.cm-experimental-legend", {}, ["EXPERIMENTAL"]),
