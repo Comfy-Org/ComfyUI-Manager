@@ -103,6 +103,13 @@ REGISTRY = {
          "item.title comes from /customnode/getlist, where populate_markdown -> "
          "sanitize_tag has already escaped it; escaping again shows entities"),
     ("custom-nodes-manager.js", "showStatus",
+     "`Checking dependencies of ${item.title} ...`);"):
+        (SERVER_ESCAPED, "item.title, as in the status line of the install above"),
+    ("custom-nodes-manager.js", "showStatus", "status);"):
+        (SERVER_ESCAPED,
+         "what the status line showed before the check of the dependencies, read back from it: "
+         "one of the calls of this registry had set it"),
+    ("custom-nodes-manager.js", "showStatus",
      "`${label} ${Object.keys(result).length} nodepack(s) successfully`);"):
         (NO_DATA, "a count of queue results"),
     ("custom-nodes-manager.js", "showStatus",

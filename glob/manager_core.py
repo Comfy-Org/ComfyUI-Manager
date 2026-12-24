@@ -3,6 +3,7 @@ description:
     `manager_core` contains the core implementation of the management functions in ComfyUI-Manager.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import re
 import shutil
 import configparser
 import platform
+import tempfile
 from datetime import datetime
 
 import git
@@ -321,6 +323,7 @@ class ManagedResult:
         self.to_path = None
         self.msg = None
         self.reason = None
+        self.not_checked = []
         self.target = None
         self.postinstall = lambda: True
         self.ver = None
@@ -919,10 +922,7 @@ class UnifiedManager:
                 done = self.processed_install if fixed is None else fixed
                 for line in lines:
                     install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
-                    package_name = ' '.join(install_args)
-                    names_a_path = any(os.path.exists(os.path.join(repo_path, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args)
-                    if names_a_path:
-                        package_name = f'{repo_path}: {package_name}'
+                    package_name = name_in_a_session(install_args, repo_path, repo_path)
                     if install_args and package_name not in done:
                         install_cmd = manager_util.make_pip_cmd(["install", *install_args]) if fixed is None else manager_util.fix_cmd(install_args)
                         res = res and try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
@@ -978,7 +978,7 @@ class UnifiedManager:
         node_info = cnr_utils.install_node(node_id, version_spec)
         if node_info is not None and node_info.status == 'NodeVersionStatusFlagged' and not manager_funcs.is_flagged_install_allowed():
             logging.error(manager_util.FLAGGED_NODEPACK_INSTALL_GUIDANCE)
-            raise PermissionError(manager_util.FLAGGED_NODEPACK_INSTALL_ERROR)
+            raise manager_util.FlaggedInstallNotAllowed(manager_util.FLAGGED_NODEPACK_INSTALL_ERROR)
         return node_info
 
     def cnr_switch_version(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
@@ -1617,6 +1617,104 @@ class UnifiedManager:
 
         return res
 
+    async def dependency_changes(self, node_id, version_spec, channel=None, mode=None, repo_url=None):
+        """
+        The installed pip packages that an install of the nodepack would move to another version, as the items of the result.
+
+        The requirements are read from the files of that version, in a temporary folder, and the installer
+        tells what each line would install, in one dry run for a line, as the install runs one line at a
+        time. Only the lines that the install runs are asked. An install of a version that is in
+        custom_nodes runs none. An install that puts its pip commands off to the next start of ComfyUI
+        (on Windows, with `always_lazy_install`, and a switch from another registry version) leaves out
+        the line of a package that is installed, unless the line asks for a newer version. An install
+        leaves out a line that an install of this session has run, whether it runs its lines or puts them
+        off; the start that carries out a switch reads the requirements itself and runs such a line.
+
+        A line whose packages the installer does not tell without a build is not checked: it is in
+        `not_checked` of the result, as {'requirement', 'reason'}, and the other lines are checked.
+        manager_util.dry_run_install() says which lines those are.
+
+        A line is checked against the packages installed now. The install runs it after the lines
+        before it have changed the packages, and repairs some packages afterwards (`PIPFixer.fix_broken`),
+        so what it leaves installed can differ. What the `install.py` of the nodepack installs is not known.
+
+        A check that cannot be made is a result that failed. A version that an install refuses as
+        flagged raises FlaggedInstallNotAllowed and is not downloaded.
+        """
+        if repo_url is None and version_spec in ('unknown', 'nightly'):
+            try:
+                repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
+            except InvalidChannel as exc:
+                return ManagedResult('dependency-changes').fail(exc.reason)
+            except LookupError as exc:
+                return ManagedResult('dependency-changes').fail(str(exc))
+
+        return await asyncio.to_thread(self._dependency_changes, node_id, version_spec, repo_url)
+
+    def _dependency_changes(self, node_id, version_spec, repo_url):
+        result = ManagedResult('dependency-changes')
+        # an install leaves a version that is in custom_nodes as it is, or enables it: it runs no pip command
+        if self.is_enabled(node_id, version_spec) or self.is_disabled(node_id, version_spec):
+            return result
+
+        folder = tempfile.mkdtemp(prefix='cm-dependency-changes-')
+        try:
+            source = os.path.join(folder, 'nodepack')
+            if version_spec in ('unknown', 'nightly'):
+                switch = False
+                repo_path = self._git_install_path(node_id)
+                if not is_valid_url(repo_url):
+                    return result.fail(f"Invalid git url: {git_utils.url_without_credentials(repo_url)}")
+                clone_url = git_utils.get_url_for_clone(repo_url)
+                try:
+                    # the files that an install would have: the last commit, and each submodule at the commit that it pins
+                    git.Repo.clone_from(clone_url, source, depth=1, recurse_submodules=True, shallow_submodules=True).close()
+                except git.GitCommandError as e:
+                    return result.fail(failure_reason(e))
+            else:
+                # a switch from another registry version is carried out by the next start of ComfyUI, which reads the requirements itself
+                switch = self.is_enabled(node_id, 'cnr') or self.is_disabled(node_id, 'cnr')
+                repo_path = os.path.join(get_default_custom_nodes_path(), node_id)
+                node_info = self._get_cnr_install_info(node_id, version_spec)
+                if node_info is None or not node_info.download_url:
+                    return result.fail(f'not available node: {node_id}@{version_spec}')
+                try:
+                    manager_downloader.download_url(node_info.download_url, folder, 'nodepack.zip')
+                    extracted = manager_util.extract_package_as_zip(os.path.join(folder, 'nodepack.zip'), source)
+                except Exception as e:
+                    return result.fail(f'Failed to get the archive: {node_id}@{version_spec}: {e}')
+                if extracted is None:
+                    return result.fail(f'Empty archive file: {node_id}@{version_spec}')
+
+            requirements_path = os.path.join(source, 'requirements.txt')
+            if os.path.islink(requirements_path) and not manager_util.is_inside(os.path.realpath(source), os.path.realpath(requirements_path)):
+                return result.fail('requirements.txt is a link to a file outside the repository')
+            if os.path.exists(requirements_path):
+                installed = manager_util.renew_installed_packages()
+                would_install = {}
+                for line in manager_util.robust_readlines(requirements_path):
+                    install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+                    if not install_args or is_blacklisted(install_args[0]):
+                        continue
+                    # an install runs or puts off no line that the session has run, and the start leaves out a package that is installed
+                    if not switch and name_in_a_session(install_args, repo_path, source) in self.processed_install:
+                        continue
+                    if (switch or is_lazy_install()) and manager_util.is_requirement_installed(install_args[0]):
+                        continue
+                    try:
+                        of_the_line = manager_util.dry_run_install(install_args, source, os.path.dirname(repo_path))
+                    except manager_util.NotChecked as e:
+                        result.not_checked.append({'requirement': ' '.join(install_args), 'reason': str(e)})
+                        continue
+                    # one line at a time, as an install runs them: the version of a package that two lines install is that of the later line.
+                    # pip spells the name as that version does, so the two can differ in more than the version.
+                    for installs in of_the_line.items():
+                        would_install[manager_util.normalize_pip_name(installs[0])] = installs
+                result.items = manager_util.version_changes(dict(would_install.values()), installed)
+            return result
+        finally:
+            manager_util.force_rmtree(folder)
+
     async def get_git_install_url(self, node_id, version_spec, channel, mode):
         custom_nodes = await self.get_custom_nodes(channel, mode)
         cnr = self.cnr_map.get(node_id) if version_spec == 'nightly' else None
@@ -1983,6 +2081,7 @@ WRITTEN_CONFIG_KEYS = (
     'file_logging',
     'component_policy',
     'update_policy',
+    'dependency_policy',
     'windows_selector_event_loop_policy',
     'model_download_by_agent',
     'downgrade_blacklist',
@@ -2132,6 +2231,7 @@ SETTING_VALUES = {
     'db_mode': ('cache', 'local', 'remote'),
     'update_policy': ('stable-comfyui', 'nightly-comfyui'),
     'component_policy': ('workflow', 'higher', 'mine'),
+    'dependency_policy': ('none', 'ask'),
 }
 
 
@@ -2160,6 +2260,7 @@ def read_config():
                     'file_logging': get_bool('file_logging', True),
                     'component_policy': default_conf.get('component_policy', 'workflow').lower(),
                     'update_policy': default_conf.get('update_policy', 'stable-comfyui').lower(),
+                    'dependency_policy': default_conf.get('dependency_policy', 'none').lower(),
                     'windows_selector_event_loop_policy': get_bool('windows_selector_event_loop_policy', False),
                     'model_download_by_agent': get_bool('model_download_by_agent', False),
                     'downgrade_blacklist': default_conf.get('downgrade_blacklist', '').lower(),
@@ -2201,6 +2302,7 @@ def read_config():
             'file_logging': True,
             'component_policy': 'workflow',
             'update_policy': 'stable-comfyui',
+            'dependency_policy': 'none',
             'windows_selector_event_loop_policy': False,
             'model_download_by_agent': False,
             'downgrade_blacklist': '',
@@ -2300,10 +2402,24 @@ def try_rmtree(title, fullpath):
         reserve_script(title, ["#LAZY-DELETE-NODEPACK", fullpath])
 
 
+def is_lazy_install():
+    """Whether an install puts its pip commands off to the next start of ComfyUI."""
+    return platform.system() == "Windows" or get_config()['always_lazy_install']
+
+
+def name_in_a_session(install_args, repo_path, files):
+    """The name by which a session remembers that it ran a requirements line for the nodepack of repo_path, whose files are in `files`.
+
+    A line that names a path of the nodepack is another line for each nodepack.
+    """
+    name = ' '.join(install_args)
+    if any(os.path.exists(os.path.join(files, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args):
+        return f'{repo_path}: {name}'
+    return name
+
+
 def try_install_script(url, repo_path, install_cmd, instant_execution=False):
-    if not instant_execution and (
-            (len(install_cmd) > 0 and install_cmd[0].startswith('#')) or platform.system() == "Windows" or get_config()['always_lazy_install']
-    ):
+    if not instant_execution and ((len(install_cmd) > 0 and install_cmd[0].startswith('#')) or is_lazy_install()):
         reserve_script(repo_path, install_cmd)
         return True
     else:

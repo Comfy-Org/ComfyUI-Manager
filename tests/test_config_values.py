@@ -14,6 +14,7 @@ VALUES = {
     "db_mode": ["cache", "local", "remote"],
     "update_policy": ["stable-comfyui", "nightly-comfyui"],
     "component_policy": ["workflow", "higher", "mine"],
+    "dependency_policy": ["none", "ask"],
 }
 NON_DEFAULT = {key: values[1] for key, values in VALUES.items()}
 

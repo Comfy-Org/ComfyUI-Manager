@@ -59,6 +59,7 @@ _CALLER_KEYS = [
     ("db_mode", "local"),                 # manager_server.py:1779 -> :244
     ("component_policy", "higher"),       # manager_server.py:1793 -> :238
     ("update_policy", "nightly-comfyui"), # manager_server.py:1806 -> :241
+    ("dependency_policy", "ask"),
     ("channel_url", "https://example.invalid/ch"),  # manager_server.py:1833 -> :1832
     ("share_option", "none"),             # share_3rdparty.py:60 -> :59
 ]

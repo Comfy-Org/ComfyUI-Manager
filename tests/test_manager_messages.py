@@ -227,6 +227,14 @@ MENU_BUTTON = """
     await until(() => button('%s'));
     button('%s').click();
 """
+CHOOSE_DEPENDENCY = """
+    await mod('comfyui-manager.js');
+    window.extension.commands.find((command) => command.id == 'Comfy.Manager.Menu.ToggleVisibility').function();
+    await until(() => document.querySelector('#cm-manager-dialog .setting-item'));
+    const dependency = [...document.querySelectorAll('#cm-manager-dialog .setting-item select')].at(-1);
+    dependency.value = 'ask';
+    dependency.dispatchEvent(new Event('change'));
+"""
 COMPONENT = {"nodes": [], "links": [], "version": "1.0", "datetime": 1, "packname": "", "category": ""}
 SAVE_COMPONENT = """
     app.graph.extra.groupNodes = {'pack::Pack Node': %s};
@@ -346,6 +354,10 @@ MESSAGES = [
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All of the menu ends",
             UPDATE_ALL, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True,
             answers={route: {"json": answer} for route, answer in ANSWERS.items()}),
+    Message("setting-not-saved", ("comfyui-manager.js", '{ kind: "error", title: "Setting not saved"'),
+            "a choice of the Dependency setting of the menu, and the server does not save it",
+            CHOOSE_DEPENDENCY, "error", "Setting not saved", ("HTTP 500",),
+            answers={**{route: {"json": answer} for route, answer in ANSWERS.items()}, "/manager/policy/dependency": {"status": 500, "text": "none"}}),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages refused by its own setting",
             "const { install_pip } = await mod('common.js'); await install_pip('verify-package');",
             "warning", "Install PIP packages is turned off", ("It needs both of these:", "allow_pip_install = true", "--listen 127.0.0.1 or ::1",
@@ -418,6 +430,13 @@ MESSAGES = [
     Message("versions-failed", ("custom-nodes-manager.js", '{ kind: "error", title: "Versions not loaded"'), "Install of a registry nodepack, and its versions cannot be read",
             ROW_BUTTON % "button[mode=\"install\"]", "error", "Versions not loaded", ("could not be read from ComfyRegistry", "Pack X", "HTTP 500"),
             answers={**node_list(row_pack(version="1.0.0", cnr_latest="1.0.0")), "/customnode/versions/pack-x": {"status": 500}}),
+    Message("install-changes-packages", ("custom-nodes-manager.js", "question)"),
+            "Install of a row with the Dependency setting at Ask before changes, and the install changes installed pip packages",
+            ROW_BUTTON % "button[mode=\"install\"]", "warning", "Change installed packages?",
+            ("Installing 'Pack X' changes Python packages that are already installed.", "numpy", "2.5.4 → 1.26.4",
+             "Other nodepacks that use these packages can stop working."), confirm="Install",
+            answers={**node_list(row_pack()), "/manager/policy/dependency": {"text": "ask"}, "/customnode/dependency_changes": {"json": {"changes": [
+                {"name": "numpy", "installed": "2.5.4", "version": "1.26.4", "downgrade": True}], "not_checked": []}}}),
     Message("install-refused", ("custom-nodes-manager.js", '{ kind: failure.kind, title: notDoneTitle(mode, 1)'), "Install of a row, and the server refuses the task",
             ROW_BUTTON % "button[mode=\"install\"]", "error", "Nodepack not installed", ("Pack X", "the clone failed"),
             answers={**node_list(row_pack()), "/manager/queue/install": {"status": 400, "text": "the clone failed", **PLAIN_TEXT}}),

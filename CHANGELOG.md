@@ -2,6 +2,124 @@
 
 ## Unreleased
 
+### An install can ask before it changes installed pip packages
+
+The settings of the Manager menu have a new one, **Dependency**. With **Ask
+before changes**, **Install** and **Switch Ver** of the Custom Nodes Manager
+first check the nodepacks with the route below, one at a time, and the status
+line says which one is checked. When the install would move installed Python
+packages to another version, the page asks **Change installed packages?** and
+lists them with the installed version and the version the install brings, the
+downgrades apart from the upgrades. The question is a warning for either: an
+upgrade can stop another nodepack from working as a downgrade can. **Cancel**
+queues nothing and leaves the list as it was, and **Install** goes on. An
+install that changes no installed package goes on without a question.
+
+A line of the requirements that could not be checked is asked about as well:
+the question lists it under **Lines not checked**, or for several nodepacks
+under the name of its nodepack, with the reason, after the
+changes of the other lines. When no package is known to change, the page says
+**Dependencies not checked** with those lines, and **Install anyway** goes on.
+
+When a check could not be made, the page says **Dependencies not checked**
+with the reason, and **Install anyway** goes on without the check. A request
+that the install refuses as well, with status 400, 403 or 404, is left to the
+install, which reports it. Every other answer that is not a list of changes
+or has no list of the lines that were not checked is a check that was not
+made, an error of the server among them.
+
+A check takes time, and another install can start in it. After the check and
+its question the page looks at the queue again. When tasks are in progress by
+then, it says so as it does for a click at that moment, and queues nothing.
+
+The default is **Do not check**, with which nothing is checked or asked. The
+setting is `dependency_policy` in `config.ini`, `none` or `ask`, read and
+stored through the new routes `GET` and `POST /manager/policy/dependency`. An
+update, a reinstall, a fix, an enable, **Install via Git URL**, **Install PIP
+packages**, the restore of a snapshot and `cm-cli` are not checked.
+
+### A route lists the installed pip packages that an install would change
+
+The new route `/customnode/dependency_changes` takes the body of
+`/manager/queue/install`, and installs nothing. It answers with the pip
+packages that are installed and would get another version, each with its name,
+the installed version, the version the install would bring and whether that
+version is lower. A package that the install would only add is not listed.
+The answer also has the lines that were not checked, each with its text and
+the reason.
+
+The Manager reads the `requirements.txt` of the version that would be
+installed from a copy in a temporary folder: the archive of a registry
+version, or a clone of the repository of a `nightly` or `unknown` nodepack.
+The clone has the last commit and the submodules, so that the check reads the
+files that the install would have. It asks pip or uv what each line that the
+install would run would install, with one dry run for a line, as the install
+runs one line at a time. A line that `pip_overrides` replaces is replaced, and
+a line that the install skips for `pip_blacklist` or the downgrade blacklist
+is left out.
+
+Only the lines that the install would run are asked. An install of a version
+that is in `custom_nodes`, enabled or disabled, runs no pip command, and the
+answer has no change. An install that puts its pip commands off to the next
+start of ComfyUI (on Windows, with `always_lazy_install`, and a switch from
+another registry version) leaves out the line of a package that is installed,
+unless the line asks for a newer version: the changes of the answer are those
+of that start. An install also leaves out a line that an install of this
+session has run, whether it runs its lines or puts them off; the start that
+carries out a switch reads the requirements itself. A request with
+`skip_post_install` runs no pip command either.
+
+The check asks pip and uv to build no package. They read what a package states of itself:
+a wheel, and with uv also a source that a line names by its address and that
+states what it needs. A line whose packages they do not tell that way is not
+checked. It is in `not_checked` of the answer, and the other lines are checked
+all the same. Such a line is one that cannot be installed from wheels alone,
+one that the installer cannot resolve, with the error that it printed, and an
+editable. uv has an option that keeps it from every build but that of an
+editable, and is asked for every other line. pip has one for the packages of
+its indexes alone, so with pip a line is checked when it names a package with
+its versions, and not when it names a path, an address or an index. With pip
+one build is left, which pip has no option against: a dependency that a wheel
+of an index names by its address and not through an index.
+
+The installer gets nothing of the nodepack but the line. It runs in an empty
+folder of its own, where the install runs in the folder of the nodepack. So a
+line that names a file or a folder of the nodepack is not checked. With uv no
+line of a nodepack that has settings for uv is checked, which are a `uv.toml`
+or `[tool.uv]` in its `pyproject.toml`: only the install would read them. uv
+reads the settings of the folders above the nodepack as it does for the
+install. uv that no Python of the environment runs looks for the environment
+from the folder that it runs in, unless an environment is activated. Without
+one no line is checked, because the check does not run in the folder of the
+install.
+
+The installer is asked for wheels alone and answers with the newest versions
+that it can install that way. Where a release, or a package that it needs, has
+no wheel and an older release can be installed from wheels alone, the check
+answers for the older release, while the install builds the newer one. The
+answer can so miss a change of the install or name one that the install does
+not make, and the line is not in `not_checked`: the check does not see a
+release that has no wheel.
+
+The check has no time limit. A line that names an address that does not
+answer keeps the check waiting, as it keeps the install.
+
+A request that `/manager/queue/install` refuses is refused with the same
+status and text. A request that it accepts and whose check cannot be made is
+answered with status 422 and the reason: a download or a clone that fails, a
+nodepack or a version that is not found, a `requirements.txt` that is a link
+to a file outside the repository. A flagged version is answered with
+status 400 and the text its install fails with. Any other error of the check,
+such as a temporary folder that cannot be removed, is an error of the server,
+status 500.
+
+Each line is checked against the packages that are installed now, and for a
+package that two lines would install the answer has the version of the later
+line. The install runs a line after the lines before it have changed the
+packages, and repairs some packages afterwards, so its result can differ. What
+the `install.py` of a nodepack installs is not in the answer. For a file or a
+URL, uv gives no version, and the version in the answer is `null`.
+
 ### A snapshot is removed and restored by the name of its file in the snapshot folder
 
 A request that removes or restores a snapshot gives its name. The name is taken
