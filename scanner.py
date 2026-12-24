@@ -11,6 +11,7 @@ import concurrent.futures
 import requests
 import warnings
 import argparse
+import pathspec
 
 builtin_nodes = set()
 
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Set, Dict, Optional
 
 # Scanner version for cache invalidation
-SCANNER_VERSION = "2.0.13"  # Add fallback for dynamic v3 node_id
+SCANNER_VERSION = "2.0.14"  # Leave out tests/, test/ and what .comfyignore names
 
 # Cache for extract_nodes and extract_nodes_enhanced results
 _extract_nodes_cache: Dict[str, Set[str]] = {}
@@ -329,6 +330,37 @@ def extract_nodes(code_text):
         _extract_nodes_cache[cache_key] = set()
         return set()
 
+def _left_out_of(repo_path):
+    """
+    Tells for a .py file of a nodepack whether its registrations are not nodes of the nodepack (see #3256):
+    the file is under tests/ or test/, or the .comfyignore of the nodepack names it.
+
+    The lines of a .comfyignore are .gitignore patterns, and a line may be indented. A line that is not a
+    pattern, such as a lone `!` or `[z-a]`, is skipped as git skips it.
+    """
+    try:
+        with open(os.path.join(repo_path, '.comfyignore'), encoding='utf-8', errors='ignore') as f:
+            lines = [line.lstrip().rstrip('\n') for line in f]
+    except OSError:
+        lines = []
+
+    patterns = []
+    for line in lines:
+        try:
+            pathspec.GitIgnoreSpec.from_lines([line])
+        except (ValueError, re.error):
+            continue
+        patterns.append(line)
+    ignored = pathspec.GitIgnoreSpec.from_lines(patterns)
+
+    def left_out(rel_path: Path) -> bool:
+        if 'tests' in rel_path.parts[:-1] or 'test' in rel_path.parts[:-1]:
+            return True
+        return ignored.match_file(rel_path.as_posix())
+
+    return left_out
+
+
 def extract_nodes_from_repo(repo_path: Path, verbose: bool = False, force_rescan: bool = False) -> tuple:
     """
     Extract all nodes and metadata from a repository with per-repo caching.
@@ -361,19 +393,16 @@ def extract_nodes_from_repo(repo_path: Path, verbose: bool = False, force_rescan
     all_metadata = {}
     py_files = list(repo_path.rglob("*.py"))
 
-    # Filter out __pycache__, .git, and other hidden directories
-    # Dev-only directories never ship as nodes: ComfyUI only loads what the
-    # pack's __init__ imports, so registrations found under tests/, test/
-    # or tools/ are probes and fixtures, not real nodes (see #3256).
-    dev_only_dirs = {'tests', 'test', 'tools'}
+    # Filter out __pycache__, .git, other hidden directories, and what the nodepack does not ship
+    left_out = _left_out_of(repo_path)
     filtered_files = []
     for f in py_files:
         try:
             rel_path = f.relative_to(repo_path)
-            # Skip __pycache__, .git, dev-only dirs, and any directory starting with .
+            # Skip __pycache__, .git, and any directory starting with .
             if ('__pycache__' not in str(rel_path)
                     and not any(part.startswith('.') for part in rel_path.parts)
-                    and not any(part in dev_only_dirs for part in rel_path.parts[:-1])):
+                    and not left_out(rel_path)):
                 filtered_files.append(f)
         except:
             continue
@@ -1131,19 +1160,17 @@ def scan_in_file(filename, is_builtin=False):
 
 def get_py_file_paths(dirname):
     file_paths = []
-
-    # Dev-only directories never ship as nodes (see extract_nodes_from_repo).
-    dev_only_dirs = {'tests', 'test', 'tools'}
+    left_out = _left_out_of(dirname)
 
     for root, dirs, files in os.walk(dirname):
         if ".git" in root or "__pycache__" in root:
             continue
 
-        dirs[:] = [d for d in dirs if d not in dev_only_dirs]
         for file in files:
             if file.endswith(".py"):
                 file_path = os.path.join(root, file)
-                file_paths.append(file_path)
+                if not left_out(Path(os.path.relpath(file_path, dirname))):
+                    file_paths.append(file_path)
     
     return file_paths
 
