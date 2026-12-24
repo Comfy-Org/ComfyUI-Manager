@@ -63808,6 +63808,17 @@
             "description": "TRIMESH topology inspection, optional exact cleanup on a copy, JSON evidence reports and an explicit ready/needs_review/failed gate. Uses Mesh Repair MCP's Python engine without a server or GPU. Geometry cleanup belongs before UV wrapping and texturing."
         },
         {
+            "author": "mskiller",
+            "title": "Ziggart Nodes",
+            "id": "ziggart-nodes",
+            "reference": "https://github.com/mskiller/Ziggart-Nodes",
+            "files": [
+                "https://github.com/mskiller/Ziggart-Nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "78 custom nodes for ComfyUI: Local GGUF, Zero-Install Portable Magnitude SSD-Tiered MoE & OpenAI-Compatible VLMs (27 Krea2 templates, streaming Review & Free Chat Gate, Batch Folder Captioner), high-speed 700MB+ YAML/TXT Wildcards & Krea2 Prompt Director, Self-Healing Detailer, BEN/BEN2/BEN3 Background Removal, WeVisOne-VL Detector, Direct3D-V3 & 3D VRM Avatar/Mocap Studio, and Unlimited-SVG Vectorization."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
