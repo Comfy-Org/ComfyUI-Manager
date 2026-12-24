@@ -373,6 +373,8 @@ class Message:
 SNAPSHOT = "2026-12-10_00-00-00_snapshot"
 NEW_PACK = {"id": "comfyui-new", "title": "New Pack", "state": "not-installed", "author": "someone", "description": "",
             "files": ["https://example.test/new"], "version": "1.0.0", "cnr_latest": "1.0.0"}
+CHANNEL_PACK = {"id": "comfyui-channel", "title": "Channel Pack", "state": "not-installed", "author": "someone", "description": "",
+                "files": ["https://example.test/channel"], "version": "unknown"}
 OFF_PACK = {"comfyui-off": {"title": "Off Pack", "state": "disabled", "files": ["https://example.test/off"]}}
 MODEL = {"id": "model-x", "name": "Model X", "type": "checkpoint", "base": "SD1.5", "save_path": "default",
          "description": "", "reference": "https://example.test/model-x", "filename": "model-x.safetensors",
@@ -528,6 +530,11 @@ MESSAGES = [
             ("'Off Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload"),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All, when the queue ends",
             update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
+    Message("setting-not-saved", ("comfyui-manager.js", '{ kind: "error", title: "Setting not saved"'),
+            "a choice of the Dependency setting that the server does not save",
+            lambda page: page.locator("#cm-manager-dialog .setting-item", has_text="Dependency").locator("select").select_option("ask"),
+            "error", "Setting not saved", ("Invalid request",),
+            answers={"/v2/manager/policy/dependency": {"status": 400, "json": "Invalid request", **PLAIN_TEXT}}),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages, refused by its own setting",
             lambda page: install_pip(page, "verify-package"), "warning", "Install PIP packages is turned off",
             ("It needs both of these:", "allow_pip_install = true", "network_mode = personal_cloud", "Both values are read once at ComfyUI startup"),
@@ -573,6 +580,13 @@ MESSAGES = [
     Message("versions-failed", ("custom-nodes-manager.js", '{ kind: "error", title: "Versions not loaded"'), "Install of a registry row, its versions cannot be read",
             click_in_custom_nodes_manager(".cn-manager-grid button[mode='install']", NEW_PACK), "error", "Versions not loaded",
             ("could not be read from ComfyRegistry", "New Pack", "HTTP 500"), answers={"/v2/customnode/versions/comfyui-new": {"status": 500}}),
+    Message("install-changes-packages", ("custom-nodes-manager.js", "question)"),
+            "Install of a row with the Dependency setting at Ask before changes; the install changes installed pip packages",
+            click_in_custom_nodes_manager(".cn-manager-grid button[mode='install']", CHANNEL_PACK), "warning", "Change installed packages?",
+            ("Installing 'Channel Pack' changes Python packages that are already installed.", "numpy", "2.5.4 → 1.26.4",
+             "Other nodepacks that use these packages can stop working."), confirm="Install",
+            answers={"/v2/manager/policy/dependency": {"json": "ask"}, "/v2/customnode/dependency_changes": {"json": {"changes": [
+                {"name": "numpy", "installed": "2.5.4", "version": "1.26.4", "downgrade": True}], "not_checked": []}}}),
     Message("not-listed", ("custom-nodes-manager.js", "{ kind: \"error\", title: notDoneTitle(mode, 1)"), "none: the buttons of a row and of a "
             "selection act only on rows that are listed, and a new filter clears the selection", None, "error", "Nodepack not installed"),
     Message("submit-failed", ("custom-nodes-manager.js", '{ kind: "error", title: "Request to the queue failed"'),

@@ -27,11 +27,14 @@ SETTING_VALUES = {
     'network_mode': ('public', 'private', 'offline', 'personal_cloud'),
     'db_mode': ('cache', 'channel', 'local', 'remote'),
     'update_policy': ('stable-comfyui', 'nightly-comfyui', 'stable', 'nightly'),
+    'dependency_policy': ('none', 'ask'),
 }
 
 
 def with_valid_values(settings):
     for key, values in SETTING_VALUES.items():
+        if key not in settings:
+            continue
         default = values[0]
         if settings[key] not in values:
             logging.warning(f"[ComfyUI-Manager] {key} = {settings[key]!r} in config.ini is not valid; '{default}' is used.")

@@ -201,6 +201,7 @@ local_db_extension_node_mappings = os.path.join(manager_util.comfyui_manager_pat
 
 
 ALLOWED_UPDATE_POLICIES = ('stable', 'stable-comfyui', 'nightly', 'nightly-comfyui')
+ALLOWED_DEPENDENCY_POLICIES = ('none', 'ask')
 ALLOWED_DB_MODES = ('cache', 'channel', 'local', 'remote')
 
 
@@ -208,6 +209,11 @@ def set_update_policy(mode):
     if mode not in ALLOWED_UPDATE_POLICIES:
         raise ValueError(f"Invalid update_policy {mode!r}; must be one of {ALLOWED_UPDATE_POLICIES}")
     core.get_config()['update_policy'] = mode
+
+def set_dependency_policy(mode):
+    if mode not in ALLOWED_DEPENDENCY_POLICIES:
+        raise ValueError(f"Invalid dependency_policy {mode!r}; must be one of {ALLOWED_DEPENDENCY_POLICIES}")
+    core.get_config()['dependency_policy'] = mode
 
 def set_db_mode(mode):
     if mode not in ALLOWED_DB_MODES:
@@ -458,6 +464,15 @@ def replaces_cnr_with_nightly(node_id):
     return unified.is_enabled(node_id, 'cnr') and unified.resolve_unspecified_version(node_id, guess_mode='inactive') == 'nightly'
 
 
+def is_install_allowed(version_spec):
+    # Check the resolved target, including requests with misleading metadata.
+    level = 'middle+' if version_spec in ('nightly', 'unknown') else 'middle'
+    if not is_allowed_security_level(level):
+        logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
+        return False
+    return True
+
+
 async def task_worker():
     global task_queue
     global tasks_in_progress
@@ -474,10 +489,7 @@ async def task_worker():
                 return f"Cannot resolve install target: '{node_spec_str}'"
 
             node_name, version_spec, is_specified = node_spec
-            # Check the resolved target, including requests with misleading metadata.
-            level = 'middle+' if version_spec in ('nightly', 'unknown') else 'middle'
-            if not is_allowed_security_level(level):
-                logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
+            if not is_install_allowed(version_spec):
                 return 'Installation blocked by security policy'
             if operation == 'reinstall':
                 res = await core.unified_manager.reinstall_by_id(node_name, version_spec, channel, mode, repo_url=nightly_url)
@@ -1555,23 +1567,36 @@ async def _queue_node_install(json_data, operation):
         logging.error(SECURITY_MESSAGE_MIDDLE)
         return Refusal('security_level')
 
+    cnr_id = json_data.get('id')
+    skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
+
+    if skip_post_install and json_data['version'] != 'unknown' and json_data.get('selected_version') != 'unknown':
+        if cnr_id in core.unified_manager.nightly_inactive_nodes or cnr_id in core.unified_manager.cnr_inactive_nodes:
+            enable_item = json_data.get('ui_id'), cnr_id
+            temp_queue_batch.append(("enable", enable_item))
+            return web.Response(status=200)
+
+    node_spec_str, nightly_url, refusal = await _install_target(json_data, skip_post_install)
+    if refusal is not None:
+        return refusal
+
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
+    temp_queue_batch.append((operation, install_item))
+
+    return web.Response(status=200)
+
+
+async def _install_target(json_data, skip_post_install):
     # CNR versions are checked for flagged status by the install worker.
     risky_level = None
     cnr_id = json_data.get('id')
-    skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
     git_url = None
     nightly_url = None
 
     selected_version = json_data.get('selected_version')
     if json_data['version'] != 'unknown' and selected_version != 'unknown':
-        if skip_post_install:
-            if cnr_id in core.unified_manager.nightly_inactive_nodes or cnr_id in core.unified_manager.cnr_inactive_nodes:
-                enable_item = json_data.get('ui_id'), cnr_id
-                temp_queue_batch.append(("enable", enable_item))
-                return web.Response(status=200)
-
-        elif selected_version is None:
+        if selected_version is None and not skip_post_install:
             selected_version = 'latest'
 
         if selected_version != 'nightly':
@@ -1584,11 +1609,11 @@ async def _queue_node_install(json_data, operation):
                 git_url = [nightly_url]
             except (LookupError, core.InvalidChannel):
                 logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
-                return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
+                return None, None, web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
 
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
-        return web.Response(status=400, text="Invalid installation request")
+        return None, None, web.Response(status=400, text="Invalid installation request")
 
     else:
         # unknown
@@ -1601,26 +1626,62 @@ async def _queue_node_install(json_data, operation):
         if git_url is not None:
             risky_level = await get_risky_level(git_url, json_data.get('pip', []))
         else:
-            return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
+            return None, None, web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
 
     if risky_level != 'low' and not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return Refusal('security_level')
+        return None, None, Refusal('security_level')
 
     # Unknown Git installs also require the dedicated flag; preserve the 404 response.
     if risky_level == 'high+':
         if not _dedicated_install_allowed('allow_git_url_install'):
             logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(
                 listen=args.listen, network_mode=core.get_config()['network_mode']))
-            return Refusal('allow_git_url_install', 404)
+            return None, None, Refusal('allow_git_url_install', 404)
     elif not is_allowed_security_level(risky_level):
         logging.error(SECURITY_MESSAGE_GENERAL)
-        return Refusal('security_level', 404)
+        return None, None, Refusal('security_level', 404)
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
-    temp_queue_batch.append((operation, install_item))
+    return node_spec_str, nightly_url, None
 
-    return web.Response(status=200)
+
+@routes.post("/v2/customnode/dependency_changes")
+async def dependency_changes(request):
+    rejection = manager_security.reject_non_json_post(request)
+    if rejection is not None:
+        return rejection
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE)
+        return Refusal('security_level')
+
+    json_data = await request.json()
+
+    skip_post_install = json_data.get('skip_post_install')
+    node_spec_str, nightly_url, refusal = await _install_target(json_data, skip_post_install)
+    if refusal is not None:
+        return refusal
+
+    node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
+    if node_spec is None:
+        return web.Response(status=422, text=f"Cannot resolve install target: '{node_spec_str}'")
+
+    node_name, version_spec, _ = node_spec
+    if not is_install_allowed(version_spec):
+        return Refusal('security_level')
+
+    if skip_post_install:
+        # such an install runs no pip command
+        return web.json_response({'changes': [], 'not_checked': []})
+
+    try:
+        res = await core.unified_manager.dependency_changes(node_name, version_spec, json_data['channel'], json_data['mode'], repo_url=nightly_url)
+    except manager_security.FlaggedInstallNotAllowed as e:
+        return web.Response(status=400, text=str(e))
+    if not res.result:
+        return web.Response(status=422, text=res.msg)
+
+    return web.json_response({'changes': res.items, 'not_checked': res.not_checked})
 
 
 task_worker_thread:threading.Thread = None
@@ -1928,6 +1989,31 @@ async def set_update_policy_api(request):
     try:
         data = await request.json()
         set_update_policy(data['value'])
+        core.write_config()
+        return web.Response(status=200)
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return web.Response(status=400, text='Invalid request')
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
+
+
+@routes.get("/v2/manager/policy/dependency")
+async def dependency_policy(request):
+    return web.Response(text=core.get_config()['dependency_policy'], status=200)
+
+
+@routes.post("/v2/manager/policy/dependency")
+async def set_dependency_policy_api(request):
+    rejection = manager_security.reject_non_json_post(request)
+    if rejection is not None:
+        return rejection
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE)
+        return web.Response(status=403)
+    try:
+        data = await request.json()
+        set_dependency_policy(data['value'])
         core.write_config()
         return web.Response(status=200)
     except (json.JSONDecodeError, KeyError, TypeError):

@@ -23,7 +23,7 @@ SCRIPTS = {
                 await during[path]?.();
                 const answer = server[path];
                 if(answer === undefined) return {status: 404, statusText: 'Not Found'};
-                return {status: 200, json: async () => structuredClone(answer)};
+                return {status: 200, json: async () => structuredClone(answer), text: async () => answer};
             }
         }
         export const api = new Api();
@@ -89,6 +89,7 @@ def page(browser):
             '/v2/customnode/getmappings': {},
             '/v2/manager/queue/batch': {failed: []},
             '/v2/manager/queue/reset': '',
+            '/v2/manager/policy/dependency': 'none',
         };
         const {app} = await import('/scripts/app.js');
         const {setManagerInstance} = await import(new URL('common.js', module).href);

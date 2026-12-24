@@ -22,6 +22,9 @@ UPDATE_POLICY = ("set_update_policy_api", "update_policy", ["stable", "stable-co
 SETTINGS = [DB_MODE, UPDATE_POLICY]
 HANDLERS = {"set_db_mode_api", "set_update_policy_api"}
 SETTERS = {"set_db_mode", "set_update_policy"}
+DEPENDENCY_POLICY = ("set_dependency_policy_api", "dependency_policy")
+OF_THE_LEGACY_PAGE = {"set_dependency_policy_api", "set_dependency_policy", "dependency_policy"}
+LEGACY = pytest.mark.parametrize("post", ["legacy"], indirect=True)
 BEFORE = "the value before the request"
 
 
@@ -41,11 +44,11 @@ def post(request):
         config, written = {key: BEFORE}, []
         core = SimpleNamespace(get_config=lambda: config, write_config=lambda: written.append(dict(config)))
         namespace = {"web": web, "logging": logging, "json": json, "core": core, "SECURITY_MESSAGE_MIDDLE": "",
-                     "routes": SimpleNamespace(post=lambda path: lambda function: function)}
+                     "routes": SimpleNamespace(post=lambda path: lambda function: function, get=lambda path: lambda function: function)}
         if request.param == "legacy":
             namespace["is_allowed_security_level"] = lambda level: allowed
             namespace["manager_security"] = SimpleNamespace(reject_non_json_post=lambda request: None)
-            take(PACKAGE / "legacy/manager_server.py", HANDLERS | SETTERS, namespace)
+            take(PACKAGE / "legacy/manager_server.py", HANDLERS | SETTERS | OF_THE_LEGACY_PAGE, namespace)
         else:
             setters = take(PACKAGE / "glob/utils/environment_utils.py", SETTERS, {"core": core})
             namespace["environment_utils"] = SimpleNamespace(**{name: setters[name] for name in SETTERS})
@@ -81,6 +84,34 @@ def test_request_without_a_value_is_refused(post, handler, key, values, body):
 @pytest.mark.parametrize("handler, key, values", SETTINGS)
 def test_request_is_refused_by_the_security_level(post, handler, key, values):
     assert post(handler, key, json.dumps({"value": values[0]}), allowed=False) == (403, BEFORE, 0)
+
+
+@LEGACY
+@pytest.mark.parametrize("value", ["none", "ask"])
+def test_known_dependency_policy_is_stored(post, value):
+    assert post(*DEPENDENCY_POLICY, json.dumps({"value": value})) == (200, value, 1)
+
+
+@LEGACY
+@pytest.mark.parametrize("body", ['{"value": "no-such-value"}', '{"value": ""}', '{"value": "ASK"}', '{"value": 7}', '{"value": null}',
+                                  '{"value": ["ask"]}', "{}", "not json", "[]", '"ask"', "7", "null"])
+def test_unknown_dependency_policy_or_a_request_without_one_is_refused(post, body):
+    assert post(*DEPENDENCY_POLICY, body) == (400, BEFORE, 0)
+
+
+@LEGACY
+def test_dependency_policy_request_is_refused_by_the_security_level(post):
+    assert post(*DEPENDENCY_POLICY, '{"value": "ask"}', allowed=False) == (403, BEFORE, 0)
+
+
+def test_the_dependency_policy_is_answered_as_text():
+    namespace = take(PACKAGE / "legacy/manager_server.py", {"dependency_policy"}, {
+        "web": web, "core": SimpleNamespace(get_config=lambda: {"dependency_policy": "ask"}),
+        "routes": SimpleNamespace(get=lambda path: lambda function: function)})
+
+    response = asyncio.run(namespace["dependency_policy"](SimpleNamespace()))
+
+    assert (response.status, response.content_type, response.text) == (200, "text/plain", "ask")
 
 
 def test_enums_hold_the_values_the_servers_use():

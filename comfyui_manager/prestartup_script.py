@@ -601,24 +601,7 @@ def is_installed(name, reinstall=False):
             print(f"[ComfyUI-Manager] skip black listed pip installation: '{name}'")
         return True
 
-    pkg_name, extras, clauses = manager_util.parse_pip_spec(name)
-    if extras:
-        return False  # extras to add: let pip decide
-
-    if clauses and clauses[0][0] == '@':
-        return not reinstall and manager_util.installed_from(clauses[0][1], pkg_name) is not None
-
-    if pkg_name is None:
-        return False  # a path or an option: let pip decide
-
-    pkg = manager_util.get_installed_packages().get(pkg_name)
-    if pkg is None:
-        return False  # update if not installed
-
-    if manager_util.requires_newer_version(clauses, pkg):
-        return False
-
-    return True       # prevent downgrade
+    return manager_util.is_requirement_installed(name, reinstall)
 
 
 if os.path.exists(restore_snapshot_path):

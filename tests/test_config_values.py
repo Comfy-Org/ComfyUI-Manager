@@ -127,3 +127,55 @@ def test_without_a_config_ini_the_defaults_are_used_and_nothing_is_said(read):
     assert {name: settings[name] for name in VALUES} == DEFAULTS
     assert printed == ""
     assert file is None
+
+
+LEGACY = pytest.mark.parametrize("read", ["legacy"], indirect=True)
+GLOB = pytest.mark.parametrize("read", ["glob"], indirect=True)
+
+
+@LEGACY
+@pytest.mark.parametrize("value", ["none", "ask"])
+@pytest.mark.parametrize("written", [str.lower, str.upper], ids=["lower case", "upper case"])
+def test_the_dependency_policy_of_the_legacy_page_is_read_and_nothing_is_said(read, value, written):
+    settings, printed, _ = read(section({"dependency_policy": written(value)}))
+
+    assert settings["dependency_policy"] == value
+    assert printed == ""
+
+
+@LEGACY
+@pytest.mark.parametrize("text", [section({"file_logging": "True"}), None, "security_level = strong\n"],
+                         ids=["a config.ini without it", "no config.ini", "a config.ini that cannot be read"])
+def test_without_a_dependency_policy_the_legacy_page_does_not_check(read, text):
+    settings, _, _ = read(text)
+
+    assert settings["dependency_policy"] == "none"
+
+
+@LEGACY
+def test_a_dependency_policy_that_is_not_one_gives_none_and_changes_no_other_setting(read):
+    text = section({**NON_DEFAULT, "dependency_policy": "bogus"})
+
+    settings, printed, file = read(text)
+
+    assert {name: settings[name] for name in (*VALUES, "dependency_policy")} == {**NON_DEFAULT, "dependency_policy": "none"}
+    assert "dependency_policy = 'bogus' in config.ini is not valid; 'none' is used." in printed
+    assert file == text.encode("utf-8")
+
+
+@LEGACY
+def test_the_legacy_server_writes_the_dependency_policy_beside_the_other_settings(read):
+    _, _, file = read(section({"security_level": "strong"}), changes=[("dependency_policy", "ask")])
+
+    assert b"dependency_policy = ask\n" in file
+    assert b"security_level = strong\n" in file
+
+
+@GLOB
+@pytest.mark.parametrize("value", ["ask", "bogus"])
+def test_the_glob_server_keeps_the_dependency_policy_of_the_legacy_page_when_it_saves_a_setting_and_says_nothing_of_it(read, value):
+    _, printed, file = read(section({"dependency_policy": value, "security_level": "strong"}), changes=[("db_mode", "local")])
+
+    assert f"dependency_policy = {value}\n".encode() in file
+    assert b"db_mode = local\n" in file
+    assert printed == ""

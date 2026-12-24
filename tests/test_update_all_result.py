@@ -28,6 +28,7 @@ ANSWERS = {
     "/v2/manager/db_mode": "cache",
     "/v2/manager/channel_url_list": {"list": ["default::https://example.invalid/channel"], "selected": "default"},
     "/v2/manager/policy/update": "stable-comfyui",
+    "/v2/manager/policy/dependency": "none",
     "/v2/manager/notice": "",
     BOOT: FIRST_START,
     BATCH: {"failed": []},
@@ -149,7 +150,7 @@ def page(browser):
     page.close()
 
 
-def open_menu(page, electron=False):
+def open_menu(page, electron=False, answers=ANSWERS):
     page.evaluate("""async ({module, answers, electron}) => {
         if(electron) {
             window.restarts = 0;
@@ -159,7 +160,7 @@ def open_menu(page, electron=False):
         window.answers = answers;
         await import(module);
         window.extension.commands.find((command) => command.id == 'Comfy.Manager.Menu.ToggleVisibility').function();
-    }""", {"module": EXTENSION + "comfyui-manager.js", "answers": ANSWERS, "electron": electron})
+    }""", {"module": EXTENSION + "comfyui-manager.js", "answers": answers, "electron": electron})
 
 
 def sent_batch(page):

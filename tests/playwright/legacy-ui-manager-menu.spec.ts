@@ -110,6 +110,7 @@ test.describe('Manager Menu Dialog', () => {
     { name: 'DB mode', route: '/v2/manager/db_mode', options: /Cache|Local|Channel/, values: ['local', 'remote'] },
     { name: 'Update Policy', route: '/v2/manager/policy/update', options: /Stable|Nightly/, values: ['nightly-comfyui', 'stable-comfyui'] },
     { name: 'Share', route: '/v2/manager/share_option', options: /YouML|Matrix/, values: ['youml', 'matrix'] },
+    { name: 'Dependency', route: '/v2/manager/policy/dependency', options: /Do not check/, values: ['ask', 'none'] },
   ]) {
     test(`${setting.name}: a choice made while the setting is still loading is kept`, async ({ page }) => {
       // The dialog asks the server for the setting when it is first opened.

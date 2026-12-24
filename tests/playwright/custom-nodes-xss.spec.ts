@@ -438,8 +438,10 @@ test.describe('install status sink', () => {
       await openManagerMenu(page);
       await openCustomNodesManager(page);
       await page.locator(`${GRID} .cn-btn-install`).first().click();
-      await expectInert(page, '.cn-manager-status', visible, 'img', 'install title');
+      // the install asks the server for the Dependency setting before it writes its status
       const status = page.locator('.cn-manager-status');
+      await expect(status).toContainText('Install ');
+      await expectInert(page, '.cn-manager-status', visible, 'img', 'install title');
       await expect(status).toContainText(visible);
     });
   }

@@ -239,7 +239,7 @@ const REFUSED_BY = {
 	allow_pip_install: flagRefusal("Install PIP packages", "allow_pip_install"),
 };
 
-async function failureOf(res) {
+export async function failureOf(res) {
 	const type = res.headers.get('Content-Type') || '';
 	if(res.status == 403 && type.startsWith('application/json')) {
 		const refusal = (await res.json().catch(() => null))?.reason;
