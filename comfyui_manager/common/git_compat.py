@@ -9,6 +9,7 @@ Exports:
     GitCommandError     — exception class for git command failures
     open_repo(path)     — returns a repo wrapper object
     clone_repo(url, dest, progress=None) — clone a repository
+    clone_last_commit(url, dest) — clone the last commit of a repository, with its submodules
     get_comfyui_tag(repo_path) — get describe --tags output
     setup_git_environment(git_exe) — configure git executable path
     remove_stale_temp_packs(paths) — remove the temporary packs that fetches left in the clones
@@ -1201,7 +1202,7 @@ class _Pygit2Repo(GitRepo):
                 if name not in checked_out:
                     # the url that `init` resolved: the one of `.gitmodules` may be relative
                     _pygit2.clone_repository(repo.config[f'submodule.{name}.url'], os.path.join(repo.workdir, submodule.path),
-                                             proxy=_HTTP_PROXY, callbacks=_remote_callbacks(self._credentials))
+                                             proxy=_HTTP_PROXY, callbacks=_remote_callbacks(self._credentials)).free()
                 else:
                     cloned = submodule.open()
                     if submodule.head_id not in cloned:
@@ -1210,7 +1211,12 @@ class _Pygit2Repo(GitRepo):
             repo.submodules.update([name], callbacks=_remote_callbacks(self._credentials))
 
         for name in names:
-            self._update_submodules(repo.submodules[name].open(), init)
+            # a repository that is not freed keeps its pack files open, and on Windows their folder cannot be removed
+            opened = repo.submodules[name].open()
+            try:
+                self._update_submodules(opened, init)
+            finally:
+                opened.free()
 
     def submodule_update(self, init=True):
         try:
@@ -1305,6 +1311,27 @@ def clone_repo(url, dest, progress=None, credentials=None):
         repo = _GitPythonRepo(r.working_dir)
         repo._repo.git.update_environment(**environment)
         return repo
+
+
+def clone_last_commit(url, dest):
+    """Clone *url* into *dest* at depth 1, with its submodules: the files that an install would have, to read them.
+
+    git fetches the pinned commit of a submodule alone; pygit2 fetches its history. A clone that fails raises
+    GitCommandError.
+    """
+    if USE_PYGIT2:
+        try:
+            # freed, as the repositories of the submodules are: its pack file would stay open
+            _pygit2.clone_repository(_to_https_url(url), dest, depth=1, proxy=_HTTP_PROXY, callbacks=_remote_callbacks()).free()
+        except _pygit2.GitError as e:
+            raise GitCommandError(str(e)) from e
+        repo = _Pygit2Repo(dest)
+        try:
+            repo.submodule_update()
+        finally:
+            repo.close()
+    else:
+        _git.Repo.clone_from(url, dest, depth=1, recurse_submodules=True, shallow_submodules=True).close()
 
 
 def setup_git_environment(git_exe):

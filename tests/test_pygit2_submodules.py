@@ -583,3 +583,57 @@ def test_pull_of_the_git_helper_with_pygit2_updates_a_pack_whose_submodule_is_at
 
     assert (pulled.returncode, head(pack)) == (0, head(origin)), pulled.stdout + pulled.stderr
     assert head(pack / 'library') == library[0]
+
+
+def test_pygit2_clones_the_last_commit_alone_and_the_submodule_at_the_commit_that_it_pins(tmp_path, git_host_behind_a_proxy):
+    library, pinned = repository_with_a_submodule(tmp_path)
+    git_with_local_submodules(tmp_path / 'library', 'commit', '-q', '--allow-empty', '-m', 'a commit that the origin does not pin')
+    clone = tmp_path / 'clone'
+
+    child = run_with_pygit2(tmp_path, f'git_compat.clone_last_commit({git_host_behind_a_proxy.url + "origin"!r}, {str(clone)!r})')
+
+    assert child.returncode == 0, child.stderr
+    commits = subprocess.run(['git', 'rev-list', 'HEAD'], cwd=clone, check=True, capture_output=True, text=True).stdout.split()
+    assert commits == [pinned[1]]
+    assert head(clone / 'library') == library[1]
+
+
+HELD = '''
+import os
+held = {line.split()[-1] for line in open('/proc/self/maps') if '/' in line}
+for fd in os.listdir('/proc/self/fd'):
+    try:
+        held.add(os.readlink('/proc/self/fd/' + fd))
+    except OSError:
+        pass
+print(sorted(os.path.relpath(path, CLONE) for path in held if path.startswith(CLONE)))
+'''
+
+
+@pytest.mark.skipif(not os.path.exists('/proc/self/maps'), reason='the files that a process holds are read from /proc')
+def test_a_clone_of_the_last_commit_with_pygit2_leaves_no_file_of_the_clone_open(tmp_path, git_host_behind_a_proxy):
+    """Windows does not remove a folder with a file that a process holds, and the check removes its clone."""
+    repository_with_a_submodule(tmp_path)
+    origin, outer, clone = tmp_path / 'origin', tmp_path / 'outer', str(tmp_path / 'clone')
+    git_with_local_submodules(origin, 'config', '-f', '.gitmodules', 'submodule.library.url', '../library')
+    git_with_local_submodules(origin, 'commit', '-q', '-a', '-m', 'the library beside it')
+    outer.mkdir()
+    git_with_local_submodules(outer, 'init', '-q')
+    git_with_local_submodules(outer, 'submodule', 'add', '-q', '../origin', 'origin')
+    git_with_local_submodules(outer, 'commit', '-q', '-a', '-m', 'a submodule with a submodule')
+
+    child = run_with_pygit2(tmp_path, f'CLONE = {clone!r}\ngit_compat.clone_last_commit({git_host_behind_a_proxy.url + "outer"!r}, CLONE)\n{HELD}')
+
+    assert child.returncode == 0, child.stderr
+    assert os.path.exists(os.path.join(clone, 'origin', 'library', '.git'))
+    assert child.stdout.strip() == '[]'
+
+
+def test_a_clone_of_the_last_commit_that_fails_with_pygit2_raises_the_error_of_a_git_command(tmp_path, git_host_behind_a_proxy):
+    code = (f'try:\n    git_compat.clone_last_commit({git_host_behind_a_proxy.url + "a-repository-that-is-gone"!r}, {str(tmp_path / "clone")!r})\n'
+            'except git_compat.GitCommandError as error:\n    print("a git command failed:", error)')
+
+    child = run_with_pygit2(tmp_path, code)
+
+    assert child.returncode == 0, child.stderr
+    assert child.stdout.startswith('a git command failed: ')

@@ -10,6 +10,7 @@ import traceback
 
 import aiohttp
 import json
+import locale
 import math
 import threading
 import contextlib
@@ -27,6 +28,7 @@ import time
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
+import toml
 from packaging.markers import Marker
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, Specifier, SpecifierSet
@@ -776,6 +778,28 @@ def pip_block_reason(spec, blacklist, downgrade_blacklist):
     return 'downgrade blacklisted' if blocked else None
 
 
+def is_requirement_installed(requirement, reinstall=False):
+    """Whether what is installed meets a requirement whose install was put off to the start of ComfyUI: the start does not run it.
+
+    A package that is installed is kept, unless the requirement asks for a newer version:
+    the start installs no older version. A direct reference is met by a distribution that
+    was installed from its URL, and by none when `reinstall` is set. A requirement with
+    extras, and a line that names no package (a path, an option), are left to pip.
+    """
+    name, extras, clauses = parse_pip_spec(requirement)
+    if extras:
+        return False
+
+    if clauses and clauses[0][0] == '@':
+        return not reinstall and installed_from(clauses[0][1], name) is not None
+
+    if name is None:
+        return False
+
+    installed = get_installed_packages().get(name)
+    return installed is not None and not requires_newer_version(clauses, installed)
+
+
 def installed_from(url, name=None):
     """The direct_url.json of the distribution that was installed from the URL of a direct reference, or None.
 
@@ -941,25 +965,35 @@ def pip_install_requirement(cmd):
     return None
 
 
+def renew_installed_packages():
+    """The pip packages that are installed now, as {name: version}: what get_installed_packages() returns from now on.
+
+    A listing that fails raises CalledProcessError.
+    """
+    global pip_map
+
+    result = subprocess.check_output(make_pip_cmd(['list']), universal_newlines=True)
+
+    packages = {}
+    for line in result.split('\n'):
+        x = line.strip()
+        if x:
+            y = line.split()
+            if len(y) < 2 or y[0] == 'Package' or y[0].startswith('-'):
+                continue
+
+            packages[normalize_pip_name(y[0])] = y[1]
+    pip_map = packages
+    return packages
+
+
 pip_map = None
 
 
 def get_installed_packages(renew=False):
-    global pip_map
-
     if renew or pip_map is None:
         try:
-            result = subprocess.check_output(make_pip_cmd(['list']), universal_newlines=True)
-
-            pip_map = {}
-            for line in result.split('\n'):
-                x = line.strip()
-                if x:
-                    y = line.split()
-                    if len(y) < 2 or y[0] == 'Package' or y[0].startswith('-'):
-                        continue
-
-                    pip_map[normalize_pip_name(y[0])] = y[1]
+            return renew_installed_packages()
         except subprocess.CalledProcessError:
             logging.error("[ComfyUI-Manager] Failed to retrieve the information of installed pip packages.")
             return {}
@@ -970,6 +1004,137 @@ def get_installed_packages(renew=False):
 def clear_pip_cache():
     global pip_map
     pip_map = None
+
+
+class NotChecked(Exception):
+    """A requirements line whose packages the installer does not tell. Its text is the reason."""
+
+
+def names_a_package_alone(install_args):
+    """Whether the arguments of a requirements line are one requirement that names a package, with its extras, versions and marker.
+
+    Such a line names nothing by a path or an address, and no index.
+    """
+    return len(install_args) == 1 and re.fullmatch(r'[A-Za-z0-9][^/\\@:]*', install_args[0]) is not None
+
+
+def has_uv_settings(folder):
+    """Whether uv reads settings from `folder` when it runs there: a `uv.toml`, or a `pyproject.toml` with a `[tool.uv]` table."""
+    if os.path.exists(os.path.join(folder, 'uv.toml')):
+        return True
+    try:
+        with open(os.path.join(folder, 'pyproject.toml'), encoding='utf-8') as pyproject:
+            tool = toml.load(pyproject).get('tool')
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        # what is not read here can be what uv reads
+        return True
+    return isinstance(tool, dict) and 'uv' in tool
+
+
+def names_a_file_of(install_args, folder):
+    """Whether an argument of a requirements line names a file in `folder`, or a folder in it, as an installer that runs in `folder` takes it.
+
+    A folder is named by a path, or by its name alone where it is the value of an option.
+    """
+    for position, arg in enumerate(install_args):
+        target = re.split(r'[\[;]', arg)[0].strip()
+        inside = os.path.normpath(target)
+        if os.path.isabs(inside) or inside.split(os.sep)[0] == os.pardir:
+            continue
+        path = os.path.join(folder, inside)
+        of_an_option = position > 0 and install_args[position - 1].startswith('-')
+        if os.path.isfile(path) or (os.path.isdir(path) and (of_an_option or re.search(r'^\.|[/\\]', target))):
+            return True
+    return False
+
+
+def dry_run_install(install_args, nodepack, installs_in):
+    """What the installer in use would install for the arguments together, as {name: version}. Nothing is installed.
+
+    `install_args` are those of a requirements line of the copy of a nodepack in the folder
+    `nodepack`, which an install puts into the folder `installs_in`.
+
+    The installer is asked to build no package, so that the answer is given before code
+    of a package runs. It reads what a package states of itself: a wheel, and with uv a source that a
+    line names by its address and that states what it needs. Where only a build tells the
+    packages, the line is not checked. uv has an option that keeps it from every build but
+    that of an editable, and is asked for every other line. pip has one for the packages of
+    its indexes alone, so pip is asked for a line that names a package and nothing else; it
+    still builds a dependency that a wheel of an index names by its address. A package of an
+    index is taken in the newest version that has a wheel, where an install would build a
+    newer one.
+
+    The installer gets nothing of the nodepack but the line. It runs in an empty folder of
+    its own, where an install runs in the folder of the nodepack: a line that names a file
+    or a folder of the nodepack is not checked, and neither is any line of a nodepack that
+    has settings for uv, which only the install would read. uv reads the settings of
+    `installs_in` and of the folders above it, as it does for the install. uv that no
+    Python of the environment runs looks for the environment from the folder that it runs
+    in, unless VIRTUAL_ENV names one: without it no line is checked, because the folder of
+    the check is neither that of the install nor that of the listing of the packages.
+
+    pip writes a report as JSON: a file is UTF-8 and has no colour codes, whatever the
+    stdout of pip is. uv has no report: it lists what it would install as
+    ` + name==version`, and a file or a URL as ` + name @ url`, whose version it does not
+    give: that version is None.
+
+    A line that is not checked raises NotChecked. For an installer that fails, the reason
+    is what it printed as its error, and for one that cannot be started with the line, as
+    with a NUL character or a line that is too long for an argument, the error of that.
+    """
+    cmd = make_pip_cmd(['install', '--dry-run'])
+    uv = 'uv' in cmd[:cmd.index('install')]
+    if cmd[0] == 'uv' and not os.environ.get('VIRTUAL_ENV'):
+        raise NotChecked('uv looks for the environment from the folder that it runs in, and the check does not run in the folder of the install. '
+                         'With an activated environment, or with uv as a module of the Python of ComfyUI, the line is checked.')
+    # the one option that pip_install_args() keeps at the start of a line, also where the line is one argument
+    if install_args[0].startswith('-'):
+        raise NotChecked('An editable is built before its packages are known, and the check asks for no build.')
+    if uv and has_uv_settings(nodepack):
+        raise NotChecked('The nodepack has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`), which the install reads and the check does not.')
+    if names_a_file_of(install_args, nodepack):
+        raise NotChecked('The line names a file or a folder of the nodepack, and the check gives the installer nothing of the nodepack but the line.')
+    if not uv and not names_a_package_alone(install_args):
+        raise NotChecked('With pip, a line is checked when it names a package with its versions and nothing else.')
+    with tempfile.TemporaryDirectory(prefix='cm-dry-run-') as empty:
+        report_path = os.path.join(empty, 'report.json')
+        # the colours that FORCE_COLOR asks for would be in the lines of uv and in the error of either
+        cmd += ['--no-build', '--color', 'never', '--project', installs_in] if uv else ['--only-binary', ':all:', '--quiet', '--no-color', '--report', report_path]
+        try:
+            done = subprocess.run(cmd + install_args, cwd=empty, capture_output=True, check=True, encoding=locale.getpreferredencoding(), errors='replace')
+        except subprocess.CalledProcessError as e:
+            # uv says which environment it uses before its error
+            error = re.sub(r'^Using Python [^\n]*\n', '', e.stderr, count=1, flags=re.MULTILINE).rstrip()
+            raise NotChecked(f'{error}\nThe installer was asked for wheels alone, without a build.') from e
+        except (OSError, ValueError) as e:
+            raise NotChecked(f'The installer cannot be started with this line: {e}') from e
+        if uv:
+            return {name: version or None for name, version in re.findall(r'^ \+ (\S+)(?:==(\S+)| @ \S+)$', done.stderr, re.MULTILINE)}
+        with open(report_path, encoding='utf-8') as report:
+            return {item['metadata']['name']: item['metadata']['version'] for item in json.load(report)['install']}
+
+
+def version_changes(would_install, installed):
+    """The packages of `would_install` that are installed in another version, as {'name', 'installed', 'version', 'downgrade'} sorted by name.
+
+    `would_install` is what `dry_run_install()` returns and `installed` what
+    `renew_installed_packages()` returns. A package that is not installed is left out. A
+    version that the installer does not tell is None, and is taken as another version.
+    `downgrade` is True for a version below the installed one. It is False where the
+    version is not told, or where one of the two is not a version that can be compared.
+    """
+    changes = []
+    for name, version in would_install.items():
+        current = installed.get(normalize_pip_name(name))
+        if current is not None and current != version:
+            try:
+                downgrade = version is not None and Version(version) < Version(current)
+            except InvalidVersion:
+                downgrade = False
+            changes.append({'name': name, 'installed': current, 'version': version, 'downgrade': downgrade})
+    return sorted(changes, key=lambda change: normalize_pip_name(change['name']))
 
 
 def join_continued_lines(lines):

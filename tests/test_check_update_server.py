@@ -438,7 +438,7 @@ def reports(reader, monkeypatch, *tasks, by_agent=True, **server_names):
     monkeypatch.setattr(reader, 'update_path', lambda path: 'skipped')
     no_check = threading.Event()
     no_check.set()
-    namespace = server({'task_worker', 'TaskBatch'}, core=reader, logging=logging, traceback=traceback, os=os,
+    namespace = server({'task_worker', 'TaskBatch', 'is_install_allowed'}, core=reader, logging=logging, traceback=traceback, os=os,
                        folder_paths=SimpleNamespace(__file__=str(scratch / 'folder_paths.py')),
                        get_model_path=lambda data: str(scratch / data['filename']), download_url_with_agent=Mock(side_effect=ConnectionRefusedError(111, 'Connection refused')),
                        manager_downloader=SimpleNamespace(HF_ENDPOINT=None),

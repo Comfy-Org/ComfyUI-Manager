@@ -18,7 +18,7 @@ from test_safe_file_path import FOLDERS, NAMES as FILE_NAMES
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
 NAMES = {"Refusal", "is_allowed_security_level", "_dedicated_install_allowed", "queue_batch",
-         "_queue_node_install", "_uninstall_custom_node", "_install_model"}
+         "_queue_node_install", "_install_target", "_uninstall_custom_node", "_install_model"}
 REGISTERED = {"id": "registered-pack", "version": "1.0.0", "files": ["https://example.test/registered"]}
 UNREGISTERED = {"id": "https://example.test/unregistered", "version": "unknown", "files": ["https://example.test/unregistered"]}
 NO_VERSION = dict(REGISTERED, selected_version="unknown")

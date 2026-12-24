@@ -833,6 +833,49 @@ components:
               type: string
         - type: "null"
 
+    DependencyChange:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Name of the package, as the installer writes it
+        installed:
+          type: string
+          description: Installed version
+        version:
+          type: [string, 'null']
+          description: Version the install would bring, or null where the installer does not tell the version of a file or a URL
+        downgrade:
+          type: boolean
+          description: Whether the version the install would bring is below the installed one. False where that version is null, or where one of the two is not a version that can be compared.
+      required: [name, installed, version, downgrade]
+
+    DependencyLineNotChecked:
+      type: object
+      properties:
+        requirement:
+          type: string
+          description: The line as the install would give it to the installer
+        reason:
+          type: string
+          description: Why the line was not checked. For an installer that failed it is what the installer printed as its error.
+      required: [requirement, reason]
+
+    DependencyChangesResponse:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DependencyChange'
+          description: The installed packages that would get another version, sorted by name. Empty when no installed package is known to change.
+        not_checked:
+          type: array
+          items:
+            $ref: '#/components/schemas/DependencyLineNotChecked'
+          description: The lines of the requirements that were not checked, in the order of the file
+      required: [changes, not_checked]
+
   securitySchemes:
     securityLevel:
       type: apiKey
@@ -1233,6 +1276,41 @@ paths:
           description: Successful operation
         '400':
           description: No information available
+  /v2/customnode/dependency_changes:
+    post:
+      summary: List the installed pip packages an install would change
+      description: Takes the parameters of an install task, installs nothing. Reads the `requirements.txt` of the version that would be installed and asks the installer in use what each line would install, with one dry run for a line. Only the lines that the install would run are asked. A version that is in `custom_nodes` has none. Where the install puts its pip commands off to the next start of ComfyUI (on Windows, with `always_lazy_install`, and for a switch from another registry version), the line of a package that is installed is left out, unless the line asks for a newer version. Answers with the packages that are installed and would get another version; for a package that two lines would install, the version is that of the later line. A package that would be added is not listed. The installer is asked to build no package, so a line whose packages the installer does not tell without a build is not checked and is in `not_checked`, and the other lines are checked. uv is asked for every line but an editable. pip is asked for a line that names a package with its versions, and not for one that names a path, an address or an index; with pip one build is left, that of a dependency which a wheel of an index names by its address. The installer runs in an empty folder of its own and gets nothing of the nodepack but the line, so a line that names a file or a folder of the nodepack is not checked, and with uv no line of a nodepack that has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`) is. The installer answers with the newest versions that it can install from wheels alone, so where a release or a package that it needs has no wheel and an older release has, the answer is that of the older release, while the install builds the newer one. Each line is checked against the packages installed now, while the install runs a line after the lines before it have changed the packages and repairs some packages afterwards, so its result can differ, and what the `install.py` of the nodepack installs is not known. With `use_unified_resolver` an install runs no pip command, and no check is made, so the answer is 422, for a flagged version too.
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstallPackParams'
+      responses:
+        '200':
+          description: The changes, and the lines that were not checked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DependencyChangesResponse'
+        '400':
+          description: The request is not the parameters of an install task, or the version is flagged. For a flagged version the text is the reason its install task fails with.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '403':
+          description: The security level does not allow an install of this version, as for an install task
+        '422':
+          description: The check was not made. The text is the reason. For a version that cannot be resolved it is the reason an install task of these parameters fails with, for a download or a clone that fails it says which, and for a `requirements.txt` that is a link to a file outside the repository it says so.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '500':
+          description: The check failed with an error that is none of the above, such as a temporary folder that cannot be written or removed
   # Snapshot Management Endpoints (v2)
   /v2/snapshot/getlist:
     get:

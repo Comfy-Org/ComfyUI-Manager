@@ -36,6 +36,11 @@ from .generated_models import (
     ImportFailInfoItem,
     ImportFailInfoItem1,
     
+    # Dependency Changes Models
+    DependencyChange,
+    DependencyChangesResponse,
+    DependencyLineNotChecked,
+    
     # Other models
     OperationType,
     OperationResult,
@@ -99,6 +104,11 @@ __all__ = [
     "ImportFailInfoBulkResponse",
     "ImportFailInfoItem",
     "ImportFailInfoItem1",
+    
+    # Dependency Changes Models
+    "DependencyChange",
+    "DependencyChangesResponse",
+    "DependencyLineNotChecked",
     
     # Other models
     "OperationType",

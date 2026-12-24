@@ -823,6 +823,59 @@ def replaces_cnr_with_nightly(node_id):
     return unified.is_enabled(node_id, 'cnr') and unified.resolve_unspecified_version(node_id, guess_mode='inactive') == 'nightly'
 
 
+def _install_target(params: InstallPackParams):
+    node_spec = core.unified_manager.resolve_node_spec(
+        f"{params.id}@{params.selected_version}"
+    )
+    if node_spec is None:
+        logging.error(
+            f"Cannot resolve install target: '{params.id}@{params.selected_version}'"
+        )
+        return None, None, f"Cannot resolve install target: '{params.id}@{params.selected_version}'"
+
+    node_name, version_spec, is_specified = node_spec
+    # CNR versions have their own flagged-status check before download.
+    level = 'middle+' if version_spec in ('nightly', 'unknown') else 'middle'
+    if not security_utils.is_allowed_security_level(level):
+        logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
+        return None, None, OperationResult.failed.value
+
+    return node_name, version_spec, None
+
+
+@routes.post("/v2/customnode/dependency_changes")
+async def dependency_changes(request):
+    rejection = security_utils.reject_non_json_post(request)
+    if rejection is not None:
+        return rejection
+
+    try:
+        params = InstallPackParams.model_validate(await request.json())
+    except json.JSONDecodeError:
+        return web.Response(status=400, text="Invalid JSON body")
+    except ValidationError as e:
+        return web.Response(status=400, text=f"Invalid install data: {e}")
+
+    node_name, version_spec, refusal = _install_target(params)
+    if refusal == OperationResult.failed.value:
+        return web.Response(status=403)
+    if refusal is not None:
+        return web.Response(status=422, text=refusal)
+
+    if params.skip_post_install:
+        # such an install runs no pip command
+        return web.json_response({"changes": [], "not_checked": []})
+
+    try:
+        res = await core.unified_manager.dependency_changes(node_name, version_spec, params.channel, params.mode)
+    except manager_security.FlaggedInstallNotAllowed as e:
+        return web.Response(status=400, text=str(e))
+    if not res.result:
+        return web.Response(status=422, text=res.msg)
+
+    return web.json_response({"changes": res.items, "not_checked": res.not_checked})
+
+
 async def task_worker():
     logging.debug("[ComfyUI-Manager] Task worker started")
     await core.unified_manager.reload(ManagerDatabaseSource.cache.value)
@@ -843,21 +896,10 @@ async def task_worker():
         )
 
         try:
-            node_spec = core.unified_manager.resolve_node_spec(
-                f"{node_id}@{node_version}"
-            )
-            if node_spec is None:
-                logging.error(
-                    f"Cannot resolve install target: '{node_id}@{node_version}'"
-                )
-                return f"Cannot resolve install target: '{node_id}@{node_version}'"
+            node_name, version_spec, refusal = _install_target(params)
+            if refusal is not None:
+                return refusal
 
-            node_name, version_spec, is_specified = node_spec
-            # CNR versions have their own flagged-status check before download.
-            level = 'middle+' if version_spec in ('nightly', 'unknown') else 'middle'
-            if not security_utils.is_allowed_security_level(level):
-                logging.error(SECURITY_MESSAGE_MIDDLE_P if level == 'middle+' else SECURITY_MESSAGE_MIDDLE)
-                return OperationResult.failed.value
             if operation == OperationType.reinstall.value:
                 res = await core.unified_manager.reinstall_by_id(
                     node_name, version_spec, channel, mode

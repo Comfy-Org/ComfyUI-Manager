@@ -7,6 +7,124 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+
+- The Manager menu of the legacy UI has a `Dependency` setting. With `Ask
+  before changes`, an install or a version switch in the Custom Nodes
+  Manager first checks which Python packages that are already installed it
+  would move to another version, and asks before anything is queued. The
+  question is a warning. It lists those packages with the installed version
+  and the version the install would bring, downgrades apart from upgrades,
+  and for several nodepacks one list for each. Cancel queues nothing. A line
+  of the requirements that could not be checked is asked about as well: the
+  question lists it under `Lines not checked`, or for several nodepacks
+  under the name of its nodepack, with the reason, after the
+  changes of the other lines, and when no package is known to change the
+  page says `Dependencies not checked` with those lines. A
+  nodepack whose check could not be made is listed with the reason, and can
+  be installed without the check. That is every answer of the check other
+  than the changes with the lines that were not checked, or a refusal that
+  the install gets as well (status 400,
+  403 or 404), an error of the server included. With `Do not check`, which
+  is the default, an install goes on as before. The setting is
+  `dependency_policy` in `config.ini`, `none` or `ask`, and the legacy server
+  reads and saves it through `/v2/manager/policy/dependency`.
+
+- A route lists the installed pip packages that an install would change.
+  `/v2/customnode/dependency_changes` takes the parameters of an install task,
+  and installs nothing. It answers with the pip packages that are installed
+  and would get another version, each with its name, the installed version,
+  the version the install would bring and whether that version is below the
+  installed one. A package that the install would only add is not listed.
+  The answer also has the lines that were not checked, each with its text and
+  the reason.
+
+  The Manager reads the `requirements.txt` of the version that would be
+  installed from a copy in a temporary folder: the archive of a registry
+  version, or a clone of the repository of a `nightly` or `unknown` nodepack.
+  The clone has the last commit and the submodules, so that the check reads
+  the files that the install would have. It asks pip or uv what each line that
+  the install would run would install, with one dry run for a line, as the
+  install runs one line at a time. A line that `pip_overrides` replaces is
+  replaced, and a line that the install skips for `pip_blacklist` or the
+  downgrade blacklist is left out.
+
+  Only the lines that the install would run are asked. An install of a version
+  that is in `custom_nodes`, enabled or disabled, runs no pip command, and the
+  answer has no change. An install that puts its pip commands off to the next
+  start of ComfyUI (on Windows, with `always_lazy_install`, and a switch from
+  another registry version) leaves out the line of a package that is
+  installed, unless the line asks for a newer version: the changes of the
+  answer are those of that start. An install also leaves out a line that an
+  install of this session has run, whether it runs its lines or puts them off;
+  the start that carries out a switch reads the requirements itself. An
+  install with `skip_post_install` runs no pip command either.
+
+  The check asks pip and uv to build no package. They read what a package states of itself:
+  a wheel, and with uv also a source that a line names by its address and that
+  states what it needs. A line whose packages they do not tell that way is not
+  checked. It is in `not_checked` of the answer, and the other lines are checked
+  all the same. Such a line is one that cannot be installed from wheels alone,
+  one that the installer cannot resolve, with the error that it printed, and an
+  editable. uv has an option that keeps it from every build but that of an
+  editable, and is asked for every other line. pip has one for the packages of
+  its indexes alone, so with pip a line is checked when it names a package with
+  its versions, and not when it names a path, an address or an index. With pip
+  one build is left, which pip has no option against: a dependency that a wheel
+  of an index names by its address and not through an index.
+
+  The installer gets nothing of the nodepack but the line. It runs in an empty
+  folder of its own, where the install runs in the folder of the nodepack. So a
+  line that names a file or a folder of the nodepack is not checked. With uv no
+  line of a nodepack that has settings for uv is checked, which are a `uv.toml`
+  or `[tool.uv]` in its `pyproject.toml`: only the install would read them. uv
+  reads the settings of the folders above the nodepack as it does for the
+  install. uv that no Python of the environment runs looks for the environment
+  from the folder that it runs in, unless an environment is activated. Without
+  one no line is checked, because the check does not run in the folder of the
+  install.
+
+  The installer is asked for wheels alone and answers with the newest versions
+  that it can install that way. Where a release, or a package that it needs, has
+  no wheel and an older release can be installed from wheels alone, the check
+  answers for the older release, while the install builds the newer one. The
+  answer can so miss a change of the install or name one that the install does
+  not make, and the line is not in `not_checked`: the check does not see a
+  release that has no wheel.
+
+  The check has no time limit. A line that names an address that does not
+  answer keeps the check waiting, as it keeps the install.
+
+  Parameters whose install task fails for the security level are answered with
+  status 403, and a flagged version with status 400 and the reason its install
+  task fails with. A check that is not made is answered with status 422 and
+  the reason: a version that cannot be resolved, a download or a clone that
+  fails, or a `requirements.txt` that is a link to a file outside the
+  repository. With `use_unified_resolver = True` an install runs no pip command
+  and the requirements of all nodepacks are resolved together at the next
+  start, so the route makes no check and answers with status 422, for a
+  flagged version too. Any other
+  error of the check, such as a temporary folder that cannot be written or
+  removed, is answered with status 500.
+
+  The legacy server has the route too. It takes the row that its page sends
+  to install a nodepack. A row whose install that server refuses is refused
+  with the same status and text, a flagged version is answered with status
+  400, and a check that is not made with status 422 and the reason. An
+  install of the legacy server runs pip with `use_unified_resolver = True`
+  as well, so its route makes the check there. A switch from another
+  registry version is the exception: the start that carries it out resolves
+  the requirements of all nodepacks together, and the route answers with
+  status 422.
+
+  Each line is checked against the packages that are installed now, and for
+  a package that two lines would install the answer has the version of the
+  later line. The install runs a line after the lines before it have changed
+  the packages, and repairs some packages afterwards, so its result can
+  differ. What the `install.py` of a nodepack installs is not in the answer.
+  For a file or a URL, uv gives no version, and the version in the answer is
+  `null`.
+
 ### Fixed
 
 - A request that removes or restores a snapshot, or reads a batch history,

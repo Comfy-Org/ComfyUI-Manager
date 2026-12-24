@@ -1348,7 +1348,7 @@ def run_glob_worker(monkeypatch, core, task, allowed_levels=('middle', 'middle+'
     )
     path = PACKAGE / 'glob/manager_server.py'
     nodes = [node for node in ast.parse(path.read_text(encoding='utf-8')).body
-             if isinstance(node, ast.AsyncFunctionDef) and node.name == 'task_worker']
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in ('_install_target', 'task_worker')]
     exec(compile(ast.Module(nodes, []), str(path), 'exec'), namespace)
     asyncio.run(namespace['task_worker']())
     return done
