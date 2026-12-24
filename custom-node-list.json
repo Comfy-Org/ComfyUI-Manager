@@ -64025,6 +64025,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "flatkey-ai",
+            "title": "ComfyUI-Flatkey",
+            "id": "comfyui-flatkey",
+            "reference": "https://github.com/flatkey-ai/ComfyUI-Flatkey",
+            "files": [
+                "https://github.com/flatkey-ai/ComfyUI-Flatkey"
+            ],
+            "install_type": "git-clone",
+            "description": "Clips and pictures from Seedance, Kling, MiniMax H3, Wan, Grok, Seedream and Gemini through one Flatkey API key, billed per use without a subscription. Text, frames or reference pictures to video, pictures, chat. The last picture of a clip is an output, so the next clip can start from it."
         }
     ]
 }
