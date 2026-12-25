@@ -122,7 +122,7 @@ UPDATES_OF_THE_LEGACY_CORE = [
     pytest.param(lambda core, path: core.update_to_stable_comfyui(str(path)), id='update_to_stable_comfyui'),
     pytest.param(lambda core, path: core.git_pull(str(path)), id='git_pull', marks=RUNS_GIT_IN_ANOTHER_PROCESS_ON_WINDOWS),
     pytest.param(lambda core, path: core.unified_manager.repo_update(str(path)), id='UnifiedManager.repo_update'),
-    pytest.param(lambda core, path: core.switch_comfyui('nightly'), id="switch_comfyui('nightly')"),
+    pytest.param(lambda core, path: core.switch_comfyui('nightly', None), id="switch_comfyui('nightly')"),
 ]
 
 UPDATES_OF_SUBMODULES_OF_THE_LEGACY_CORE = [
@@ -524,7 +524,7 @@ def test_a_pull_of_the_legacy_core_that_succeeds_removes_the_pack_of_a_fetch_tha
     left_by(clone_path, age=2 * HOURS)
     monkeypatch.setattr(legacy_core.context, 'comfy_path', str(clone_path))
 
-    legacy_core.switch_comfyui('nightly')
+    legacy_core.switch_comfyui('nightly', None)
 
     assert git(clone_path, 'rev-parse', 'HEAD') == head_of_origin
     assert temp_packs(clone_path) == []
@@ -535,7 +535,7 @@ def test_a_pull_of_the_legacy_core_that_succeeds_leaves_a_pack_another_fetch_may
     being_written = left_by(clone_path, age=60)
     monkeypatch.setattr(legacy_core.context, 'comfy_path', str(clone_path))
 
-    legacy_core.switch_comfyui('nightly')
+    legacy_core.switch_comfyui('nightly', None)
 
     assert git(clone_path, 'rev-parse', 'HEAD') == head_of_origin
     assert temp_packs(clone_path) == [being_written.name]

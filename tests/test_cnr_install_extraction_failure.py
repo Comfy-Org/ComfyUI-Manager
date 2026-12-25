@@ -53,7 +53,7 @@ def install(core, monkeypatch, tmp_path):
     def run(write_archive):
         monkeypatch.setattr(core.manager_downloader, 'download_url',
                             lambda url, directory, name: write_archive(Path(directory) / name))
-        return manager.cnr_install('fixture', '2.0.0', instant_execution=True, no_deps=True)
+        return manager.cnr_install('fixture', '2.0.0', no_deps=True)
 
     return run
 

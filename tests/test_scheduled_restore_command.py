@@ -15,9 +15,10 @@ BASE = os.path.join(os.sep, "data", "comfy")
 def restore(tmp_path, monkeypatch, environ):
     scheduled = tmp_path / "restore-snapshot.json"
     scheduled.write_text("{}")
-    block = [node for node in ast.parse(PRESTARTUP.read_text(encoding="utf-8")).body
-             if isinstance(node, ast.If) and ast.unparse(node.test) == "os.path.exists(restore_snapshot_path)"]
+    body = ast.parse(PRESTARTUP.read_text(encoding="utf-8")).body
+    block = [node for node in body if isinstance(node, ast.If) and ast.unparse(node.test) == "os.path.exists(restore_snapshot_path)"]
     assert len(block) == 1
+    block = [node for node in body if isinstance(node, ast.FunctionDef) and node.name == "run_scheduled_cm_cli"] + block
 
     cli_args = types.ModuleType("comfy.cli_args")
     cli_args.args = types.SimpleNamespace(listen="127.0.0.1")

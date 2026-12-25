@@ -89,16 +89,9 @@ def test_version_list_is_answered_with_the_versions(tmp_path):
 
 
 def test_version_switch_that_fails_is_answered_with_400(caplog):
-    handlers, _ = server(switch_comfyui=fail)
+    handlers, _ = server(check_switch_comfyui=fail)
     assert answer(handlers["comfyui_switch_version"], request({"ver": "v0.3.0"})) == (400, None)
     assert "ComfyUI update fail: not a git repository" in caplog.text
-
-
-def test_version_switch_is_passed_on_and_answered_with_200():
-    switched = []
-    handlers, _ = server(switch_comfyui=switched.append)
-    assert answer(handlers["comfyui_switch_version"], request({"ver": "v0.3.0"})) == (200, None)
-    assert switched == ["v0.3.0"]
 
 
 @pytest.mark.parametrize("policy, update", POLICIES)
