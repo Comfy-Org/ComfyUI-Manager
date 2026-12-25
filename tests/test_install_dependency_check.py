@@ -3,7 +3,7 @@ import pytest
 
 from test_manager_messages import (BATCH, MESSAGE, NO_CONNECTION, OBSERVE, answer, items_of, kind_of, last_batch, message,
                                    open_custom_nodes_manager, requested)
-from test_update_all_result import ANSWERS, open_menu, page  # noqa: F401 -- fixture
+from test_update_all_result import ANSWERS, finish, open_menu, page  # noqa: F401 -- fixture
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -17,7 +17,7 @@ NUMPY = {"name": "numpy", "installed": "2.5.4", "version": "1.26.4", "downgrade"
 PACKAGING = {"name": "packaging", "installed": "24.1", "version": "26.4", "downgrade": False}
 CHANGES = {"changes": [NUMPY, PACKAGING], "not_checked": []}
 NO_WHEEL = {"requirement": "numpy<2", "reason": "ERROR: No matching distribution found for numpy<2"}
-NOT_AVAILABLE = "not available node: pack-x@99.99.99"
+NOT_FETCHED = "Failed to get the archive: pack-x@1.0.1: Connection refused"
 NO_LIST = "The answer of the check has no list of changes and of lines that were not checked."
 OF_THE_REGISTRY = {"version": "1.0.0", "cnr_latest": "1.0.1"}
 INSTALL = ".cn-manager-grid button[mode='install']"
@@ -44,8 +44,8 @@ def custom_nodes_manager(page, *packs, policy="ask", check=CHANGES, status=200, 
     open_custom_nodes_manager(page, {row["id"]: row for row in packs or [pack()]})
 
 
-def not_available(page, *packs):
-    custom_nodes_manager(page, *packs, check=NOT_AVAILABLE, status=422, content_type="text/plain")
+def not_fetched(page, *packs):
+    custom_nodes_manager(page, *packs, check=NOT_FETCHED, status=422, content_type="text/plain")
 
 
 def batches(page):
@@ -100,7 +100,7 @@ def test_the_check_gets_the_row_that_the_install_sends_and_the_install_goes_on_a
     lambda page, box: page.keyboard.press("Escape"),
     lambda page, box: box.locator(".cm-ui-close").click(),
 ], ids=["Cancel", "Escape", "the x of the frame"])
-@pytest.mark.parametrize("prepare, title", [(custom_nodes_manager, QUESTION), (not_available, NOT_CHECKED)], ids=["changes", "not checked"])
+@pytest.mark.parametrize("prepare, title", [(custom_nodes_manager, QUESTION), (not_fetched, NOT_CHECKED)], ids=["changes", "not checked"])
 def test_a_question_that_is_not_confirmed_queues_nothing_and_leaves_the_list_as_it_was(page, prepare, title, answer_no):
     prepare(page)
     status = page.locator(".cn-manager-status").inner_text()
@@ -160,13 +160,13 @@ def test_an_install_that_changes_no_installed_package_goes_on_without_a_question
 
 
 def test_a_check_that_could_not_be_made_says_why_and_the_install_can_go_on_without_it(page):
-    not_available(page)
+    not_fetched(page)
     page.locator(INSTALL).click()
 
     box = message(page, NOT_CHECKED)
     assert kind_of(box) == "error"
     assert lists_of(box) == [[None, "error"]]
-    assert items_of(box) == [["Pack X", NOT_AVAILABLE]]
+    assert items_of(box) == [["Pack X", NOT_FETCHED]]
     assert box.locator(".cm-message-body > p").all_inner_texts() == ["The nodepack can be installed without the check."]
     assert box.locator(".cm-message-footer button").all_inner_texts() == ["Cancel", "Install anyway"]
     assert batches(page) == []
@@ -248,6 +248,22 @@ def test_a_refusal_that_the_install_gets_as_well_is_reported_once_by_the_install
 
     box = message(page, "Nodepack not installed")
     assert items_of(box) == [["Pack X", reason]]
+    assert {seen["title"] for seen in page.evaluate("shown")} == {"Nodepack not installed"}
+    assert len(requested(page, CHECK)) == 1
+
+
+TAKEN = "Install path already exists: custom_nodes/pack-x"
+
+
+def test_a_task_that_would_fail_without_being_scheduled_is_not_asked_about_and_the_queue_reports_it(page):
+    """The check refuses it with the reason, the batch takes it, and the task fails with that reason."""
+    custom_nodes_manager(page, check=TAKEN, status=400, content_type="text/plain")
+    page.locator(INSTALL).click()
+    [row] = last_batch(page)["install"]
+    finish(page, {row["ui_id"]: TAKEN})
+
+    box = message(page, "Nodepack not installed")
+    assert items_of(box) == [["Pack X", TAKEN]]
     assert {seen["title"] for seen in page.evaluate("shown")} == {"Nodepack not installed"}
     assert len(requested(page, CHECK)) == 1
 

@@ -1,4 +1,5 @@
 import asyncio
+import os
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ def git(path, *args):
                           cwd=path, check=True, capture_output=True, text=True).stdout.strip()
 
 
-@pytest.fixture(params=['glob', 'legacy'])
+@pytest.fixture(params=['glob'])
 def core(request):
     return import_reader(request.param)
 
@@ -55,7 +56,7 @@ def custom_nodes(core, monkeypatch, tmp_path):
 
     monkeypatch.setattr(core.cnr_utils, 'get_cnr_data', get_cnr_data)
     monkeypatch.setattr(core, 'get_data_by_mode', get_data_by_mode)
-    monkeypatch.setattr(core, 'execute_install_script', Mock(return_value=True))
+    monkeypatch.setattr(core, 'execute_install_script', Mock(return_value=True), raising=False)
     manager = core.UnifiedManager()
     manager.execute_install_script = Mock(return_value=True)
     monkeypatch.setattr(core, 'unified_manager', manager)
@@ -68,7 +69,7 @@ def clones(custom_nodes):
 
 def by_url(core, custom_nodes, url):
     asyncio.run(core.unified_manager.reload('cache'))
-    result = asyncio.run(core.gitclone_install(url, instant_execution=True, no_deps=True))
+    result = asyncio.run(core.gitclone_install(url, no_deps=True))
     return [result.result, result.msg and result.msg.replace(str(custom_nodes), '<custom_nodes>'), clones(custom_nodes)]
 
 
@@ -79,13 +80,30 @@ def test_url_is_cloned_into_the_folder_named_after_the_repository(core, custom_n
 
 def test_install_from_the_list_after_the_url_install_makes_no_second_clone(core, custom_nodes):
     by_url(core, custom_nodes, URL)
-    asyncio.run(core.unified_manager.install_by_id('zz.pack', 'unknown', core.DEFAULT_CHANNEL, 'cache', instant_execution=True))
+    res = asyncio.run(core.unified_manager.install_by_id('zz.pack', 'unknown', core.DEFAULT_CHANNEL, 'cache'))
+    assert (res.result, res.msg.replace(str(custom_nodes), '<custom_nodes>')) == (False, f"Install path already exists: {os.path.join('<custom_nodes>', 'zz.pack')}")
     assert clones(custom_nodes) == ['zz.pack']
 
 
-def test_url_of_the_repository_in_the_folder_of_an_earlier_url_install_is_not_cloned_again(core, custom_nodes):
+def test_url_of_the_repository_in_the_folder_of_an_earlier_url_install_is_answered_as_installed_and_not_cloned_again(core, custom_nodes):
     git(custom_nodes, 'clone', '-q', URL, 'zz')
-    assert by_url(core, custom_nodes, URL) == [False, "Already exists: '<custom_nodes>/zz'", ['zz']]
+    assert by_url(core, custom_nodes, URL) == [True, None, ['zz']]
+
+
+@pytest.mark.parametrize('core', ['glob', 'legacy'], indirect=True)
+def test_a_request_to_install_the_url_of_the_repository_in_the_folder_of_an_earlier_url_install_is_answered_as_installed(core, custom_nodes):
+    git(custom_nodes, 'clone', '-q', URL, 'zz')
+    node_id, is_unknown, answer = asyncio.run(core.check_gitclone_install(URL))
+    assert (node_id, is_unknown, answer.result, answer.action) == ('zz.pack', True, True, 'skip')
+
+
+@pytest.mark.parametrize('core', ['glob', 'legacy'], indirect=True)
+def test_a_request_to_install_the_url_of_another_repository_in_that_folder_is_refused(core, custom_nodes):
+    git(custom_nodes, 'clone', '-q', URL, 'zz.pack')
+    git(custom_nodes / 'zz.pack', 'remote', 'set-url', 'origin', 'https://github.com/other/zz.pack')
+    node_id, is_unknown, answer = asyncio.run(core.check_gitclone_install(URL))
+    assert (node_id, is_unknown, answer.result, answer.msg.replace(str(custom_nodes), '<custom_nodes>')) == (
+        'zz.pack', True, False, f"Already exists: '{os.path.join('<custom_nodes>', 'zz.pack')}'")
 
 
 @pytest.mark.parametrize('core', ['glob'], indirect=True)
@@ -96,11 +114,11 @@ def test_cm_cli_install_of_the_url_clones_into_the_folder_named_after_the_reposi
     assert clones(custom_nodes) == ['zz.pack']
 
 
-@pytest.mark.parametrize('core', ['legacy'], indirect=True)
+@pytest.mark.parametrize('core', ['glob'], indirect=True)
 @pytest.mark.parametrize('url', ['https://github.com/grp/gone', 'https://someone:a-token@github.com/grp/gone'], ids=['url', 'url-with-credentials'])
 def test_url_git_cannot_clone_fails_with_the_line_where_git_says_why(core, custom_nodes, url):
     asyncio.run(core.unified_manager.reload('cache'))
-    result = asyncio.run(core.gitclone_install(url, instant_execution=True, no_deps=True))
+    result = asyncio.run(core.gitclone_install(url, no_deps=True))
 
     said = f"fatal: '{custom_nodes.parent}/grp/gone' does not appear to be a git repository"
     assert [result.result, result.reason, result.msg, clones(custom_nodes)] == [
@@ -137,9 +155,10 @@ def test_url_of_another_shape_is_cloned_into_the_folder_named_after_the_reposito
 
 
 @pytest.mark.parametrize('url', SHAPES)
-def test_url_of_another_shape_of_the_repository_in_the_folder_of_an_earlier_url_install_is_not_cloned_again(core, custom_nodes, url):
+def test_url_of_another_shape_of_the_repository_in_the_folder_of_an_earlier_url_install_is_answered_as_installed_and_not_cloned_again(
+        core, custom_nodes, url):
     git(custom_nodes, 'clone', '-q', URL, 'zz')
-    assert by_url(core, custom_nodes, url) == [False, "Already exists: '<custom_nodes>/zz'", ['zz']]
+    assert by_url(core, custom_nodes, url) == [True, None, ['zz']]
 
 
 @pytest.mark.parametrize('core', ['glob'], indirect=True)

@@ -2,8 +2,9 @@ import asyncio
 
 import pytest
 
-from test_invalid_installation import BAR_URL, core, custom_nodes, git_clone_stand_in, listing, registry_api, reload  # noqa: F401 -- fixtures
-from test_nightly_install_address import LEGACY, a_request, queue, registry, run_the_queue  # noqa: F401 -- fixtures
+from _install_flags_testutil import _import_real
+from test_invalid_installation import BAR_URL, core, custom_nodes, listing, registry_api, reload  # noqa: F401 -- fixtures
+from test_nightly_install_address import LEGACY, a_request, queue, registry  # noqa: F401 -- fixtures
 
 pytestmark = LEGACY
 
@@ -29,12 +30,11 @@ def test_an_install_without_a_selected_version_is_queued_as_the_latest(queue):  
         (200, None, None), [['install', ['the row', 'comfyui-foo@latest', 'default', 'cache', None, None]]])
 
 
-@pytest.mark.parametrize('selected_version', ['1.0.1', None])
-def test_an_enable_of_a_nodepack_that_is_not_disabled_is_queued_with_the_version_it_names(queue, selected_version):  # noqa: F811
-    body = {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': selected_version, 'skip_post_install': True}
+def test_a_request_that_skips_the_post_install_for_a_version_of_a_nodepack_that_is_not_disabled_is_queued_with_that_version(queue):  # noqa: F811
+    body = {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': '1.0.1', 'skip_post_install': True}
 
     assert press_install(queue, body) == (
-        (200, None, None), [['install', ['the row', f'comfyui-foo@{selected_version}', 'default', 'cache', True, None]]])
+        (200, None, None), [['install', ['the row', 'comfyui-foo@1.0.1', 'default', 'cache', True, None]]])
 
 
 def test_a_reinstall_runs_the_post_install_whatever_the_request_says(queue):  # noqa: F811
@@ -74,30 +74,34 @@ def test_an_install_that_is_refused_is_answered_with_the_reason_and_queues_nothi
 
 def install(monkeypatch, core, custom_nodes, queue, body, worker_levels=('middle', 'middle+')):  # noqa: F811
     registry_api(monkeypatch, core)
-    git_clone_stand_in(monkeypatch, core)
     reload(core)
     assert press_install(queue, body)[0] == (200, None, None)
     queue['is_allowed_security_level'] = levels(*worker_levels)
-    return run_the_queue(queue)['the row'], listing(custom_nodes)
+    queue['finalize_temp_queue_batch']()
+    asyncio.run(queue['task_worker']())
+    done = [event for event in queue['events'] if event['status'] == 'batch-done'][-1]
+    return done['nodepack_result']['the row'], _import_real('comfyui_manager.common.reserved_actions').view(), listing(custom_nodes)
 
 
 NOT_A_VERSION_OF_BAR = {'id': 'ComfyUI-Bar', 'version': '1.0.1', 'selected_version': 'not@a-version'}
 
 
-@pytest.mark.parametrize('body, level, installed', [
-    (REGISTRY_VERSION, 'middle', 'comfyui-foo'), (NIGHTLY, 'middle+', 'comfyui-foo'), (UNKNOWN, 'middle+', 'ComfyUI-Bar'),
-    (NOT_A_VERSION_OF_BAR, 'middle+', 'ComfyUI-Bar'),
+@pytest.mark.parametrize('body, level, scheduled', [
+    (REGISTRY_VERSION, 'middle', ('comfyui-foo', '1.0.1')), (NIGHTLY, 'middle+', ('comfyui-foo', 'nightly')), (UNKNOWN, 'middle+', ('ComfyUI-Bar', 'unknown')),
+    (NOT_A_VERSION_OF_BAR, 'middle+', ('ComfyUI-Bar', 'unknown')),
 ], ids=['a registry version', 'a nightly', 'a nodepack of a channel', 'a nodepack of a channel that is named as a registry version'])
-def test_the_worker_holds_an_install_to_the_level_of_the_version_it_resolves(core, custom_nodes, queue, monkeypatch, body, level, installed):  # noqa: F811
+def test_the_worker_holds_an_install_to_the_level_of_the_version_it_resolves(core, custom_nodes, queue, monkeypatch, body, level, scheduled):  # noqa: F811
     other = {'middle': 'middle+', 'middle+': 'middle'}[level]
+    key, version = scheduled
 
-    assert install(monkeypatch, core, custom_nodes, queue, body, worker_levels=(other,)) == ('Installation blocked by security policy', [])
+    assert install(monkeypatch, core, custom_nodes, queue, body, worker_levels=(other,)) == ('Installation blocked by security policy', {}, [])
     queue['temp_queue_batch'].clear()
-    assert install(monkeypatch, core, custom_nodes, queue, body, worker_levels=(level,)) == ('success', [installed])
+    assert install(monkeypatch, core, custom_nodes, queue, body, worker_levels=(level,)) == (
+        'success', {key: {'kind': 'install', 'version': version}}, [])
 
 
 def test_the_latest_version_of_a_nodepack_that_the_registry_does_not_have_cannot_be_resolved(core, custom_nodes, queue, monkeypatch, caplog):  # noqa: F811
     reason = "Cannot resolve install target: 'zz-nowhere@latest'"
 
-    assert install(monkeypatch, core, custom_nodes, queue, {'id': 'zz-nowhere', 'version': '1.0.1'}) == (reason, [])
+    assert install(monkeypatch, core, custom_nodes, queue, {'id': 'zz-nowhere', 'version': '1.0.1'}) == (reason, {}, [])
     assert reason in caplog.messages

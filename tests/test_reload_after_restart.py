@@ -17,8 +17,8 @@ import pytest
 
 import test_update_all_result
 from test_manager_messages import (GIT_URL, PIP, SNAPSHOT, URL, answer, disable_broken_pack, in_snapshot_manager, install_by_git_url, install_pip,
-                                   last_batch, open_snapshot_manager, report_queue, update_all)
-from test_update_all_result import BOOT, open_menu
+                                   last_batch, open_snapshot_manager, report_queue, reserved, toggle_menu, update_all)
+from test_update_all_result import BOOT, RESERVED, open_menu
 
 page = test_update_all_result.page
 
@@ -35,8 +35,15 @@ class Flow:
 def disable_in_the_custom_nodes_manager(page):
     disable_broken_pack(page)
     batch = last_batch(page)
+    answer(page, RESERVED, reserved({"comfyui-broken": {"kind": "disable", "version": None}}))
     report_queue(page, {"status": "batch-done", "batch_id": batch["batch_id"], "remaining_batch_count": 0, "restart_required": True,
                         "nodepack_result": {batch["disable"][0]["ui_id"]: "success"}, "model_result": {}})
+
+
+def open_the_menu_after_an_update_of_comfyui_was_scheduled(page):
+    answer(page, RESERVED, reserved({"/comfyui": {"kind": "update-comfyui", "version": None}}))
+    toggle_menu(page)
+    toggle_menu(page)
 
 
 def after_answer(drive, path, body, status=200, content_type=None):
@@ -56,10 +63,12 @@ def pip(page):
 
 WAITING = [
     Flow("update-all", update_all, TITLE % "Update All"),
-    Flow("git-url", git_url, TITLE % "Nodepack installed"),
+    Flow("git-url", git_url, TITLE % "Install scheduled"),
     Flow("pip", pip, TITLE % "Pip packages scheduled"),
     Flow("snapshot", in_snapshot_manager("Restore"), "document.querySelector('#cm-reboot-button2')"),
     Flow("custom-nodes-manager", disable_in_the_custom_nodes_manager, "document.querySelector('.cn-manager-restart')?.checkVisibility()"),
+    Flow("menu-of-a-page-loaded-after-an-update-of-comfyui-was-scheduled", open_the_menu_after_an_update_of_comfyui_was_scheduled,
+         "[...document.querySelectorAll('button')].some((button) => button.innerText.trim() == 'Cancel ComfyUI update')"),
 ]
 GIT_URL_FLOW = WAITING[1]
 NOT_WAITING = [

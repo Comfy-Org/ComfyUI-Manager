@@ -19,33 +19,34 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
+from _install_flags_testutil import _import_real
 from legacy_html_testutil import PACKAGE, load_functions
 from legacy_html_testutil import generated_models
 
 
 class Core:
-    def __init__(self, stable=("skip", None), nightly="skip"):
-        self.stable, self.nightly = stable, nightly
+    """The check of an update or a switch of ComfyUI answers `outcome(reserved_actions)`: a plan, which the queue schedules,
+    or a refusal."""
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+        self.reserved_actions = None
         self.unified_manager = SimpleNamespace(reload=self.reload)
-        self.switched = []
         self.version_str = "V"
 
     async def reload(self, *args, **kwargs):
         pass
 
-    def update_to_stable_comfyui(self, path):
-        return self.stable
+    def check_update_comfyui(self, stable):
+        return self.outcome(self.reserved_actions)
 
-    def update_path(self, path):
-        return self.nightly
-
-    def switch_comfyui(self, tag):
-        self.switched.append(tag)
+    def check_switch_comfyui(self, version):
+        return self.outcome(self.reserved_actions)
 
     def is_comfyui_downgrade(self, tag):
         return False
 
-    def install_manager_requirements(self, path):
+    def take_back_put_off_deletion(self, outcome):
         pass
 
     def get_config(self):
@@ -80,7 +81,7 @@ def run(monkeypatch, tmp_path, core, queue_request):
         ValidationError=ValidationError, get_now=stamps.get_now,
         get_timestamp_for_filename=stamps.get_timestamp_for_filename, core=core, args=SimpleNamespace(),
         folder_paths=SimpleNamespace(__file__=str(tmp_path / "ComfyUI/folder_paths.py")), model_dir_name_map={},
-        context=SimpleNamespace(manager_batch_history_path=str(tmp_path)),
+        context=SimpleNamespace(manager_batch_history_path=str(tmp_path)), reserved_actions=core.reserved_actions,
         security_utils=SimpleNamespace(reject_non_json_post=lambda request: None,
                                        is_allowed_security_level=lambda level: True,
                                        get_safe_file_path=safe_path["get_safe_file_path"]),
@@ -125,14 +126,42 @@ def switch(version):
     return "comfyui_switch_version", request(body={"ver": version, "client_id": "client-1", "ui_id": "ui-1"})
 
 
+def an_update_to_the_release(reserved_actions):
+    return reserved_actions.Plan("update-comfyui", {"stable": True})
+
+
+def an_update_to_nightly(reserved_actions):
+    return reserved_actions.Plan("update-comfyui", {"stable": False})
+
+
+def a_switch(reserved_actions):
+    return reserved_actions.Plan("switch-comfyui", {"version": "v0.49.1", "from": "0" * 40})
+
+
+def at_the_version(reserved_actions):
+    return SimpleNamespace(result=True, action="skip", msg="ComfyUI is already at v0.49.1")
+
+
+def refused(reserved_actions):
+    return SimpleNamespace(result=False, action="update-comfyui", msg="ComfyUI has no remote to update from")
+
+
+@pytest.fixture
+def scheduled(core, monkeypatch, tmp_path_factory):
+    core.reserved_actions = _import_real("comfyui_manager.common.reserved_actions")
+    # not in tmp_path, which holds the batch record alone
+    monkeypatch.setattr(core.reserved_actions.context, "manager_startup_script_path", str(tmp_path_factory.mktemp("startup-scripts")))
+
+
 @pytest.mark.parametrize("core, queue_request, result, status", [
-    (Core(stable=("updated", "v0.49.1")), update("true"), "success-stable-v0.49.1", "success"),
-    (Core(nightly="updated"), update("false"), "success-nightly", "success"),
-    (Core(), switch("v0.49.1"), "success-switched-v0.49.1", "success"),
-    (Core(stable=("skip", None)), update("true"), "skip", "skip"),
-    (Core(stable=("fail", None)), update("true"), "fail", "error"),
-], ids=["updated to the stable version", "updated to nightly", "switched to a version", "up to date", "failed"])
-def test_a_client_is_told_the_result_of_a_comfyui_update_with_its_status(monkeypatch, tmp_path, core, queue_request,
+    (Core(an_update_to_the_release), update("true"), "success", "success"),
+    (Core(an_update_to_nightly), update("false"), "success", "success"),
+    (Core(a_switch), switch("v0.49.1"), "success", "success"),
+    (Core(at_the_version), switch("v0.49.1"), "skip", "skip"),
+    (Core(refused), update("true"), "ComfyUI has no remote to update from", "error"),
+], ids=["update to the stable version scheduled", "update to nightly scheduled", "switch scheduled", "already at the version",
+        "refused"])
+def test_a_client_is_told_the_result_of_a_comfyui_update_with_its_status(monkeypatch, tmp_path, scheduled, core, queue_request,
                                                                           result, status):
     told = run(monkeypatch, tmp_path, core, queue_request)
 
@@ -144,13 +173,14 @@ def test_a_client_is_told_the_result_of_a_comfyui_update_with_its_status(monkeyp
 
 
 @pytest.mark.parametrize("core, queue_request, counts", [
-    (Core(stable=("updated", "v0.49.1")), update("true"), ("success", 1, 0, 0)),
-    (Core(nightly="updated"), update("false"), ("success", 1, 0, 0)),
-    (Core(), switch("v0.49.1"), ("success", 1, 0, 0)),
-    (Core(stable=("skip", None)), update("true"), ("skipped", 0, 0, 1)),
-    (Core(stable=("fail", None)), update("true"), ("failed", 0, 1, 0)),
-], ids=["updated to the stable version", "updated to nightly", "switched to a version", "up to date", "failed"])
-def test_the_batch_record_counts_a_comfyui_update_by_its_outcome(monkeypatch, tmp_path, core, queue_request, counts):
+    (Core(an_update_to_the_release), update("true"), ("success", 1, 0, 0)),
+    (Core(an_update_to_nightly), update("false"), ("success", 1, 0, 0)),
+    (Core(a_switch), switch("v0.49.1"), ("success", 1, 0, 0)),
+    (Core(at_the_version), switch("v0.49.1"), ("skipped", 0, 0, 1)),
+    (Core(refused), update("true"), ("failed", 0, 1, 0)),
+], ids=["update to the stable version scheduled", "update to nightly scheduled", "switch scheduled", "already at the version",
+        "refused"])
+def test_the_batch_record_counts_a_comfyui_update_by_its_outcome(monkeypatch, tmp_path, scheduled, core, queue_request, counts):
     batch = run(monkeypatch, tmp_path, core, queue_request).batch
 
     assert (batch["operations"][0]["result"], batch["successful_operations"], batch["failed_operations"],

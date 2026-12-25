@@ -129,7 +129,92 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/ManagerPackInstalled'
           description: Map of currently installed node packages by name
-      required: [history, running_queue, pending_queue, installed_packs]
+        reserved_packs:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The actions reserved for the next start, keyed as the reserved map of ReservedActionsResponse
+      required: [history, running_queue, pending_queue, installed_packs, reserved_packs]
+    ReservedActionKind:
+      type: string
+      enum: [install, reinstall, uninstall, update, fix, enable, disable, update-comfyui, switch-comfyui]
+      description: The kind of a reserved action; update-comfyui and switch-comfyui are actions on ComfyUI itself
+    ReservedAction:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReservedActionKind'
+        version:
+          type: [string, "null"]
+          description: The version that an install, a reinstall, an enable or a switch of ComfyUI puts in place, null for the other kinds
+      required: [kind, version]
+    ReservedActionResult:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReservedActionKind'
+        status:
+          $ref: '#/components/schemas/ReservedActionStatus'
+        msg:
+          type: string
+          description: What the action reported, for an error or a skip; empty when it reported nothing
+        git_url:
+          type: boolean
+          description: True for an install from a Git URL
+        deletions_put_off:
+          type: array
+          items:
+            type: string
+          description: For an uninstall that could not delete some folders, the folders whose deletion it put off to the start; a start that carries out put-off deletions reports the uninstall as `success` once none of them is left
+      required: [kind, status, msg]
+    ReservedActionStatus:
+      type: string
+      enum: [success, skip, error]
+      description: How a reserved action ended
+    ReservedActionsResponse:
+      type: object
+      properties:
+        reserved:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The reserved actions by nodepack. A registry or nightly nodepack is keyed by its registry id in lower case, an unknown nodepack by its folder name as written. The update or the version switch of ComfyUI is keyed by `/comfyui`.
+        last_result:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedActionResult'
+          description: What the last start reported for each action it carried out, empty when there was none
+        last_applied_at:
+          type: [string, "null"]
+          description: When the last start carried out the reserved actions (ISO 8601, UTC), null when none did
+        last_unreadable:
+          type: [object, "null"]
+          description: The scheduled actions that the last start could not read, and so did not carry out but set aside once under the file name given; null when it could read them
+          properties:
+            file:
+              type: string
+              description: The name the file was set aside under, in the startup-scripts folder
+            reason:
+              type: string
+              description: Why it could not be read
+          required: [file, reason]
+      required: [reserved, last_result, last_applied_at, last_unreadable]
+    ReservedCancelRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          description: The key whose reservation is canceled, as the reserved map gives it (a registry id in lower case, the folder name of an unknown nodepack as written, or `/comfyui`)
+      required: [id]
+    ReservedCancelResponse:
+      type: object
+      properties:
+        reserved:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReservedAction'
+          description: The reserved actions after the cancel
+      required: [reserved]
     # WebSocket Message Models
     ManagerMessageName:
       type: string
@@ -350,6 +435,10 @@ components:
         node_ver:
           type: [string, 'null']
           description: Current version of the node package
+        keep_scheduled:
+          type: boolean
+          description: Leave an action already scheduled for the nodepack as it is, instead of replacing it with this update
+          default: false
       required: [node_name]
     UpdateComfyUIParams:
       type: object
@@ -1151,6 +1240,88 @@ paths:
         '500':
           description: Internal Server Error.
 
+  /v2/manager/reserved:
+    get:
+      summary: Get the reserved nodepack actions
+      description: Nodepack tasks are not carried out at once. Each one reserves an action for its nodepack, which the next start of ComfyUI carries out. Returns the reserved actions, and what the last start reported and when.
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservedActionsResponse'
+  /v2/manager/reserved/cancel:
+    post:
+      summary: Cancel the reserved action of a nodepack
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservedCancelRequest'
+      responses:
+        '200':
+          description: The reservation is canceled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservedCancelResponse'
+        '400':
+          description: Content-Type is not application/json, or the body is not a JSON object with an `id` that is a string
+        '403':
+          description: Security policy violation
+        '404':
+          description: The nodepack has no reserved action
+        '409':
+          description: The action scheduled for the key changed while it was canceled; nothing was canceled
+  /v2/customnode/install/git_url:
+    post:
+      summary: Install a nodepack by its Git URL (legacy UI only)
+      description: Served by the legacy server (`--enable-manager-legacy-ui`). Checks the install and schedules it for the next start; an address that is already installed cancels what is scheduled for its nodepack and schedules nothing. Allowed only when `allow_git_url_install` is on and ComfyUI listens on a loopback address or `network_mode` is `personal_cloud`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  description: The Git URL, optionally with `@<commit>`
+              required: [url]
+      responses:
+        '200':
+          description: What the request changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changed:
+                    type: boolean
+                    description: False when the request scheduled and canceled nothing
+                  scheduled:
+                    type: string
+                    description: The kind of the action it scheduled, `install`
+                  canceled:
+                    type: string
+                    description: The kind of the scheduled action it canceled
+                required: [changed]
+        '400':
+          description: "The reason as text: Content-Type is not application/json, the body is not a JSON object with a `url`, an address with a user or a password is not installed from the page, the address is not a Git URL, or a nodepack is in the way (`Already exists: '<folder>'`)"
+        '403':
+          description: "`allow_git_url_install` is off, or ComfyUI listens on another address than a loopback one and `network_mode` is not `personal_cloud`"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reason:
+                    type: string
+                    description: "`allow_git_url_install`"
   /v2/manager/queue/reset:
     post:
       summary: Reset queue
@@ -1182,7 +1353,7 @@ paths:
   /v2/manager/queue/update_comfyui:
     post:
       summary: Update ComfyUI
-      description: Queues an update operation for ComfyUI itself. Parameters are read from the query string. The request has no body and needs the Content-Type `application/json`.
+      description: Queues the update of ComfyUI itself; the task reserves it for the next start. Parameters are read from the query string. The request has no body and needs the Content-Type `application/json`.
       parameters:
         - $ref: '#/components/parameters/clientIdRequiredParam'
         - $ref: '#/components/parameters/uiIdRequiredParam'
@@ -1279,7 +1450,7 @@ paths:
   /v2/customnode/dependency_changes:
     post:
       summary: List the installed pip packages an install would change
-      description: Takes the parameters of an install task, installs nothing. Reads the `requirements.txt` of the version that would be installed and asks the installer in use what each line would install, with one dry run for a line. Only the lines that the install would run are asked. A version that is in `custom_nodes` has none. Where the install puts its pip commands off to the next start of ComfyUI (on Windows, with `always_lazy_install`, and for a switch from another registry version), the line of a package that is installed is left out, unless the line asks for a newer version. Answers with the packages that are installed and would get another version; for a package that two lines would install, the version is that of the later line. A package that would be added is not listed. The installer is asked to build no package, so a line whose packages the installer does not tell without a build is not checked and is in `not_checked`, and the other lines are checked. uv is asked for every line but an editable. pip is asked for a line that names a package with its versions, and not for one that names a path, an address or an index; with pip one build is left, that of a dependency which a wheel of an index names by its address. The installer runs in an empty folder of its own and gets nothing of the nodepack but the line, so a line that names a file or a folder of the nodepack is not checked, and with uv no line of a nodepack that has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`) is. The installer answers with the newest versions that it can install from wheels alone, so where a release or a package that it needs has no wheel and an older release has, the answer is that of the older release, while the install builds the newer one. Each line is checked against the packages installed now, while the install runs a line after the lines before it have changed the packages and repairs some packages afterwards, so its result can differ, and what the `install.py` of the nodepack installs is not known. With `use_unified_resolver` an install runs no pip command, and no check is made, so the answer is 422, for a flagged version too.
+      description: Takes the parameters of an install task, installs nothing. Reads the `requirements.txt` of the version that would be installed and asks the installer in use what each line would install, with one dry run for a line. The check asks what the task would schedule, as the queue does, and schedules nothing. A task for a version that is in `custom_nodes` schedules no install and has no change. The start of ComfyUI that carries an install out runs every line, and every line is asked. Answers with the packages that are installed and would get another version; for a package that two lines would install, the version is that of the later line. A package that would be added is not listed. The installer is asked to build no package, so a line whose packages the installer does not tell without a build is not checked and is in `not_checked`, and the other lines are checked. uv is asked for every line but an editable. pip is asked for a line that names a package with its versions, and not for one that names a path, an address or an index; with pip one build is left, that of a dependency which a wheel of an index names by its address. The installer runs in an empty folder of its own and gets nothing of the nodepack but the line, so a line that names a file or a folder of the nodepack is not checked, and with uv no line of a nodepack that has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`) is. The installer answers with the newest versions that it can install from wheels alone, so where a release or a package that it needs has no wheel and an older release has, the answer is that of the older release, while the install builds the newer one. Each line is checked against the packages installed now, while the start runs a line after the actions that are scheduled before this one and the lines before it have changed the packages and repairs some packages afterwards, so its result can differ, and what the `install.py` of the nodepack installs is not known. With `use_unified_resolver` in `config.ini`, unless dependency management is off, that start runs no pip command for one nodepack and resolves the requirements of all nodepacks together, so no check is made and the answer is 422.
       security:
         - securityLevel: []
       requestBody:
@@ -1296,15 +1467,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/DependencyChangesResponse'
         '400':
-          description: The request is not the parameters of an install task, or the version is flagged. For a flagged version the text is the reason its install task fails with.
+          description: The request is not the parameters of an install task, or the task would fail without being scheduled, as for a version that is flagged or not found. The text is the reason the task fails with.
           content:
             text/plain:
               schema:
                 type: string
         '403':
-          description: The security level does not allow an install of this version, as for an install task
+          description: The security level does not allow an install of this version, as for an install task, or on the legacy server the enable that it queues for the row
+        '404':
+          description: The legacy server refuses the row as it refuses its install, as for a repository that no list has while its installs are turned off
         '422':
-          description: The check was not made. The text is the reason. For a version that cannot be resolved it is the reason an install task of these parameters fails with, for a download or a clone that fails it says which, and for a `requirements.txt` that is a link to a file outside the repository it says so.
+          description: The task can be scheduled, and the check was not made. The text is the reason. For a download or a clone that fails it says which, and for a `requirements.txt` that is a link to a file outside the repository it says so.
           content:
             text/plain:
               schema:
@@ -1404,7 +1577,7 @@ paths:
   /v2/comfyui_manager/comfyui_switch_version:
     post:
       summary: Switch ComfyUI version
-      description: Switches to a specified ComfyUI version. Gated at `high+` security level; returns 403 under the default `normal` profile. Parameters are read from a JSON request body (migrated from query string in v4.2 — see CHANGELOG Migration notes).
+      description: Reserves the switch of ComfyUI to a specified version for the next start. Gated at `high+` security level; returns 403 under the default `normal` profile. Parameters are read from a JSON request body (migrated from query string in v4.2 — see CHANGELOG Migration notes).
       security:
         - securityLevel: []
       requestBody:
@@ -1415,9 +1588,9 @@ paths:
               $ref: '#/components/schemas/ComfyUISwitchVersionParams'
       responses:
         '200':
-          description: Version switch queued successfully
+          description: Version switch reserved, or queued to be reserved
         '400':
-          description: Invalid JSON body, missing required fields, or error switching version
+          description: Invalid JSON body, missing required fields, or a version that the ComfyUI repository does not have
         '403':
           description: Security level below `high+` — request rejected
   # Configuration Endpoints (v2)
