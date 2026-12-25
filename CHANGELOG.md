@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### `cm-cli save-snapshot --output` says the path it saved to
+
+For a `.json` path, `cm-cli save-snapshot --output <path>` said the snapshot was saved
+as the part of the file name between its last two dots, without the folder:
+`--output backups/snapshot.json` said `snapshot.json`, and
+`--output backup.2026.12.25.json` said `25.json`. It now says the path it was given,
+as it already did for a `.yaml` path.
+
 ### An install can ask before it changes installed pip packages
 
 The settings of the Manager menu have a new one, **Dependency**. With **Ask
