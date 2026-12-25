@@ -555,6 +555,10 @@ class UnifiedManager:
             if version_spec is None:
                 return None
 
+        # the registry API answers only to the id in its own letter case
+        if version_spec != 'unknown' and node_name in self.cnr_map:
+            node_name = self.cnr_map[node_name]['id']
+
         return node_name, version_spec, len(spec) > 1
 
     def resolve_from_path(self, fullpath):

@@ -23,13 +23,28 @@ scope['show_versions'] = Mock()
 
 
 @pytest.mark.parametrize('act, name, line', [
-    ('install_node', 'On-pack', '[ SKIP ] On-pack => Already installed'),
-    ('disable_node', 'On-pack', '[DISABLED] On-pack'),
+    ('install_node', 'On-pack', '[ SKIP ] on-pack => Already installed'),
+    ('disable_node', 'On-pack', '[DISABLED] on-pack'),
     ('uninstall_node', 'On-pack', '[UNINSTALLED] On-pack'),
-    ('enable_node', 'off-pack', '[ENABLED] off-pack'),
+    ('enable_node', 'off-pack', '[ENABLED] Off-pack'),
 ])
 def test_an_installed_nodepack_is_found_by_its_id_in_any_letter_case(act, name, line):
     assert run(INSTALLED + f'''
 scope[{act!r}]({name!r})
 print(json.dumps(said()))
 ''') == [line]
+
+
+@pytest.mark.parametrize('act, name, asked', [
+    ('update_node', 'On-pack', ['on-pack', None]),
+    ('install_node', 'On-pack@2.0.0', ['on-pack', '2.0.0']),
+    ('install_node', 'New-pack@2.0.0', ['new-pack', '2.0.0']),
+])
+def test_the_registry_is_asked_with_its_own_id(act, name, asked):
+    assert run(INSTALLED + f'''
+manager.cnr_map['new-pack'] = {{'id': 'new-pack', 'latest_version': {{'version': '2.0.0'}}}}
+scope, _ = cm_cli('install_node', 'update_node')
+scope.update(core=core, show_versions=Mock())
+scope[{act!r}]({name!r})
+print(json.dumps(cnr_utils.install_node.call_args.args))
+''') == asked
