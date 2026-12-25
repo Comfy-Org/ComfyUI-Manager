@@ -1,6 +1,36 @@
 {
     "custom_nodes": [
         {
+            "author": "sorryhyun",
+            "title": "Flex Attention [REMOVED]",
+            "reference": "https://github.com/sorryhyun/comfyui-flex-attention",
+            "files": [
+                "https://github.com/sorryhyun/comfyui-flex-attention"
+            ],
+            "install_type": "git-clone",
+            "description": "Flex Attention (torch.compile) node for ComfyUI. Uses PyTorch's built-in flex_attention with torch.compile — no extra dependencies, works on any GPU. Falls back to PyTorch SDPA when masks are present."
+        },
+        {
+            "author": "Mister-Link",
+            "title": "ComfyUI-Qwen-TeleStyle [REMOVED]",
+            "reference": "https://github.com/Mister-Link/ComfyUI-Qwen-TeleStyle",
+            "files": [
+                "https://github.com/Mister-Link/ComfyUI-Qwen-TeleStyle"
+            ],
+            "install_type": "git-clone",
+            "description": "Reproduces Qwen TeleStyle's style-transfer pipeline as native ComfyUI nodes with weights read directly from ComfyUI's model folders."
+        },
+        {
+            "author": "ImmortalPie",
+            "title": "PonySwitch Node [REMOVED]",
+            "reference": "https://github.com/ImmortalPie/ComfyUI-PonySwitch",
+            "files": [
+                "https://github.com/ImmortalPie/ComfyUI-PonySwitch"
+            ],
+            "install_type": "git-clone",
+            "description": "The PonySwitch node is a custom node for ComfyUI that modifies prompts based on a toggle switch and adds configurable pony tags."
+        },
+        {
             "author": "leacvikas0",
             "title": "ComfyUI-Presence [WIP] [REMOVED]",
             "reference": "https://github.com/leacvikas0/ComfyUI-Presence",
