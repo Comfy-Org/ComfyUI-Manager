@@ -1,10 +1,11 @@
 import json
-import subprocess
-import sys
+import os
+import tempfile
 import textwrap
 
 import pytest
 
+import warm_python
 from manager_test_utils import GLOB_DIR
 
 VALUES = {
@@ -13,6 +14,7 @@ VALUES = {
     "db_mode": ["cache", "local", "remote"],
     "update_policy": ["stable-comfyui", "nightly-comfyui"],
     "component_policy": ["workflow", "higher", "mine"],
+    "dependency_policy": ["none", "ask"],
 }
 NON_DEFAULT = {key: values[1] for key, values in VALUES.items()}
 
@@ -51,8 +53,8 @@ CHILD = textwrap.dedent(
 
 
 def read(written, changes=()):
-    done = subprocess.run([sys.executable, "-c", CHILD, json.dumps([written, list(changes), str(GLOB_DIR)])],
-                          capture_output=True, text=True, timeout=180)
+    with tempfile.TemporaryDirectory() as tmp:
+        done = warm_python.run(CHILD, json.dumps([written, list(changes), str(GLOB_DIR)]), timeout=180, env={**os.environ, "TMPDIR": tmp})
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.loads(done.stdout.strip().splitlines()[-1])
     return result["settings"], "\n".join(result["warnings"]), result["file"]

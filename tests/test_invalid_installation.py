@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from js_lift import NODE, JsSource, line_containing, parse, run_node, slice_braced
+from js_lift import NODE, TEXT_OF_HTML, JsSource, line_containing, parse, run_node, slice_braced
 from test_install_flags_config import _run_child
 
 PRELUDE = '''
@@ -144,9 +144,11 @@ def load_the_registry_list():
         manager.cnr_map[cnr['id']] = cnr
         manager.repo_cnr_map[cnr['repository']] = cnr
 
-def clone_stand_in(fails=False):
+def clone_stand_in(fails=False, cloned=None):
     def clone(url, path, **kwargs):
         path = pathlib.Path(path)
+        if cloned is not None:
+            cloned.append([url, path.name])
         (path / '.git').mkdir(parents=True)
         if fails:
             raise OSError('the remote end hung up unexpectedly')
@@ -1624,12 +1626,14 @@ for nodes in (['all'], ['ComfyUI-Bar']):
                  'cmd_ctx': SimpleNamespace(no_deps=False)}
     cm_cli_function('update_node', namespace)
     cm_cli_function('update_parallel', namespace)(nodes)
-    outs.append([x.strip() for x in out.getvalue().splitlines()])
+    outs.append([x.strip().replace(os.sep, '/').replace(tmp.replace(os.sep, '/'), '<tmp>') for x in out.getvalue().splitlines()])
 emit(outs)
 ''')
     every, by_folder_name = data
-    assert every == [f"1/1 [  SKIPPED  ]: {'comfyui-foo':50} => Up to date", '[1/1] Post update: comfyui-foo@None']
-    assert by_folder_name == ["ERROR: An error occurred while updating 'ComfyUI-Bar'.", '[1/1] Post update: ComfyUI-Bar@unknown']
+    assert every == [f"1/1 [  SKIPPED  ]: {'comfyui-foo':50} => Up to date"]
+    assert by_folder_name == ["ERROR: An error occurred while updating 'ComfyUI-Bar'.",
+                              "Cannot update 'ComfyUI-Bar': this nodepack was not installed through ComfyUI-Manager, or its installation is damaged, "
+                              "so the Manager cannot update it. Reinstalling deletes its folder (<tmp>/custom_nodes/ComfyUI-Bar) and installs the nodepack again."]
 
 
 def test_cm_cli_uninstall_by_name_deletes_the_valid_clone_and_leaves_the_invalid_copies():
@@ -1698,7 +1702,9 @@ def legacy_page():
         js.lift_declaration('common.js', 'export function sanitizeHTML('),
         line_containing(manager, 'const INVALID_INSTALLATION_GUIDANCE ='),
         'const messages = [], confirmations = [];',
-        'const show_message = (msg) => messages.push(msg);',
+        TEXT_OF_HTML,
+        "const show_message = ({ title, text, lists = [], hint }) => messages.push([title, text, "
+        "...lists.flatMap(({ items }) => items.flatMap((item) => [item.name, item.reason])), hint].filter(Boolean).join('\\n'));",
         'const customConfirm = async (msg) => { confirmations.push(msg); return false; };',
         'const sanitizeUrl = (url) => url;',
         'const self = {};',
@@ -1729,12 +1735,11 @@ def test_the_legacy_page_explains_an_invalid_installation():
     assert page['cell'] == ['button', 'br', 'a']
     assert page['marker'] == {'label': 'INVALID INSTALLATION \u2197', 'tooltip': GUIDANCE}
     [dialog] = page['dialog']
-    assert "The 'ComfyUI-Foo' nodepack is an invalid installation." in dialog
-    assert GUIDANCE in dialog
+    assert dialog.split("\n") == ["Invalid installation", "ComfyUI-Foo", GUIDANCE, "To fix it, click Reinstall in the Action column of its row."]
     assert buttons.tags == ['button']
     assert dict(buttons.attrs)['title'] == GUIDANCE
     assert page['confirmations'] == ['Reinstall ComfyUI-Foo? This deletes its folder and installs the nodepack again.',
-                                     'Reinstall 3 custom nodes? This deletes their folders and installs the nodepacks again.']
+                                     'Reinstall 3 nodepacks? This deletes their folders and installs the nodepacks again.']
 
     for text in (page['marker']['label'], page['marker']['tooltip'], dialog, page['buttons'], *page['confirmations']):
         assert '.git' not in text and '.tracking' not in text

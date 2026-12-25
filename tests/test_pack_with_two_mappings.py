@@ -1,12 +1,16 @@
+import ast
 import json
 import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from js_lift import NODE, JsSource, run_node, slice_braced, slice_object_entry
+from manager_test_utils import GLOB_DIR
+from test_queue_node_install_spec import load_unknown_node_id
 
 JS = JsSource(Path(os.environ.get("MANAGER_JS_DIR") or (Path(__file__).resolve().parent.parent / "js")))
 MANAGER = "custom-nodes-manager.js"
@@ -37,6 +41,14 @@ class NodesFlyover(HTMLParser):
             self.nodes[self.row].append(data)
 
 
+def served(mappings):
+    found = [n for n in ast.parse((GLOB_DIR / "manager_core.py").read_text(encoding="utf-8")).body
+             if isinstance(n, ast.FunctionDef) and n.name == "map_to_unified_keys"]
+    core = {"unified_manager": SimpleNamespace(get_cnr_by_repo=lambda url: None), "unknown_node_id": load_unknown_node_id()}
+    exec(compile(ast.Module(body=found, type_ignores=[]), "manager_core.py", "exec"), core)
+    return core["map_to_unified_keys"](mappings)
+
+
 def shown(packs, mappings, fields={}):
     source = JS.text(MANAGER)
     column = slice_object_entry(source, 'id: "nodes",')
@@ -64,7 +76,7 @@ def shown(packs, mappings, fields={}):
     """ % (JS.lift_declaration("common.js", "export function sanitizeHTML("),
            JS.lift_declaration("common.js", "export const icons = "),
            column[column.index("formatter:") + len("formatter:"):].strip(),
-           json.dumps(mappings),
+           json.dumps(served(mappings)),
            slice_braced(source, "\tasync loadNodes(node_packs) "),
            JS.lift_span(MANAGER, "\tshowNodes(d) {", "\t\tthis.flyover.show(titleHtml, bodyHtml);\n\t}"),
            json.dumps({key: {"key": key, "title": key, "hash": key, "state": "enabled", **fields.get(key, {})} for key in packs}))

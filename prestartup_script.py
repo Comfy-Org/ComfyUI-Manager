@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 import atexit
@@ -656,24 +655,7 @@ def is_installed(name, reinstall=False):
             print(f"[ComfyUI-Manager] skip black listed pip installation: '{name}'")
         return True
 
-    pkg_name, extras, clauses = manager_util.parse_pip_spec(name)
-    if extras:
-        return False  # extras to add: let pip decide
-
-    if clauses and clauses[0][0] == '@':
-        return not reinstall and manager_util.installed_from(clauses[0][1], pkg_name) is not None
-
-    if pkg_name is None:
-        return False  # a path or an option: let pip decide
-
-    pkg = manager_util.get_installed_packages().get(pkg_name)
-    if pkg is None:
-        return False  # update if not installed
-
-    if manager_util.requires_newer_version(clauses, pkg):
-        return False
-
-    return True       # prevent downgrade
+    return manager_util.is_requirement_installed(name, reinstall)
 
 
 if not _has_system_user_api:
@@ -828,7 +810,7 @@ def execute_startup_script():
     def execute_lazy_delete(path):
         # Validate to prevent arbitrary paths from being deleted
         if path not in get_custom_node_paths():
-            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a custom node path, so the deletion has been canceled.")
+            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a nodepack path, so the deletion has been canceled.")
             return
 
         if not os.path.exists(path):
@@ -836,7 +818,7 @@ def execute_startup_script():
             return
 
         try:
-            shutil.rmtree(path)
+            manager_util.force_rmtree(path)
             logging.info(f"## ComfyUI-Manager: DELETE => '{path}'")
         except Exception as e:
             logging.error(f"## ComfyUI-Manager: Failed to delete '{path}' ({e})")

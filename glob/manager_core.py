@@ -3,6 +3,7 @@ description:
     `manager_core` contains the core implementation of the management functions in ComfyUI-Manager.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -12,11 +13,12 @@ import re
 import shutil
 import configparser
 import platform
+import tempfile
 from datetime import datetime
 
 import git
 from git.remote import RemoteProgress
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from tqdm.auto import tqdm
 import time
 import yaml
@@ -51,7 +53,7 @@ def print(*objects, sep=" ", end="\n", file=None, style=None):
     console.print(*objects, sep=sep, end=end, style=style, highlight=style is None, markup=False, emoji=False, soft_wrap=True)
 
 
-version_code = [3, 44]
+version_code = [3, 46]
 version_str = f"V{version_code[0]}.{version_code[1]}" + (f'.{version_code[2]}' if len(version_code) > 2 else '')
 
 
@@ -320,6 +322,8 @@ class ManagedResult:
         self.result = True
         self.to_path = None
         self.msg = None
+        self.reason = None
+        self.not_checked = []
         self.target = None
         self.postinstall = lambda: True
         self.ver = None
@@ -327,9 +331,10 @@ class ManagedResult:
     def append(self, item):
         self.items.append(item)
 
-    def fail(self, msg):
+    def fail(self, msg, reason=None):
         self.result = False
         self.msg = msg
+        self.reason = msg if reason is None else reason
         return self
 
     def with_target(self, target):
@@ -792,9 +797,12 @@ class UnifiedManager:
 
             for x in cnrs:
                 self.cnr_map[x['id']] = x
-                if 'repository' in x:
-                    normalized_url = git_utils.normalize_url(x['repository'])
-                    self.repo_cnr_map[normalized_url] = x
+
+            with_repository = [x for x in cnrs if 'repository' in x]
+            # an entry written with a slash at the end goes in first, so that it takes the key of a repository from no other entry
+            written_with_slash_first = sorted(with_repository, key=lambda x: not x['repository'].endswith('/'))
+            for x in written_with_slash_first:
+                self.repo_cnr_map[git_utils.normalize_url(x['repository'])] = x
 
         # reload node status info from custom_nodes/*
         for custom_nodes_path in folder_paths.get_folder_paths('custom_nodes'):
@@ -836,8 +844,7 @@ class UnifiedManager:
             try:
                 for y in x['files']:
                     if 'github.com' in y and not (y.endswith('.py') or y.endswith('.js')):
-                        repo_name = y.split('/')[-1]
-                        res[repo_name] = (x, False)
+                        res[unknown_node_id(y)] = (x, False)
 
                 if 'id' in x:
                     if x['id'] not in res:
@@ -882,7 +889,7 @@ class UnifiedManager:
                     added_cnr.add(cnr['id'])
                     node_id = v['id']
                 else:
-                    node_id = v['files'][0].split('/')[-1]
+                    node_id = unknown_node_id(v['files'][0])
                     v['repository'] = v['files'][0]
                 res[node_id] = v
             elif len(v['files']) > 1:
@@ -915,10 +922,7 @@ class UnifiedManager:
                 done = self.processed_install if fixed is None else fixed
                 for line in lines:
                     install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
-                    package_name = ' '.join(install_args)
-                    names_a_path = any(os.path.exists(os.path.join(repo_path, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args)
-                    if names_a_path:
-                        package_name = f'{repo_path}: {package_name}'
+                    package_name = name_in_a_session(install_args, repo_path, repo_path)
                     if install_args and package_name not in done:
                         install_cmd = manager_util.make_pip_cmd(["install", *install_args]) if fixed is None else manager_util.fix_cmd(install_args)
                         res = res and try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
@@ -974,7 +978,7 @@ class UnifiedManager:
         node_info = cnr_utils.install_node(node_id, version_spec)
         if node_info is not None and node_info.status == 'NodeVersionStatusFlagged' and not manager_funcs.is_flagged_install_allowed():
             logging.error(manager_util.FLAGGED_NODEPACK_INSTALL_GUIDANCE)
-            raise PermissionError(manager_util.FLAGGED_NODEPACK_INSTALL_ERROR)
+            raise manager_util.FlaggedInstallNotAllowed(manager_util.FLAGGED_NODEPACK_INSTALL_ERROR)
         return node_info
 
     def cnr_switch_version(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
@@ -1399,24 +1403,26 @@ class UnifiedManager:
         result.append(url)
 
         if 'comfyui-manager' in url.lower():
-            return result.fail(f"ignored: installing '{url}'")
+            return result.fail(f"ignored: installing '{git_utils.url_without_credentials(url)}'")
 
         if not is_valid_url(url):
-            return result.fail(f"Invalid git url: {url}")
+            return result.fail(f"Invalid git url: {git_utils.url_without_credentials(url)}")
 
         if url.endswith("/"):
             url = url[:-1]
+        clone_progress = None
         try:
             # Clone the repository from the remote URL
             clone_url = git_utils.get_url_for_clone(url)
-            print(f"Download: git clone '{clone_url}'")
+            print(f"Download: git clone '{git_utils.url_without_credentials(clone_url)}'")
 
             if not instant_execution and platform.system() == 'Windows':
                 res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
                 if res != 0:
-                    return result.fail(f"Failed to clone repo: {clone_url}")
+                    return result.fail(f"Failed to clone repo: {git_utils.url_without_credentials(clone_url)}")
             else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress())
+                clone_progress = GitProgress()
+                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
                 repo.git.clear_cache()
                 repo.close()
 
@@ -1424,17 +1430,18 @@ class UnifiedManager:
             self.processed_install.discard(os.path.join(repo_path, 'install.py'))
 
             def postinstall():
-                return self.execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
+                return self.execute_install_script(git_utils.url_without_credentials(url), repo_path, instant_execution=instant_execution, no_deps=no_deps)
 
             if return_postinstall:
                 return result.with_postinstall(postinstall)
             else:
                 if not postinstall():
-                    return result.fail(f"Failed to execute install script: {url}")
+                    return result.fail(f"Failed to execute install script: {git_utils.url_without_credentials(url)}")
 
         except Exception as e:
             traceback.print_exc()
-            return result.fail(f"Install(git-clone) error[2]: {url} / {e}")
+            reason = failure_reason(e, clone_progress)
+            return result.fail(f"Install(git-clone) error[2]: {git_utils.url_without_credentials(url)} / {reason}", reason)
 
         print("Installation was successful.")
         return result
@@ -1443,7 +1450,7 @@ class UnifiedManager:
         result = ManagedResult('update-git')
 
         if not os.path.exists(os.path.join(repo_path, '.git')):
-            return result.fail(f'Path not found: {repo_path}')
+            return result.fail(f'Not a git repository: {repo_path}')
 
         # version check
         with git.Repo(repo_path) as repo:
@@ -1474,11 +1481,14 @@ class UnifiedManager:
                     subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', safedir_path])
                     try:
                         remote.fetch()
-                    except Exception:
+                    except Exception as e:
                         print("\n[ComfyUI-Manager] Failed to fixing repository setup. Please execute this command on cmd: \n"
                               "-----------------------------------------------------------------------------------------\n"
                               f'git config --global --add safe.directory "{safedir_path}"\n'
                               "-----------------------------------------------------------------------------------------\n")
+                        return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
+                else:
+                    return result.fail(f"Failed to fetch: {repo_path} / {failure_reason(e)}")
 
             commit_hash = repo.head.commit.hexsha
             if f'{remote_name}/{branch_name}' in repo.refs:
@@ -1508,7 +1518,7 @@ class UnifiedManager:
                 return ManagedResult('skip').with_msg('Up to date')
 
     def unified_update(self, node_id, version_spec=None, instant_execution=False, no_deps=False, return_postinstall=False):
-        orig_print(f"\x1b[2K\rUpdating: {node_id}", end='')
+        orig_print(f"Updating: {node_id}")
 
         if version_spec is None:
             version_spec = self.resolve_unspecified_version(node_id, guess_mode='active')
@@ -1606,6 +1616,104 @@ class UnifiedManager:
             self.active_nodes[node_id] = version_spec, res.to_path
 
         return res
+
+    async def dependency_changes(self, node_id, version_spec, channel=None, mode=None, repo_url=None):
+        """
+        The installed pip packages that an install of the nodepack would move to another version, as the items of the result.
+
+        The requirements are read from the files of that version, in a temporary folder, and the installer
+        tells what each line would install, in one dry run for a line, as the install runs one line at a
+        time. Only the lines that the install runs are asked. An install of a version that is in
+        custom_nodes runs none. An install that puts its pip commands off to the next start of ComfyUI
+        (on Windows, with `always_lazy_install`, and a switch from another registry version) leaves out
+        the line of a package that is installed, unless the line asks for a newer version. An install
+        leaves out a line that an install of this session has run, whether it runs its lines or puts them
+        off; the start that carries out a switch reads the requirements itself and runs such a line.
+
+        A line whose packages the installer does not tell without a build is not checked: it is in
+        `not_checked` of the result, as {'requirement', 'reason'}, and the other lines are checked.
+        manager_util.dry_run_install() says which lines those are.
+
+        A line is checked against the packages installed now. The install runs it after the lines
+        before it have changed the packages, and repairs some packages afterwards (`PIPFixer.fix_broken`),
+        so what it leaves installed can differ. What the `install.py` of the nodepack installs is not known.
+
+        A check that cannot be made is a result that failed. A version that an install refuses as
+        flagged raises FlaggedInstallNotAllowed and is not downloaded.
+        """
+        if repo_url is None and version_spec in ('unknown', 'nightly'):
+            try:
+                repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
+            except InvalidChannel as exc:
+                return ManagedResult('dependency-changes').fail(exc.reason)
+            except LookupError as exc:
+                return ManagedResult('dependency-changes').fail(str(exc))
+
+        return await asyncio.to_thread(self._dependency_changes, node_id, version_spec, repo_url)
+
+    def _dependency_changes(self, node_id, version_spec, repo_url):
+        result = ManagedResult('dependency-changes')
+        # an install leaves a version that is in custom_nodes as it is, or enables it: it runs no pip command
+        if self.is_enabled(node_id, version_spec) or self.is_disabled(node_id, version_spec):
+            return result
+
+        folder = tempfile.mkdtemp(prefix='cm-dependency-changes-')
+        try:
+            source = os.path.join(folder, 'nodepack')
+            if version_spec in ('unknown', 'nightly'):
+                switch = False
+                repo_path = self._git_install_path(node_id)
+                if not is_valid_url(repo_url):
+                    return result.fail(f"Invalid git url: {git_utils.url_without_credentials(repo_url)}")
+                clone_url = git_utils.get_url_for_clone(repo_url)
+                try:
+                    # the files that an install would have: the last commit, and each submodule at the commit that it pins
+                    git.Repo.clone_from(clone_url, source, depth=1, recurse_submodules=True, shallow_submodules=True).close()
+                except git.GitCommandError as e:
+                    return result.fail(failure_reason(e))
+            else:
+                # a switch from another registry version is carried out by the next start of ComfyUI, which reads the requirements itself
+                switch = self.is_enabled(node_id, 'cnr') or self.is_disabled(node_id, 'cnr')
+                repo_path = os.path.join(get_default_custom_nodes_path(), node_id)
+                node_info = self._get_cnr_install_info(node_id, version_spec)
+                if node_info is None or not node_info.download_url:
+                    return result.fail(f'not available node: {node_id}@{version_spec}')
+                try:
+                    manager_downloader.download_url(node_info.download_url, folder, 'nodepack.zip')
+                    extracted = manager_util.extract_package_as_zip(os.path.join(folder, 'nodepack.zip'), source)
+                except Exception as e:
+                    return result.fail(f'Failed to get the archive: {node_id}@{version_spec}: {e}')
+                if extracted is None:
+                    return result.fail(f'Empty archive file: {node_id}@{version_spec}')
+
+            requirements_path = os.path.join(source, 'requirements.txt')
+            if os.path.islink(requirements_path) and not manager_util.is_inside(os.path.realpath(source), os.path.realpath(requirements_path)):
+                return result.fail('requirements.txt is a link to a file outside the repository')
+            if os.path.exists(requirements_path):
+                installed = manager_util.renew_installed_packages()
+                would_install = {}
+                for line in manager_util.robust_readlines(requirements_path):
+                    install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+                    if not install_args or is_blacklisted(install_args[0]):
+                        continue
+                    # an install runs or puts off no line that the session has run, and the start leaves out a package that is installed
+                    if not switch and name_in_a_session(install_args, repo_path, source) in self.processed_install:
+                        continue
+                    if (switch or is_lazy_install()) and manager_util.is_requirement_installed(install_args[0]):
+                        continue
+                    try:
+                        of_the_line = manager_util.dry_run_install(install_args, source, os.path.dirname(repo_path))
+                    except manager_util.NotChecked as e:
+                        result.not_checked.append({'requirement': ' '.join(install_args), 'reason': str(e)})
+                        continue
+                    # one line at a time, as an install runs them: the version of a package that two lines install is that of the later line.
+                    # pip spells the name as that version does, so the two can differ in more than the version.
+                    for installs in of_the_line.items():
+                        would_install[manager_util.normalize_pip_name(installs[0])] = installs
+                result.items = manager_util.version_changes(dict(would_install.values()), installed)
+            return result
+        finally:
+            manager_util.force_rmtree(folder)
 
     async def get_git_install_url(self, node_id, version_spec, channel, mode):
         custom_nodes = await self.get_custom_nodes(channel, mode)
@@ -1743,22 +1851,20 @@ def identify_node_pack_from_path(fullpath):
         cnr_id = cnr_utils.read_cnr_id(fullpath)
         commit_hash = git_utils.get_commit_hash(fullpath)
 
-        github_id = git_utils.normalize_to_github_id(repo_url)
-        if github_id is None:
-            try:
-                github_id = os.path.basename(repo_url)
-            except:
-                logging.warning(f"[ComfyUI-Manager] unexpected repo url: {repo_url}")
-                github_id = module_name
+        aux_id = aux_id_of(repo_url)
 
         if cnr_id is not None:
-            return module_name, commit_hash, cnr_id, github_id
+            return module_name, commit_hash, cnr_id, aux_id
         else:
-            return module_name, commit_hash, '', github_id
+            return module_name, commit_hash, '', aux_id
+
+
+def aux_id_of(url):
+    return git_utils.normalize_to_github_id(url) or os.path.basename(url)
 
 
 def unknown_node_id(url):
-    name = os.path.basename(url)
+    name = os.path.basename(git_utils.normalize_url(url))
     return name[:-4] if name.endswith('.git') else name
 
 
@@ -1975,6 +2081,7 @@ WRITTEN_CONFIG_KEYS = (
     'file_logging',
     'component_policy',
     'update_policy',
+    'dependency_policy',
     'windows_selector_event_loop_policy',
     'model_download_by_agent',
     'downgrade_blacklist',
@@ -2124,6 +2231,7 @@ SETTING_VALUES = {
     'db_mode': ('cache', 'local', 'remote'),
     'update_policy': ('stable-comfyui', 'nightly-comfyui'),
     'component_policy': ('workflow', 'higher', 'mine'),
+    'dependency_policy': ('none', 'ask'),
 }
 
 
@@ -2152,6 +2260,7 @@ def read_config():
                     'file_logging': get_bool('file_logging', True),
                     'component_policy': default_conf.get('component_policy', 'workflow').lower(),
                     'update_policy': default_conf.get('update_policy', 'stable-comfyui').lower(),
+                    'dependency_policy': default_conf.get('dependency_policy', 'none').lower(),
                     'windows_selector_event_loop_policy': get_bool('windows_selector_event_loop_policy', False),
                     'model_download_by_agent': get_bool('model_download_by_agent', False),
                     'downgrade_blacklist': default_conf.get('downgrade_blacklist', '').lower(),
@@ -2193,6 +2302,7 @@ def read_config():
             'file_logging': True,
             'component_policy': 'workflow',
             'update_policy': 'stable-comfyui',
+            'dependency_policy': 'none',
             'windows_selector_event_loop_policy': False,
             'model_download_by_agent': False,
             'downgrade_blacklist': '',
@@ -2286,16 +2396,30 @@ def reserve_script(repo_path, install_cmds):
 
 def try_rmtree(title, fullpath):
     try:
-        shutil.rmtree(fullpath)
+        manager_util.force_rmtree(fullpath)
     except Exception as e:
         logging.warning(f"[ComfyUI-Manager] An error occurred while deleting '{fullpath}', so it has been scheduled for deletion upon restart.\nEXCEPTION: {e}")
         reserve_script(title, ["#LAZY-DELETE-NODEPACK", fullpath])
 
 
+def is_lazy_install():
+    """Whether an install puts its pip commands off to the next start of ComfyUI."""
+    return platform.system() == "Windows" or get_config()['always_lazy_install']
+
+
+def name_in_a_session(install_args, repo_path, files):
+    """The name by which a session remembers that it ran a requirements line for the nodepack of repo_path, whose files are in `files`.
+
+    A line that names a path of the nodepack is another line for each nodepack.
+    """
+    name = ' '.join(install_args)
+    if any(os.path.exists(os.path.join(files, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args):
+        return f'{repo_path}: {name}'
+    return name
+
+
 def try_install_script(url, repo_path, install_cmd, instant_execution=False):
-    if not instant_execution and (
-            (len(install_cmd) > 0 and install_cmd[0].startswith('#')) or platform.system() == "Windows" or get_config()['always_lazy_install']
-    ):
+    if not instant_execution and ((len(install_cmd) > 0 and install_cmd[0].startswith('#')) or is_lazy_install()):
         reserve_script(repo_path, install_cmd)
         return True
     else:
@@ -2509,6 +2633,46 @@ def extract_url_and_commit_id(s):
     else:
         return (s[:index], s[index+1:])
 
+def unwrapped_stderr(error):
+    return error.stderr.strip().removeprefix("stderr: '").removesuffix("'")
+
+
+def common_suffix_length(text, other):
+    count = 0
+    while count < min(len(text), len(other)) and text[-1 - count].lower() == other[-1 - count].lower():
+        count += 1
+    return count
+
+
+def strip_login_before_host(reason, url):
+    authority = re.split('[/?#]', url.partition('://')[2], maxsplit=1)[0]
+    login, _, host = authority.rpartition('@')
+    if not login:
+        return reason
+
+    kept, start = [], 0
+    for at in re.finditer('@(?=' + re.escape(re.sub(r':[0-9]*$', '', host)) + ')', reason, flags=re.IGNORECASE):
+        before = reason[start:at.start()]
+        login_tail = max(common_suffix_length(before, login), common_suffix_length(before, unquote(login)))
+        if login_tail:
+            kept.append(before[:-login_tail])
+            start = at.end()
+    return ''.join(kept) + reason[start:]
+
+
+def failure_reason(error, clone_progress=None, urls=()):
+    git_lines = list(clone_progress.error_lines) if clone_progress else []
+    if isinstance(error, git.GitCommandError):
+        git_lines += [line.strip() for line in unwrapped_stderr(error).splitlines() if line.strip()]
+    why_git_failed = next((line for line in git_lines if line.startswith(('fatal:', 'error:'))), None)
+    last_git_line = git_lines[-1] if git_lines else None
+    first_error_line = str(error).strip().split('\n')[0]
+    reason = why_git_failed or last_git_line or first_error_line or "The terminal log has the reason."
+    for url in filter(None, urls):
+        reason = strip_login_before_host(reason, url)
+    return re.sub(r"(https?://)[^\s/]*@", r"\1", reason, flags=re.IGNORECASE)
+
+
 async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=False):
     await unified_manager.reload('cache')
     await unified_manager.get_custom_nodes('default', 'cache')
@@ -2524,6 +2688,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
 
     if url.endswith("/"):
         url = url[:-1]
+    clone_progress = None
     try:
         cnr = unified_manager.get_cnr_by_repo(url)
         if cnr:
@@ -2533,7 +2698,7 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             new_url, commit_id = extract_url_and_commit_id(url)
             if commit_id != "":
                 url = new_url
-            repo_name = os.path.splitext(os.path.basename(url))[0]
+            repo_name = unknown_node_id(url)
 
             # NOTE: Keep original name as possible if unknown node
             # node_dir = f"{repo_name}@unknown"
@@ -2554,6 +2719,11 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
                 if os.path.exists(disabled_repo_path2):
                     return result.fail(f"Already exists (disabled): '{disabled_repo_path2}'")
 
+            # an earlier install of the URL can have cloned it into a folder of another name
+            installed = unified_manager.unknown_folders_of(repo_name)
+            if installed:
+                return result.fail(f"Already exists: '{installed[0]}'")
+
             print(f"CLONE into '{repo_path}'")
 
             # Clone the repository from the remote URL
@@ -2565,7 +2735,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
                 if res != 0:
                     return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
             else:
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=GitProgress(), env=git_utils.environment_with_credentials(credentials))
+                clone_progress = GitProgress()
+                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=git_utils.environment_with_credentials(credentials))
                 if commit_id!= "":
                     repo.git.checkout(commit_id)
                     repo.git.submodule('update', '--init', '--recursive')
@@ -2580,7 +2751,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
     except Exception as e:
         traceback.print_exc()
         print(f"Install(git-clone) error[1]: {url} / {e}", file=sys.stderr)
-        return result.fail(f"Install(git-clone)[1] error: {url} / {e}")
+        reason = failure_reason(e, clone_progress)
+        return result.fail(f"Install(git-clone)[1] error: {url} / {reason}", reason)
 
 
 def undo_pull(repo, commit):
@@ -2589,6 +2761,17 @@ def undo_pull(repo, commit):
         repo.git.submodule('update', '--recursive')
     except Exception:
         pass
+
+
+def remove_new_files(repo, commit, untracked):
+    """Remove the files of `commit` that are on disk untracked and not in `untracked`, and the folders that this empties."""
+    of_commit = set(repo.git.ls_tree('-r', '--name-only', '-z', commit, with_exceptions=False).split('\0'))
+    for path in (set(repo.untracked_files) & of_commit) - untracked:
+        os.remove(os.path.join(repo.working_dir, path))
+        folder = os.path.dirname(path)
+        while folder and not os.listdir(os.path.join(repo.working_dir, folder)):
+            os.rmdir(os.path.join(repo.working_dir, folder))
+            folder = os.path.dirname(folder)
 
 
 def git_pull(path):
@@ -2601,33 +2784,54 @@ def git_pull(path):
         return __win_check_git_pull(path)
     else:
         repo = git.Repo(path)
+        untracked = set(repo.untracked_files)
 
+        stashed = False
         if repo.is_dirty():
             print(f"STASH: '{path}' is dirty.")
+            stash = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
             repo.git.stash()
+            # git stashes nothing when the only change is the commit of a submodule
+            stashed = repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != stash
 
-        if repo.head.is_detached:
-            if not switch_to_default_branch(repo):
-                raise ValueError(f"Failed to switch to default branch while pulling: {path}")
-
-        current_branch = repo.active_branch
-        remote_name = current_branch.tracking_branch().remote_name
-        commit_hash = repo.head.commit.hexsha
-
+        new_commit = None
         try:
-            repo.git.pull('--ff-only')
-        except git.GitCommandError:
-            branch_name = current_branch.name
-            backup_name = f'backup_{time.strftime("%Y%m%d_%H%M%S")}'
-            repo.create_head(backup_name)
-            logging.info(f"[ComfyUI-Manager] Cannot fast-forward. Backup created: {backup_name}")
-            repo.git.reset('--hard', f'{remote_name}/{branch_name}')
-            logging.info(f"[ComfyUI-Manager] Reset to {remote_name}/{branch_name}")
+            if repo.head.is_detached:
+                if not switch_to_default_branch(repo):
+                    raise ValueError(f"Failed to switch to default branch while pulling: {path}")
 
-        try:
-            repo.git.submodule('update', '--init', '--recursive')
-        except Exception:
-            undo_pull(repo, commit_hash)
+            current_branch = repo.active_branch
+            remote_name = current_branch.tracking_branch().remote_name
+            commit_hash = repo.head.commit.hexsha
+            new_commit = f'{remote_name}/{current_branch.name}'
+
+            try:
+                repo.git.pull('--ff-only')
+            except git.GitCommandError:
+                backup_name = f'backup_{time.strftime("%Y%m%d_%H%M%S")}'
+                repo.create_head(backup_name)
+                logging.info(f"[ComfyUI-Manager] Cannot fast-forward. Backup created: {backup_name}")
+                repo.git.reset('--hard', new_commit)
+                logging.info(f"[ComfyUI-Manager] Reset to {new_commit}")
+
+            try:
+                repo.git.submodule('update', '--init', '--recursive')
+            except Exception:
+                undo_pull(repo, commit_hash)
+                raise
+        except Exception as e:
+            try:
+                # a pull that stopped halfway leaves files of the new commit
+                repo.git.reset('--hard')
+                if new_commit:
+                    remove_new_files(repo, new_commit, untracked)
+                if stashed:
+                    repo.git.stash('pop', '--index')
+            except (git.GitCommandError, OSError):
+                if stashed:
+                    # git keeps a stash that does not fit; this takes its conflict markers out of the files
+                    repo.git.reset('--hard')
+                    raise ValueError(f"{failure_reason(e)} / The local changes are in the git stash of '{path}'") from e
             raise
 
         repo.close()
@@ -2814,42 +3018,28 @@ def gitclone_update(files, instant_execution=False, skip_script=False, msg_prefi
 
 
 def update_to_stable_comfyui(repo_path):
-    try:
-        repo = git.Repo(repo_path)
-        try:
-            repo.git.checkout(repo.heads.master)
-        except:
-            logging.error(f"[ComfyUI-Manager] Failed to checkout 'master' branch.\nrepo_path={repo_path}\nAvailable branches:")
-            for branch in repo.branches:
-                logging.error('\t'+branch.name)
-            return "fail", None
+    repo = git.Repo(repo_path)
+    repo.remote(get_remote_name(repo)).fetch()
 
-        versions, current_tag, latest_tag = get_comfyui_versions(repo)
+    versions, current_tag, latest_tag = get_comfyui_versions(repo)
 
-        if latest_tag is None:
-            logging.info("[ComfyUI-Manager] Unable to update to the stable ComfyUI version.")
-            return "fail", None
+    if latest_tag is None:
+        raise ValueError("No version tag of ComfyUI was found")
 
-        tag_ref = next((t for t in repo.tags if t.name == latest_tag), None)
-        if tag_ref is None:
-            logging.info(f"[ComfyUI-Manager] Unable to locate tag '{latest_tag}' in repository.")
-            return "fail", None
+    tag_ref = next(t for t in repo.tags if t.name == latest_tag)
 
-        if repo.head.commit == tag_ref.commit:
-            return "skip", None
-        else:
-            logging.info(f"[ComfyUI-Manager] Updating ComfyUI: {current_tag} -> {latest_tag}")
-            repo.git.checkout(tag_ref.name)
-            execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False)
-            return 'updated', latest_tag
-    except:
-        traceback.print_exc()
-        return "fail", None
-            
+    if repo.head.commit == tag_ref.commit:
+        return "skip", None
+    else:
+        logging.info(f"[ComfyUI-Manager] Updating ComfyUI: {current_tag} -> {latest_tag}")
+        repo.git.checkout(tag_ref.name)
+        execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False)
+        return 'updated', latest_tag
+
 
 def update_path(repo_path, instant_execution=False, no_deps=False):
     if not os.path.exists(os.path.join(repo_path, '.git')):
-        return "fail"
+        raise ValueError('Not a git repository')
 
     # version check
     repo = git.Repo(repo_path)
@@ -2857,7 +3047,7 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
     is_switched = False
     if repo.head.is_detached:
         if not switch_to_default_branch(repo):
-            return "fail"
+            raise ValueError('Failed to switch to the default branch')
         else:
             is_switched = True
 
@@ -2885,14 +3075,16 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
                       f"-----------------------------------------------------------------------------------------\n"
                       f'git config --global --add safe.directory "{safedir_path}"\n'
                       f"-----------------------------------------------------------------------------------------\n")
-                return "fail"
+                raise
+        else:
+            raise
 
     commit_hash = repo.head.commit.hexsha
 
     if f'{remote_name}/{branch_name}' in repo.refs:
         remote_commit_hash = repo.refs[f'{remote_name}/{branch_name}'].object.hexsha
     else:
-        return "fail"
+        raise ValueError(f"No branch '{branch_name}' on the remote '{remote_name}'")
 
     if commit_hash != remote_commit_hash:
         git_pull(repo_path)
@@ -2904,23 +3096,42 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
         return "skipped"
 
 
+def installed_state_on_disk(url):
+    repository = git_utils.normalize_url(url)
+    holder = unified_manager.get_cnr_by_repo(url)
+    name = unknown_node_id(url)
+    states = set()
+    for custom_nodes_dir in get_custom_nodes_paths():
+        disabled_dir = os.path.join(custom_nodes_dir, '.disabled')
+        if name:
+            # the file system reads the name, so a folder that differs in case counts where it does there
+            if os.path.isdir(os.path.join(custom_nodes_dir, name)):
+                states.add('True')
+            if os.path.isdir(os.path.join(disabled_dir, name)) or os.path.isdir(os.path.join(custom_nodes_dir, name + '.disabled')):
+                states.add('Disabled')
+
+        for parent in (custom_nodes_dir, disabled_dir):
+            for folder in os.listdir(parent) if os.path.isdir(parent) else []:
+                path = os.path.join(parent, folder)
+                origin = git_utils.git_url(path)
+                if origin is not None:
+                    found = git_utils.normalize_url(origin) == repository
+                else:
+                    info = cnr_utils.read_cnr_info(path) if holder is not None else None
+                    found = info is not None and info['id'] == holder['id']
+
+                if found:
+                    states.add('Disabled' if parent == disabled_dir or folder.endswith('.disabled') else 'True')
+
+    return 'True' if 'True' in states else 'Disabled' if states else None
+
+
 def lookup_customnode_by_url(data, target):
     for x in data['custom_nodes']:
         if target in x['files']:
-            for custom_nodes_dir in get_custom_nodes_paths():
-                dir_name = os.path.splitext(os.path.basename(target))[0].replace(".git", "")
-                dir_path = os.path.join(custom_nodes_dir, dir_name)
-                if os.path.exists(dir_path):
-                    x['installed'] = 'True'
-                else:
-                    disabled_path1 = os.path.join(custom_nodes_dir, '.disabled', dir_name)
-                    disabled_path2 = dir_path + ".disabled"
-
-                    if os.path.exists(disabled_path1) or os.path.exists(disabled_path2):
-                        x['installed'] = 'Disabled'
-                    else:
-                        continue
-
+            state = installed_state_on_disk(target)
+            if state is not None:
+                x['installed'] = state
                 return x
 
     return None
@@ -2957,7 +3168,7 @@ def fetch_git_node_packs(paths, on_fetched):
         try:
             return git_repo_update_check_with(path)[0]
         except Exception:
-            print(f"[ComfyUI-Manager] Failed to check state of the git node pack: {path}")
+            print(f"[ComfyUI-Manager] Failed to check state of the git nodepack: {path}")
             return False
 
     updatable = []
@@ -3049,7 +3260,7 @@ async def get_current_snapshot(custom_nodes_only = False):
                             continue
                         git_custom_nodes[url] = dict(hash=commit_hash, disabled=is_disabled)
                 except:
-                    print(f"Failed to extract snapshots for the custom node '{path}'.")
+                    print(f"Failed to extract snapshots for the nodepack '{path}'.")
 
             elif path.endswith('.py'):
                 is_disabled = path.endswith(".py.disabled")
@@ -3100,7 +3311,7 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
 
 
 def _repository_key(url):
-    return url.lower().rstrip('/').removesuffix('.git')
+    return git_utils.normalize_url(url).lower().rstrip('/').removesuffix('.git')
 
 
 def prefer_recorded_extension(candidates, node_props, cnr_map=None):
@@ -3258,17 +3469,12 @@ async def extract_nodes_from_workflow(filepath, mode='local', channel_url='defau
 
 
 def unzip(model_path):
-    if not os.path.exists(model_path):
-        print(f"[ComfyUI-Manager] unzip: File not found: {model_path}")
-        return False
-
     base_dir = os.path.dirname(model_path)
     filename = os.path.basename(model_path)
     target_dir = os.path.join(base_dir, filename[:-4])
 
-    os.makedirs(target_dir, exist_ok=True)
-
     with zipfile.ZipFile(model_path, 'r') as zip_ref:
+        os.makedirs(target_dir, exist_ok=True)
         zip_ref.extractall(target_dir)
 
     # Check if there's only one directory inside the target directory
@@ -3282,7 +3488,6 @@ def unzip(model_path):
         os.rmdir(nested_dir)
 
     os.remove(model_path)
-    return True
 
 
 def map_to_unified_keys(json_obj):
@@ -3292,9 +3497,14 @@ def map_to_unified_keys(json_obj):
         if cnr:
             res[cnr['id']] = v
         else:
-            res[k] = v
+            res[k] = [v[0], dict(v[1], id=unknown_node_id(k))]
 
     return res
+
+
+def aux_id_of_repository_holder(cnr):
+    holder = unified_manager.get_cnr_by_repo(cnr['repository']) if cnr.get('repository') else None
+    return aux_id_of(cnr['repository']) if holder is not None and holder['id'] == cnr['id'] else None
 
 
 async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
@@ -3319,6 +3529,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
             cnr_ids.discard(cnr_id)
             updatable = False
             cnr = unified_manager.cnr_map[cnr_id]
+            v['aux_id'] = aux_id_of_repository_holder(cnr)
 
             if cnr_id in unified_manager.active_nodes:
                 # installed
@@ -3359,6 +3570,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
         else:
             # unknown version
             v['version'] = 'unknown'
+            if len(files_in_json) == 1:
+                v['aux_id'] = aux_id_of(files_in_json[0])
 
             if unified_manager.is_enabled(k, 'unknown'):
                 v['state'] = 'enabled'
@@ -3415,7 +3628,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
                 ver = cnr['latest_version']['version']
 
             item = dict(author=author, title=title, reference=reference, repository=repository, install_type=install_type,
-                        description=description, state=state, updatable=updatable, version=ver)
+                        description=description, state=state, updatable=updatable, version=ver, aux_id=aux_id_of_repository_holder(cnr))
 
             item['update-state'] = 'true' if updatable else 'false'
             
@@ -3589,7 +3802,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
             # a clone saved as disabled is left out: the restore then disables it, leaves it disabled or does not clone it.
             # A nodepack saved at a version of the registry has such a clone, which is restored when that version could not be
-            cnr = unified_manager.repo_cnr_map.get(norm_k)
+            cnr = unified_manager.get_cnr_by_repo(k)
             version = (cnr_info or {}).get(cnr['id']) if cnr is not None else None
             if version is None:
                 if v.get('disabled'):
@@ -3597,7 +3810,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             elif unified_manager.is_enabled(cnr['id'], 'cnr') and f"{cnr['id']}@{version}" not in failed:
                 continue
 
-            git_info[norm_k] = v
+            git_info[norm_k] = dict(v, clone_url=k if git_utils.goes_through_mirror_or_proxy(k) else norm_k)
 
         if git_info is not None:
             todo_disable = []
@@ -3669,8 +3882,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                 if x in processed_urls:
                     continue
 
-                normalized_url = git_utils.normalize_url(x)
-                cnr = unified_manager.repo_cnr_map.get(normalized_url)
+                cnr = unified_manager.get_cnr_by_repo(x)
                 if cnr is not None:
                     pack_id = cnr['id']
                     if 'comfyui-manager' in pack_id.lower():
@@ -3678,9 +3890,9 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
                         processed_urls.append(x)
                         continue
 
-                    # the url of the snapshot is what is cloned: the node list may not have the node pack, or have another repository under its name
+                    # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', x, instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', git_info[x]['clone_url'], instant_execution=True, no_deps=False, return_postinstall=True)
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -3768,12 +3980,9 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             del git_info[x]
 
     for repo_url in git_info.keys():
-        repo_name = os.path.basename(repo_url)
-        if repo_name.endswith('.git'):
-            repo_name = repo_name[:-4]
-
+        repo_name = unknown_node_id(repo_url)
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(repo_url, to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(git_info[repo_url]['clone_url'], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)
@@ -3809,15 +4018,8 @@ def parse_semver(tag_name):
     return tuple(int(x) for x in match.groups()) if match else None
 
 
-def get_comfyui_versions(repo=None):
-    repo = repo or git.Repo(comfy_path)
-
-    remote_name = None
-    try:
-        remote_name = get_remote_name(repo)
-        repo.remotes[remote_name].fetch()
-    except:
-        logging.error("[ComfyUI-Manager] Failed to fetch ComfyUI")
+def get_comfyui_versions(repo):
+    remote_name = get_remote_name(repo)
 
     def normalize_describe(tag_name):
         if not tag_name:
@@ -3931,7 +4133,7 @@ def resolve_giturl_from_path(fullpath):
 
     for k, v in config.items():
         if k.startswith('remote ') and v.get('url'):
-            return v['url'].replace("git@github.com:", "https://github.com/")
+            return v['url']
 
     return None
 

@@ -1,4 +1,5 @@
 import os
+import pathlib
 import sys
 
 import pytest
@@ -390,7 +391,8 @@ def reports(*tasks):
         'task_worker', core=core, logging=logging, traceback=traceback, queue=queue, task_queue=task_queue,
         update_check_done=update_check_done, nodepack_result={}, model_result={}, tasks_in_progress=set(),
         task_worker_lock=threading.Lock(), os=os, folder_paths=SimpleNamespace(__file__=str(nodes.parent / 'folder_paths.py')),
-        get_model_path=lambda data: str(nodes.parent / data['filename']), download_url_with_agent=lambda url, path: False,
+        get_model_path=lambda data: str(nodes.parent / data['filename']), download_url_with_agent=Mock(side_effect=ConnectionRefusedError(111, 'Connection refused')),
+        manager_downloader=core.manager_downloader,
         manager_util=SimpleNamespace(clear_pip_cache=lambda: None),
         PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
     asyncio.run(worker())
@@ -421,7 +423,7 @@ emit({'ended': ended(install('ok', 'zz-ok'), install('gone', 'zz-gone'), MODEL, 
 '''.replace('MODEL', repr(MODEL)))
     assert data == {'ended': {'ok': ['success', True],
                               'gone': [data['ended']['gone'][0], False],
-                              'a-model': ['Model installation error: https://example.invalid/a.safetensors', False],
+                              'a-model': ['[Errno 111] Connection refused', False],
                               'comfyui': ['skip', False]},
                     'on disk': ['zz-ok']}
     assert data['ended']['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
@@ -447,7 +449,7 @@ core.installed_pack_entries = Mock(side_effect=[list(core.installed_pack_entries
 emit(ended(install('gone', 'zz-gone'), MODEL))
 '''.replace('MODEL', repr(MODEL)))
     assert data == {'gone': [data['gone'][0], True],
-                    'a-model': ['Model installation error: https://example.invalid/a.safetensors', False]}
+                    'a-model': ['[Errno 111] Connection refused', False]}
     assert data['gone'][0].startswith('Install(git-clone) error[2]: https://github.com/example/zz-gone')
 
 
@@ -474,13 +476,13 @@ emit({{'ended': ended(('update', ('upd', 'zz-upd', 'unknown'))), 'moved': core.g
     assert data == {'ended': {'upd': [result, True]}, 'moved': True}
 
 
-def test_an_update_with_nothing_to_do_asks_for_a_restart():
+def test_an_update_with_nothing_to_do_asks_for_no_restart():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-tip'), str(nodes / 'zz-tip')], check=True)
 reload()
 emit(ended(('update', ('tip', 'zz-tip', 'unknown'))))
 ''')
-    assert data == {'tip': ['skip', True]}
+    assert data == {'tip': ['skip', False]}
 
 
 def test_an_update_of_a_detached_clone_that_says_skip_asks_for_a_restart():
@@ -640,7 +642,7 @@ emit({'ended': ended(('uninstall', ('row', 'zz-pack', True))), 'there': (nodes /
     assert data == {'ended': {'row': ["An error occurred while uninstalling 'zz-pack'.", True]}, 'there': True}
 
 
-def test_a_failed_update_that_changed_nothing_asks_for_a_restart():
+def test_a_failed_update_that_changed_nothing_asks_for_no_restart():
     data = run(ON_DISK + '''
 subprocess.run(['git', 'clone', '-q', origin('zz-local'), str(nodes / 'zz-local')], check=True)
 subprocess.run(['git', 'checkout', '-q', '-b', 'zz-local-work'], cwd=nodes / 'zz-local', check=True)
@@ -648,7 +650,7 @@ reload()
 before = core.git_utils.get_commit_hash(str(nodes / 'zz-local'))
 emit({'ended': ended(('update', ('row', 'zz-local', 'unknown'))), 'same': core.git_utils.get_commit_hash(str(nodes / 'zz-local')) == before})
 ''')
-    assert data == {'ended': {'row': ['Not updatable branch: zz-local-work', True]}, 'same': True}
+    assert data == {'ended': {'row': ['Not updatable branch: zz-local-work', False]}, 'same': True}
 
 
 def test_an_install_of_a_nodepack_that_is_already_installed_asks_for_a_restart_as_before():
@@ -658,3 +660,177 @@ reload()
 emit(ended(install('row', 'zz-pack')))
 ''')
     assert data == {'row': ['success', True]}
+
+
+FAILURES = '''
+import manager_downloader
+os.environ['LC_ALL'] = 'C'
+comfyui = pathlib.Path(tmp) / 'ComfyUI'
+comfyui.mkdir()
+models = pathlib.Path(tmp) / 'models'
+models.mkdir(mode=0o500)
+
+def results(*tasks):
+    events = []
+    task_queue = queue.Queue()
+    for task in tasks:
+        task_queue.put(task)
+    worker = server_function(
+        'task_worker', core=core, logging=logging, traceback=traceback, queue=queue, task_queue=task_queue,
+        update_check_done=update_check_done, nodepack_result={}, model_result={}, tasks_in_progress=set(),
+        task_worker_lock=threading.Lock(), os=os, folder_paths=SimpleNamespace(__file__=str(comfyui / 'folder_paths.py')),
+        get_model_path=lambda data: str(models / 'vae_approx' / data['filename']), get_model_dir=lambda data, show_log: str(models / 'vae_approx'),
+        manager_downloader=manager_downloader, download_url=manager_downloader.download_url, download_url_with_agent=manager_downloader.download_url_with_agent,
+        manager_util=SimpleNamespace(clear_pip_cache=lambda: None),
+        PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda name, data: events.append(data))))
+    asyncio.run(worker())
+    return {key: value.replace(tmp, '<tmp>') for key, value in {**events[-1]['nodepack_result'], **events[-1]['model_result']}.items()}
+'''
+
+
+@pytest.mark.parametrize('by_agent, url, filename, reason', [
+    pytest.param(False, 'https://github.com/example/models/raw/main/a.pth', 'a.pth', "[Errno 13] Permission denied: '<tmp>/models/vae_approx'",
+                 marks=pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0), reason='needs a folder that cannot be written')),
+    (True, 'zz://example.invalid/a.pth', 'a.pth', '<urlopen error unknown url type: zz>'),
+    (True, pathlib.Path(__file__).resolve().as_uri(), 'a.zip', 'File is not a zip file'),
+], ids=['folder-not-writable', 'by-agent-download-error', 'not-a-zip'])
+def test_a_model_that_is_not_installed_has_the_reason_in_its_result(by_agent, url, filename, reason):
+    data = run(FAILURES + f'''
+models.chmod(0o700 if {filename!r}.endswith('.zip') else 0o500)
+config['model_download_by_agent'] = {by_agent}
+emit(results(('install-model', ('a-model', {{'name': 'a', 'type': 'TAESD', 'url': {url!r}, 'filename': {filename!r}}}))))
+''')
+    assert data == {'a-model': reason}
+
+
+HF_MODEL = 'https://huggingface.co/example/models/resolve/main/a.pth'
+
+
+@pytest.mark.parametrize('by_agent, url, endpoint, reason', [
+    (False, HF_MODEL, 'https://someone:pa55word@mirror.example.invalid', "nonnumeric port: 'mirror.example.invalid'"),
+    (True, 'https://someone:pa55word@models.example.invalid/a.pth', None, "nonnumeric port: 'models.example.invalid'"),
+    (False, HF_MODEL, 'https://someone:pa:55word@mirror.example.invalid', "nonnumeric port: 'mirror.example.invalid'"),
+    (False, HF_MODEL, 'https://someone:o@mirror.example.invalid', "nonnumeric port: 'mirror.example.invalid'"),
+    (False, HF_MODEL, 'https://someone:pa%2F55@mirror.example.invalid', "nonnumeric port: 'mirror.example.invalid'"),
+    (False, HF_MODEL, f"https://someone:{'pa55word' * 400}@mirror.example.invalid", "nonnumeric port: 'mirror.example.invalid'"),
+    (True, 'https://[models.example.invalid/a.pth', None, 'Invalid IPv6 URL'),
+], ids=['HF_ENDPOINT', 'address-of-the-model', 'colon-in-the-password', 'one-letter-password', 'encoded-password', 'long-password',
+        'address-that-is-not-an-address'])
+def test_reason_of_a_failed_download_is_its_message_without_the_user_and_the_password_of_its_address(by_agent, url, endpoint, reason):
+    data = run(FAILURES + f'''
+models.chmod(0o700)
+manager_downloader.HF_ENDPOINT = {endpoint!r}
+config['model_download_by_agent'] = {by_agent}
+emit(results(('install-model', ('a-model', {{'name': 'a', 'type': 'TAESD', 'url': {url!r}, 'filename': 'a.pth'}}))))
+''')
+    assert data == {'a-model': reason}
+
+
+A_CLONE_OF_COMFYUI = '''
+comfyui.rmdir()
+subprocess.run(['git', 'init', '-q', '-b', 'master', str(origins / 'ComfyUI')], check=True)
+subprocess.run(['git', 'commit', '-q', '--allow-empty', '-m', 'ComfyUI'], cwd=origins / 'ComfyUI', check=True)
+subprocess.run(['git', 'clone', '-q', str(origins / 'ComfyUI'), str(comfyui)], check=True)
+'''
+
+ITS_ORIGIN_IS_GONE = A_CLONE_OF_COMFYUI + '''
+subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=comfyui, check=True)
+'''
+
+
+@pytest.mark.parametrize('stable, comfyui, reason', [
+    (True, A_CLONE_OF_COMFYUI, 'No version tag of ComfyUI was found'),
+    (True, ITS_ORIGIN_IS_GONE, "fatal: 'gone' does not appear to be a git repository"),
+    (False, ITS_ORIGIN_IS_GONE, "fatal: 'gone' does not appear to be a git repository"),
+    (False, A_CLONE_OF_COMFYUI, 'skip'),
+    (False, '', 'Not a git repository'),
+], ids=['stable-without-a-tag', 'stable-fetch-fails', 'nightly-fetch-fails', 'nightly-up-to-date', 'nightly-not-a-clone'])
+def test_an_update_of_comfyui_that_fails_has_the_reason_as_its_result(stable, comfyui, reason):
+    data = run(ON_DISK + FAILURES + comfyui + f'''
+emit(results(('update-comfyui', ('comfyui', {stable}))))
+''')
+    assert data == {'comfyui': reason}
+
+
+def test_the_list_of_versions_of_comfyui_is_what_is_local_when_the_fetch_fails():
+    data = run(ON_DISK + FAILURES + ITS_ORIGIN_IS_GONE + '''
+import git
+subprocess.run(['git', 'tag', 'v0.0.1'], cwd=comfyui, check=True)
+core.comfy_path = str(comfyui)
+handler = server_function('comfyui_versions', core=core, git=git, logging=logging,
+                          web=SimpleNamespace(json_response=lambda body, status, content_type: body))
+emit(asyncio.run(handler(None)))
+''')
+    assert data == {'versions': ['nightly', 'v0.0.1'], 'current': 'v0.0.1'}
+
+
+def test_an_update_of_comfyui_that_fails_without_a_word_points_to_the_terminal_log():
+    data = run(ON_DISK + FAILURES + '''
+core.update_path = Mock(side_effect=TimeoutError())
+emit(results(('update-comfyui', ('comfyui', False))))
+''')
+    assert data == {'comfyui': 'The terminal log has the reason.'}
+
+
+
+A_NODEPACK_WHOSE_ORIGIN_IS_GONE = ON_DISK + '''
+os.environ['LC_ALL'] = 'C'
+CLONE
+reload()
+subprocess.run(['git', 'remote', 'set-url', 'origin', 'gone'], cwd=nodes / 'zz-gone', check=True)
+before = core.git_utils.get_commit_hash(str(nodes / 'zz-gone'))
+
+def without_tmp(row):
+    if isinstance(row, dict):
+        return {**row, 'msg': without_tmp(row['msg'])}
+    return row.replace(os.sep, '/').replace(tmp.replace(os.sep, '/'), '<tmp>')
+
+def nothing_moved():
+    return {'same commit': core.git_utils.get_commit_hash(str(nodes / 'zz-gone')) == before,
+            'branches': subprocess.run(['git', 'branch', '--format=%(refname:short)'], cwd=nodes / 'zz-gone', capture_output=True, text=True).stdout.split(),
+            'install scripts': manager.execute_install_script.call_count}
+'''
+
+CLONE_AT_THE_TIP = "subprocess.run(['git', 'clone', '-q', origin('zz-gone'), str(nodes / 'zz-gone')], check=True)"
+GIT_SAYS_THE_ORIGIN_IS_GONE = "Failed to fetch: <tmp>/custom_nodes/zz-gone / fatal: 'gone' does not appear to be a git repository"
+NOTHING_MOVED = {'same commit': True, 'branches': ['main'], 'install scripts': 0}
+
+
+@pytest.mark.parametrize('clone', [CLONE_AT_THE_TIP, "a_clone_one_commit_behind('zz-gone')"],
+                         ids=['last-fetch-at-the-commit', 'last-fetch-ahead-of-the-commit'])
+@pytest.mark.parametrize('kind, row', [
+    ('update', GIT_SAYS_THE_ORIGIN_IS_GONE),
+    ('update-main', {'url': 'https://github.com/example/zz-gone', 'title': 'zz-gone', 'msg': GIT_SAYS_THE_ORIGIN_IS_GONE}),
+], ids=['update-of-a-row', 'update-all'])
+def test_an_update_of_a_nodepack_whose_fetch_fails_has_the_message_of_git_as_its_result(clone, kind, row):
+    data = run(A_NODEPACK_WHOSE_ORIGIN_IS_GONE.replace('CLONE', clone) + f'''
+emit({{'row': without_tmp(ended(({kind!r}, ('row', 'zz-gone', 'unknown')))['row'][0]), **nothing_moved()}})
+''')
+    assert data == {'row': row, **NOTHING_MOVED}
+
+
+def test_an_update_of_a_nodepack_whose_fetch_fails_again_after_safe_directory_has_the_message_of_git_of_the_second_fetch():
+    data = run(A_NODEPACK_WHOSE_ORIGIN_IS_GONE.replace('CLONE', CLONE_AT_THE_TIP) + '''
+import git
+fetch = git.Remote.fetch
+
+def dubious_once(remote, *args, **kwargs):
+    git.Remote.fetch = fetch
+    raise git.GitCommandError(['git', 'fetch'], 128, "fatal: detected dubious ownership in repository at 'zz-gone'")
+
+git.Remote.fetch = dubious_once
+row = without_tmp(ended(('update', ('row', 'zz-gone', 'unknown')))['row'][0])
+safe = subprocess.run(['git', 'config', '--global', '--get-all', 'safe.directory'], capture_output=True, text=True).stdout.splitlines()
+emit({'row': row, 'safe.directory': [without_tmp(path) for path in safe], **nothing_moved()})
+''')
+    assert data == {'row': GIT_SAYS_THE_ORIGIN_IS_GONE, 'safe.directory': ['<tmp>/custom_nodes/zz-gone'], **NOTHING_MOVED}
+
+
+@pytest.mark.parametrize('clone', [CLONE_AT_THE_TIP, "a_clone_one_commit_behind('zz-gone')"],
+                         ids=['last-fetch-at-the-commit', 'last-fetch-ahead-of-the-commit'])
+def test_an_update_of_a_row_whose_fetch_fails_asks_for_no_restart(clone):
+    data = run(A_NODEPACK_WHOSE_ORIGIN_IS_GONE.replace('CLONE', clone) + '''
+events = reports(('update', ('row', 'zz-gone', 'unknown')))
+emit({'row': [event['restart_required'] for event in events], **nothing_moved()})
+''')
+    assert data == {'row': [False, False], **NOTHING_MOVED}

@@ -1,6 +1,6 @@
 /**
  * Attaches metadata to the workflow on save
- * - custom node pack version to all custom nodes used in the workflow
+ * - nodepack version to all custom nodes used in the workflow
  *
  * Example metadata:
  * "nodes": {

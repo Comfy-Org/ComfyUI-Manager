@@ -2,6 +2,580 @@
 
 ## Unreleased
 
+### An install can ask before it changes installed pip packages
+
+The settings of the Manager menu have a new one, **Dependency**. With **Ask
+before changes**, **Install** and **Switch Ver** of the Custom Nodes Manager
+first check the nodepacks with the route below, one at a time, and the status
+line says which one is checked. When the install would move installed Python
+packages to another version, the page asks **Change installed packages?** and
+lists them with the installed version and the version the install brings, the
+downgrades apart from the upgrades. The question is a warning for either: an
+upgrade can stop another nodepack from working as a downgrade can. **Cancel**
+queues nothing and leaves the list as it was, and **Install** goes on. An
+install that changes no installed package goes on without a question.
+
+A line of the requirements that could not be checked is asked about as well:
+the question lists it under **Lines not checked**, or for several nodepacks
+under the name of its nodepack, with the reason, after the
+changes of the other lines. When no package is known to change, the page says
+**Dependencies not checked** with those lines, and **Install anyway** goes on.
+
+When a check could not be made, the page says **Dependencies not checked**
+with the reason, and **Install anyway** goes on without the check. A request
+that the install refuses as well, with status 400, 403 or 404, is left to the
+install, which reports it. Every other answer that is not a list of changes
+or has no list of the lines that were not checked is a check that was not
+made, an error of the server among them.
+
+A check takes time, and another install can start in it. After the check and
+its question the page looks at the queue again. When tasks are in progress by
+then, it says so as it does for a click at that moment, and queues nothing.
+
+The default is **Do not check**, with which nothing is checked or asked. The
+setting is `dependency_policy` in `config.ini`, `none` or `ask`, read and
+stored through the new routes `GET` and `POST /manager/policy/dependency`. An
+update, a reinstall, a fix, an enable, **Install via Git URL**, **Install PIP
+packages**, the restore of a snapshot and `cm-cli` are not checked.
+
+### A route lists the installed pip packages that an install would change
+
+The new route `/customnode/dependency_changes` takes the body of
+`/manager/queue/install`, and installs nothing. It answers with the pip
+packages that are installed and would get another version, each with its name,
+the installed version, the version the install would bring and whether that
+version is lower. A package that the install would only add is not listed.
+The answer also has the lines that were not checked, each with its text and
+the reason.
+
+The Manager reads the `requirements.txt` of the version that would be
+installed from a copy in a temporary folder: the archive of a registry
+version, or a clone of the repository of a `nightly` or `unknown` nodepack.
+The clone has the last commit and the submodules, so that the check reads the
+files that the install would have. It asks pip or uv what each line that the
+install would run would install, with one dry run for a line, as the install
+runs one line at a time. A line that `pip_overrides` replaces is replaced, and
+a line that the install skips for `pip_blacklist` or the downgrade blacklist
+is left out.
+
+Only the lines that the install would run are asked. An install of a version
+that is in `custom_nodes`, enabled or disabled, runs no pip command, and the
+answer has no change. An install that puts its pip commands off to the next
+start of ComfyUI (on Windows, with `always_lazy_install`, and a switch from
+another registry version) leaves out the line of a package that is installed,
+unless the line asks for a newer version: the changes of the answer are those
+of that start. An install also leaves out a line that an install of this
+session has run, whether it runs its lines or puts them off; the start that
+carries out a switch reads the requirements itself. A request with
+`skip_post_install` runs no pip command either.
+
+The check asks pip and uv to build no package. They read what a package states of itself:
+a wheel, and with uv also a source that a line names by its address and that
+states what it needs. A line whose packages they do not tell that way is not
+checked. It is in `not_checked` of the answer, and the other lines are checked
+all the same. Such a line is one that cannot be installed from wheels alone,
+one that the installer cannot resolve, with the error that it printed, and an
+editable. uv has an option that keeps it from every build but that of an
+editable, and is asked for every other line. pip has one for the packages of
+its indexes alone, so with pip a line is checked when it names a package with
+its versions, and not when it names a path, an address or an index. With pip
+one build is left, which pip has no option against: a dependency that a wheel
+of an index names by its address and not through an index.
+
+The installer gets nothing of the nodepack but the line. It runs in an empty
+folder of its own, where the install runs in the folder of the nodepack. So a
+line that names a file or a folder of the nodepack is not checked. With uv no
+line of a nodepack that has settings for uv is checked, which are a `uv.toml`
+or `[tool.uv]` in its `pyproject.toml`: only the install would read them. uv
+reads the settings of the folders above the nodepack as it does for the
+install. uv that no Python of the environment runs looks for the environment
+from the folder that it runs in, unless an environment is activated. Without
+one no line is checked, because the check does not run in the folder of the
+install.
+
+The installer is asked for wheels alone and answers with the newest versions
+that it can install that way. Where a release, or a package that it needs, has
+no wheel and an older release can be installed from wheels alone, the check
+answers for the older release, while the install builds the newer one. The
+answer can so miss a change of the install or name one that the install does
+not make, and the line is not in `not_checked`: the check does not see a
+release that has no wheel.
+
+The check has no time limit. A line that names an address that does not
+answer keeps the check waiting, as it keeps the install.
+
+A request that `/manager/queue/install` refuses is refused with the same
+status and text. A request that it accepts and whose check cannot be made is
+answered with status 422 and the reason: a download or a clone that fails, a
+nodepack or a version that is not found, a `requirements.txt` that is a link
+to a file outside the repository. A flagged version is answered with
+status 400 and the text its install fails with. Any other error of the check,
+such as a temporary folder that cannot be removed, is an error of the server,
+status 500.
+
+Each line is checked against the packages that are installed now, and for a
+package that two lines would install the answer has the version of the later
+line. The install runs a line after the lines before it have changed the
+packages, and repairs some packages afterwards, so its result can differ. What
+the `install.py` of a nodepack installs is not in the answer. For a file or a
+URL, uv gives no version, and the version in the answer is `null`.
+
+### A snapshot is removed and restored by the name of its file in the snapshot folder
+
+A request that removes or restores a snapshot gives its name. The name is taken
+when the file it names is in the snapshot folder, and refused otherwise.
+
+### The page asks to be loaded again after a restart of ComfyUI, and only then
+
+A change that a restart of ComfyUI applies, such as an install or an update,
+is shown by the page only after the page is loaded again, so the Manager asks
+for that when ComfyUI is back. It took every connection that came back for a
+restart. After the computer slept, or a proxy dropped the connection, it asked
+although ComfyUI had not restarted, and then did not ask after the restart
+that followed. The page now asks only after a restart. It tells one by the new
+route `/manager/boot_id`, which answers with another value at every start of
+ComfyUI.
+
+**Install via Git URL**, **Install PIP packages**, the restore of a snapshot
+and an uninstall in the Node Usage Analyzer ask for a restart as well, and the
+page did not ask to be loaded again after it. It asks now. The message
+**Nodepack enabled**, which follows **Enable and restart** of a nodepack that
+another one asked for, waits for the restart in the same way. It also comes
+when the restart was refused and ComfyUI is restarted another way.
+
+### Two models that share a name and a reference keep their own download results
+
+The Model Manager gave a row the key of its name and reference. Until their
+names were set apart, five pairs of models in the list shared both and differed
+in the file they download. The queue keeps one result per key, so when two such
+rows were installed together the later result replaced the earlier one: a failed download followed by one that
+succeeded was not reported, **Refresh Required** showed on the row whose
+download failed, and the other row still showed **Install**.
+
+The key of a row is now made of what its download uses: the address, and the
+type, save path and filename that say where the model is saved. One file that
+is listed for two folders keeps a row and a result for each folder.
+
+### The Model Manager acts on the reports of its own installs only
+
+A report of the queue goes to every open page. The Model Manager took each
+report as its own. A page that had started no install marked a row **Refresh
+Required** when the install of that row by another page ended, and a report for
+a row the page does not list stopped its handler with an error. A page that had
+started an install counted and named a result of another install with its own,
+and a page whose request the queue had refused took the install of that row by
+another page as its own.
+
+A page now marks rows and reports results only for the rows it asked the queue
+to install and the queue did not refuse. An install that gets no answer from
+ComfyUI no longer ends the install that was started before it.
+
+### `pip_auto_fix.list` is read as pip reads a requirements file
+
+A line of `pip_auto_fix.list` is read as pip reads a line of a requirements
+file: the requirement is read with `packaging`, which pip uses for it. Before,
+only a line of the shape `numpy<2`, with or without `--index-url URL`, was read
+as written.
+
+A line that held only a name, such as `onnxruntime`, a clause with spaces
+around its operator, such as `numpy < 2`, or a direct reference, such as `mypkg
+@ https://example.com/mypkg-1.0-py3-none-any.whl`, ran `pip install` with no
+package. A name alone now installs the package when it is not installed, and
+any installed version meets it. A direct reference is installed from its
+address when the package is not installed. Several clauses (`numpy>=1.26,<2`),
+a wildcard (`numpy==1.26.*`), an extra (`uvicorn[standard]>=0.30`) and `===`
+were skipped with `Failed to restore`; they are read now.
+
+An environment marker was not read: `numpy<2 ; python_version < "3.10"` was
+applied on every Python, and with the `;` right after the clause the line was
+skipped with `Failed to restore`. A line is now applied only where its marker
+is true. The marker is read where pip reads it: after the requirement and
+before any pip option. An empty marker, as in `numpy<2 ;`, is no marker. A line
+whose marker cannot be read is skipped with `Failed to restore`.
+
+A blank line and a comment line were logged as `Failed to restore`; they are
+now passed over. A comment after a requirement is left out as pip leaves it
+out: one with an apostrophe made the line `Failed to restore`, and an
+`--index-url` in it was passed to pip. A line that ends in a backslash goes on
+in the next line, so a marker or an `--index-url` there belongs to the
+requirement. A file that starts with a byte order mark is read; its first line
+was logged as `Failed to restore`.
+
+These lines are skipped with `Failed to restore`. A line pip refuses, such as
+`numpy 1.26.4`, `numpy>=1.26 <2` or `mypkg @`: of `numpy>=1.26 <2` the first
+clause alone was applied before. A requirement with a `--hash` that the
+installed version does not meet: the list passes no hash to pip, and on one
+line such a requirement was installed without its hash before. An `--index-url`
+without its address, after a requirement that has to be installed: the option
+was dropped before. A line that names no package: a pip option on a line of its
+own, such as `--index-url URL` or `-r other.txt`, which ran `pip install`
+without a package, and a path or an address without a name, such as
+`./mypkg-1.0-py3-none-any.whl` or `git+https://example.com/mypkg.git`.
+
+A requirement in quotes, as it is written for a shell (`"numpy<2"`), is read
+without them, as before. A blank that is no space, such as a tab or a no-break
+space, is read as a space. The file name of an archive alone, such as
+`mypkg-1.0-py3-none-any.whl`, is passed to pip as it is written. Of the options
+after a requirement only `--index-url URL` is passed to pip, and a `${NAME}` is
+not replaced by the environment variable, as before.
+
+### A nodepack can ask for another nodepack from its nodes and its routes
+
+A nodepack asks for another nodepack it needs through the API
+`cm.try-install-custom-node`, and the page then asks the user to enable it.
+A call from a node, `async` or not, or from a route handler failed with
+`RuntimeError: asyncio.run() cannot be called from a running event loop`, and
+the page asked nothing: ComfyUI runs nodes inside the event loop of its prompt
+worker, and route handlers inside the event loop of the server. Only a call
+from a thread of the nodepack's own reached the page. The page is now asked
+from each of these places. The call returns at once, and the page is asked as
+soon as the list of nodepacks is read. When the list cannot be read, the
+server log says why in a line `[ComfyUI Manager API] Failed to try install`.
+
+The question is a message of the Manager now, **Enable nodepack?**. It names
+the nodepack that asks and the nodepack it needs, shows what the asking
+nodepack says, and has the buttons **Cancel** and **Enable and restart**. It
+was the confirm dialog of ComfyUI, with a title line of its own in the text.
+A nodepack that is enabled but does not work is reported as **Nodepack not
+working**, with where to look, instead of an alert. The question takes the
+focus, on **Cancel**, keeps it while it is open, and gives it back; Escape
+answers no. When ComfyUI is back after **Enable and restart**, the message
+**Nodepack enabled** takes the place of **Restarting ComfyUI**, which used to
+stay, and offers to load the page again.
+
+### A click whose request gets no answer says that ComfyUI does not answer
+
+When a request of a click got no answer, for example because ComfyUI was
+stopped, the page showed nothing. **IMPORT FAILED** of a row, **Install**,
+**Disable** and the other actions of a row and of a selection, **Install** of
+a model, **Uninstall** of the Node Usage Analyzer, **Install via Git URL**,
+**Install PIP packages**, **Update ComfyUI**, **Update All**, **Switch
+ComfyUI**, **Share** and **Save** of the component builder said nothing.
+**Install** of a registry nodepack left the Custom Nodes Manager loading, an
+action whose request failed after its first one left its button loading,
+**Update ComfyUI** and **Update All** left the buttons of the menu disabled,
+and **Switch ComfyUI** stayed grey. Each now shows one and the same message,
+**No connection to ComfyUI**: ComfyUI does not answer, so this cannot be done
+now. The message asks to check that ComfyUI is running and has the error of
+the browser as its reason. An action on rows that goes to the queue, such as
+**Disable**, and **Install** of a model also say `No connection to ComfyUI` in
+the red line under their list. The list and the buttons are usable again.
+
+### A failed update gives back the local changes of a nodepack
+
+An update of a git nodepack, and an update of ComfyUI that pulls its branch,
+stashes the changes of the tracked files before it pulls. An update of ComfyUI
+to a stable version checks out a tag without a stash and is not part of this.
+When the update then failed, the changes stayed in the stash: the files were
+the committed ones again, the update said only that it failed, and nothing
+named the stash. A failed update now gives the changes back: the files are as
+they were before the update, at the commit the nodepack was at, a change that
+was staged is staged again, and no stash of the Manager is left. This holds
+when the update fails before the pull, in the pull, and after it, when the
+pull is undone because the submodules cannot be updated. A clone on a detached
+commit is moved to its default branch before the pull; when its update then
+fails it stays on that branch, and the changes are given back there. On
+Windows the pull runs in a helper process: when the branch of the nodepack is
+not on its remote, the helper ends without an error and the changes stay in
+the stash, as before. A stash that the user made stays where it is. An update
+that succeeds leaves the changes in the stash, as before, and the failure that
+is shown is the same as before.
+
+A pull that stopped halfway left the nodepack between two commits: files of
+the new commit on disk while the commit was the old one, also in a nodepack
+without local changes. The tracked files are now the committed ones again, and
+the files that the new commit adds are removed, with the folders that this
+empties, except files that the `.gitignore` of the nodepack names. A file of
+the user that git does not track stays, unless the new commit has a file of
+the same name: the pull replaces such a file, as before.
+
+When the changes cannot be given back, because the nodepack is no longer at
+the commit that they were made on, they stay in the stash, the files are the
+committed ones without conflict markers, and the terminal log says `The local
+changes are in the git stash of '<path>'`.
+
+### `cm-cli update` prints a failure on lines of its own
+
+The line `Updating: <name>` had no line end, so the next line ran into it, as
+in `Updating: <name>ERROR: An error occurred while updating '<name>'.`. It now
+ends its line. `[1/1] Post update: <name>` was printed for every nodepack, also
+one whose update failed or that was already up to date; it is now printed only
+for a nodepack that was updated, before its install script runs. An update of
+a nodepack folder that has no `.git`, such as a link to a folder or a
+ComfyUI-Manager that was not installed with git, said `Path not found: <path>`
+of a folder that is there. **Update All** and `cm-cli update` now say
+`Not a git repository: <path>`.
+
+### The result of Update ComfyUI is titled Update ComfyUI
+
+The result of **Update ComfyUI** in the Manager menu was shown in a dialog
+titled **Update All**. It is now titled **Update ComfyUI**. The result of
+**Update All** keeps its title.
+
+### An update of a row that changed nothing asks for no restart
+
+An **Update** or **Try update** of a row in the Custom Nodes Manager that
+changed nothing, because it failed, for example because the fetch of the
+nodepack failed, or because the nodepack was already up to date, still marked
+the row `Restart Required`, and the end of the queue showed the Restart button
+and `To apply the installed/updated/disabled/enabled nodepack, please restart
+ComfyUI.`. Such an update now asks for a restart only when the installed
+nodepacks changed, as a failed install or disable already does: the row goes
+back to its button. An update that moved the nodepack to another commit still
+asks for a restart, as before, including one whose install script failed after
+the pull and one of a clone on a detached commit, which is moved to the tip
+and reported as having nothing to update.
+
+### A URL of GitHub is read one way for its key, its clone, its folder and its nodepack
+
+A URL of GitHub was read by its last two parts, and the address of a clone and
+the name of its folder were each taken from the URL in a way of their own. A
+`repository` of the registry that ends with `/`, such as
+`https://github.com/owner/repo/`, was read as `repo/`, so a clone of the
+repository was listed as `unknown` and not as the nightly of the nodepack. It
+is now read as `owner/repo` (#3664). When several nodepacks of the registry
+name one repository, a clone of it is the nightly of the one whose
+`repository` is written without a `/` at the end before one written with it,
+and otherwise of the last one in the registry, as before.
+
+A URL names a repository only when owner and name are all that follow the
+host, apart from `.git`, a `/` at the end, a query and a fragment. A URL of a
+branch, a folder, a file or a page, such as
+`https://github.com/owner/repo/tree/main/nodes/pack`, names none. It was read
+by its last two parts, and the nightly install of a registry nodepack whose
+`repository` is such a URL cloned `https://github.com/nodes/pack`, which can
+be another repository. That nightly is now tried at the URL as it is written,
+and so is **Install via Git URL** of such a URL. A URL on
+`raw.githubusercontent.com` or `gist.github.com` names no repository either:
+a registry nodepack whose `repository` is a gist is cloned from the gist, and
+no longer from `https://github.com/<owner>/<gist id>`.
+
+What a clone writes about its address, the line `Download: git clone
+'<address>'` and the reason when it does not go through, is written without
+the user and the password of the address.
+
+**Install via Git URL**, `cm-cli install <url>` and `cm-cli reinstall <url>`
+with a URL that has a query, such as
+`https://github.com/owner/repo?tab=readme-ov-file`, named the folder
+`repo?tab=readme-ov-file`. They now install the repository into the folder
+`repo`, or as the nightly of the registry nodepack of the repository. When
+another extension asks for a nodepack through `cm.try-install-custom-node`,
+a clone of its repository is found in whichever folder it is in: the folder
+of the whole repository name, where an install by git URL now clones it, the
+shorter folder of an earlier install by git URL, or the folder of a registry
+nightly. An installed version of the registry is found as well, and a
+nodepack that is enabled is not taken for disabled when a clone of it is
+left in `.disabled`.
+
+An empty `GITHUB_ENDPOINT` is no mirror. It used to make the Manager read a
+URL of any host as one of GitHub, and clone `/owner/repo`. A `GITHUB_ENDPOINT`
+that ends with `/` no longer puts `//` before the owner in the address of a
+clone. A clone whose origin is a URL of GitHub behind a proxy, such as
+`https://mirror.ghproxy.com/https://github.com/owner/repo`, is the nightly of
+the nodepack of that repository whatever `GITHUB_ENDPOINT` is; when it was not
+set, such a clone was listed as `unknown`. A URL behind a proxy or of the
+mirror that `GITHUB_ENDPOINT` names is cloned as it is written.
+
+In **Custom Nodes Manager**, a node that a workflow records with the
+`owner/repo` of a repository of GitHub (`aux_id`) now finds its nodepack also
+when the registry writes that repository with `.git` or a `/` at the end; when
+several nodepacks name one repository, the page shows the one that a clone of
+the repository is listed as.
+
+### An update of a nodepack whose fetch fails is reported as failed
+
+When the fetch of an update of a nodepack failed, for example because its
+origin could not be reached, the update went on with what an earlier fetch had
+brought. When that was the commit of the nodepack, the update was reported as
+up to date: **Update All** said `You are already up to date.` and
+`cm-cli update` said `Up to date`. When an earlier fetch had brought a newer
+commit, the update made a backup branch, reset the nodepack to that commit,
+ran its install script and was reported as done. Such an update now fails and
+leaves the nodepack and its branches as they are, and no install script runs.
+A nodepack on a detached HEAD is still checked out to its default branch
+before the fetch, as before, and stays on that branch when the fetch fails.
+**Update All** and the **Update** of a row in the Custom Nodes Manager list it
+with `Failed to fetch:`, the path of the nodepack and the message of git,
+without the user and the password of an address. `cm-cli update` prints that
+reason under `ERROR: An error occurred while updating '<name>'.`, and now
+prints the reason of every update that fails. The same holds when the fetch
+fails again after the Manager added the folder to `safe.directory`. An update
+of ComfyUI that cannot fetch already fails with the message of git, as
+**Three failures say why** below describes.
+
+### A stable update of ComfyUI works on a clone without a local `master` branch
+
+A ComfyUI clone whose HEAD is detached at a tag and that has no local
+`master` branch, only `origin/master`, is how the portable build ships. Updating
+ComfyUI there with the `stable` update policy failed with
+`Failed to checkout the 'master' branch`. The stable update no longer checks out
+`master` on its way: it checks out the latest stable tag from where the clone
+is, and compares that tag with the version the clone was at. A clone at an
+older tag whose local `master` was at the latest tag moved to that tag but was
+reported as already up to date, and the requirements of the new version were
+not installed; it is now reported as updated and they are installed. A clone
+already at the latest tag whose local `master` had later commits was reported
+as updated and its requirements were installed again; it is now reported as up
+to date. The log line `Updating ComfyUI: … -> …` names the version the clone
+was at, where it said `nightly`.
+
+### The start reads the installed packages when `pip list` ends with a color reset
+
+On some consoles the output of `pip list` ends with a line that holds only
+the color reset `ESC[0m`. The startup script of the Manager failed on that
+line with `IndexError: list index out of range` when it read the installed
+packages. A line of that output that has no version is now skipped.
+
+### The Manager uses pip when `use_uv` is on and uv is not installed
+
+With `use_uv = True` in `config.ini`, pip in the Python of ComfyUI and no uv,
+neither as a module of that Python nor as a command on the `PATH`, such as a
+new venv that kept the old `config.ini`, the start of ComfyUI stopped the
+startup script of the Manager with `Neither python -m pip nor uv are
+available`, and every pip command of the Manager failed the same way. The
+Manager now warns `` `uv` not available. Falling back to `python -m pip`. ``
+and uses pip.
+
+### A snapshot that cannot be restored, removed or saved says why
+
+When **Restore** or **Remove** of a snapshot failed, the message gave
+`HTTP 400 Bad Request` as the reason. **Save** that failed showed no message
+and said `Current snapshot saved.` at the foot of the Snapshot Manager. The
+message now gives the reason, such as `Permission denied` for a snapshot file
+that cannot be read or a snapshot folder that cannot be written, or
+`Snapshot file not found` for a snapshot that is gone. A save that fails shows
+**Snapshot not saved** with its reason, and the Snapshot Manager says the
+snapshot is saved only when it is. The terminal log has the full error.
+
+### Three failures say why
+
+An install by Git URL that failed, a model download that failed and an update
+of ComfyUI that failed showed no reason: the dialog had the HTTP status of the
+answer and pointed to the terminal log, or listed ComfyUI with no reason. They
+now show why in the row of what failed: the message of git, without the user
+and the password of an address whatever characters they have, such as
+`fatal: repository '…' not found`; the error of the download or of its
+unpacking, such as `Permission denied` for a model folder ComfyUI cannot write
+or `File is not a zip file`, without the user and the password of its address;
+and why ComfyUI was not updated, such as the message of git, without the user
+and the password of an address, when ComfyUI cannot be fetched, which the
+result of the queue for ComfyUI now holds where it held `fail`. An update of
+ComfyUI that cannot fetch, nightly or stable, now fails with that message; it
+said ComfyUI was already up to date, or that no version tag of ComfyUI was
+found. The list of versions of ComfyUI still shows the local versions when the
+fetch fails.
+`cm-cli update comfyui` prints the same reason. An error that says nothing has
+the reason `The terminal log has the reason.`, and the dialogs no longer add
+that sentence themselves. A failed install by Git URL also has the hint
+`If git asks for a login, check the address: the repository does not exist or is private.`
+
+Install via Git URL of a nodepack that is already installed said it was
+installed and asked for a restart. It now says it is already installed and
+nothing was changed.
+
+### Every message of the Manager shows in that dialog
+
+The other messages of the Manager were still written into the error box of
+ComfyUI: red text whether something failed or a nodepack was installed, log
+lines such as `[Installation Errors]`, and the Restart button inside a
+sentence. They now show in the dialog of the result of **Update All**, which
+has the look of a node of Nodes 2.0. The title says what happened, such as
+**Model not installed**, and the icon and its color say whether it failed,
+needs attention, is done or still runs; a failure or a warning also has a ring
+of its color, as a node with an error has. What it happened to is a list of
+rows, each with its reason: the answer of the server, its HTTP status or the
+exception. Text the Manager did not write, such as a traceback, a path or an
+address, is in a block of its own with a **Copy** button; for a traceback its
+last line, the error, shows first. The title and the buttons stay on the
+screen however long the message is, and only the body scrolls. **Restart**
+stands out when a restart is needed, **Close** otherwise.
+
+A failed update of ComfyUI is listed with the nodepacks that were not updated.
+A model whose download failed no longer shows Refresh Required, and the Model
+Manager asks for a refresh only when a model was installed. An import failure
+for which no error was recorded now says so; it showed nothing. When the error
+message cannot be read, the message says so and why. When the Snapshot Manager
+cannot read the list of snapshots, it closes and the message says why; it
+stayed open and empty, and said nothing.
+
+A request that the Manager refuses shows the same in every window. A refusal
+by the security level reads `The security level of the Manager does not allow
+this action.` and needs attention, also for an install, an update, a fix or
+an uninstall of a nodepack, the install of a model and the enable of a
+nodepack that another extension asks for; a ComfyUI too old for the Manager
+is a failure that says `Update ComfyUI to use the Manager.`. Where the server
+gives its own reason for a refusal, such as a channel that is not allowed,
+that reason is shown, and the refusal is a failure; it said the security level
+did not allow it. The queue answers a refusal by the security level with
+`{"error": "security_level"}`, as the other routes do; it answered with a
+text.
+
+The texts of the Manager say nodepack for what is distributed and installed as
+one, and custom node only for a node in it: its messages, the line at the foot
+of its windows, the help of `cm-cli`, the answers of the server and the log
+said node pack or custom node for a nodepack. A count of one says `1 nodepack`.
+The button **Update All Custom Nodes** is **Update All Nodepacks**; the other
+names of the menus and buttons, such as **Custom Nodes Manager**, are as they
+were.
+
+### Update All shows its result in a dialog of its own
+
+The result of **Update All** was written into the error box of ComfyUI: red
+text, with the Restart button in the middle of a sentence. The stylesheet of
+ComfyUI takes the underline of a link and the bullets of a list, so the link
+of an updated nodepack looked like the text around it. The result now has a
+dialog of its own, with the frame of the Manager menu. It says what happened
+to ComfyUI and lists the nodepacks that were updated and the ones that
+failed, each a link to its repository where the result has one, underlined,
+with **Close** and **Restart** below.
+
+The result asks for a restart only when ComfyUI or a nodepack was updated. A
+failed update of ComfyUI with nothing updated asked for one. When a nodepack
+failed and ComfyUI was up to date, the result now says that of ComfyUI too.
+
+### The Restart button restarts also when an extension translates its label
+
+The Restart button of the Manager menu restarted ComfyUI only when its label
+read `Restart`. When an extension translated the label, a click asked the
+queue to stop instead and showed "Remaining tasks will stop after completing
+the current task.", and ComfyUI kept running. The button now restarts or stops
+by whether the queue is running, whatever its label says.
+
+### A Manager dialog is drawn with a custom theme
+
+A custom theme of ComfyUI has an id that its author writes, such as
+`Dark (Better)`. **Custom Nodes Manager**, **Model Manager** and **Node Usage
+Analyzer** put that id into a class name of the dialog, and a browser refuses
+a class name that holds a space: with such a theme the dialog stayed at its
+loading message and showed no rows. The dialogs also took their light look
+only for the theme with the id `light`, so a custom light theme got the dark
+grid and the link colors that are meant for a dark background.
+
+A dialog now takes its look from the theme itself: light for the built-in
+light theme and for a custom theme that declares `light_theme`, dark for every
+other theme. The id of a theme is no longer used as a class name.
+
+### An install by git URL is cloned into the folder of the whole repository name
+
+**Install via Git URL** and `cm-cli install <git url>` named the folder of the
+clone after the repository name up to its last dot: `ComfyUI-Qwen3.5-VL` was
+cloned into `custom_nodes/ComfyUI-Qwen3`, while an install of the same
+nodepack from **Custom Nodes Manager** clones it into `ComfyUI-Qwen3.5-VL`. A
+URL that ends in `.git` was not affected. When the list had been loaded before
+the install by URL, an install of the nodepack from it cloned the repository a
+second time. The clone is now in the folder of the whole name, as from the
+list. A repository that an earlier install by URL cloned into the shorter
+folder stays there and is still recognised as installed: an install of its URL
+again is refused with `Already exists:` and that folder, as before.
+
+### Uninstall deletes a registry or nightly nodepack on Windows
+
+On Windows, uninstalling a registry or nightly nodepack that is a git clone
+failed with `[WinError 5] Access is denied` on a file under
+`.git\objects\pack`, which git makes read-only. The deletion scheduled for the
+restart failed the same way, so the nodepack stayed installed. Both now clear
+the read-only attribute of what Windows refuses to delete and delete it again.
+
 ### The nightly of a registry nodepack is cloned from the repository of the registry
 
 A channel entry of a repository that the registry does not list is known by

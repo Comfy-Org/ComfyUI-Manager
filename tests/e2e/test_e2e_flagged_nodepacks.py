@@ -382,8 +382,8 @@ def test_scheduled_snapshot_inherits_parent_policy(tmp_path, registry, existing,
     with running_server(tmp_path, listen, override, registry) as server:
         log = server.log.read_text()
         calls = registry.calls[before:]
-        assert 'Restore snapshot done.' in log, log[-6000:]
-        assert 'Restore snapshot failed.' not in log, log[-6000:]
+        assert ('Restore snapshot done.' in log) is allowed, log[-6000:]
+        assert ('Restore snapshot failed.' in log) is not allowed, log[-6000:]
         assert 'Error in sitecustomize' not in log, log[-6000:]
         assert not reservation.exists()
         assert sum('/install' in call for call in calls) == 1, (calls, log[-6000:])

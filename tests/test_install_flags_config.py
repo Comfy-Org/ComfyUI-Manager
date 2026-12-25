@@ -17,11 +17,12 @@ parent to assert.
 """
 import json
 import os
-import subprocess
-import sys
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+import warm_python
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # what `git rev-parse --local-env-vars` lists: with one of them, git does not work on the repository of its directory
@@ -63,14 +64,13 @@ _CHILD_PREAMBLE = textwrap.dedent(
 def _run_child(body):
     """Run a scenario body in the isolated child; return its JSON payload."""
     script = _CHILD_PREAMBLE.format(glob_path=str(REPO_ROOT / "glob")) + textwrap.dedent(body)
-    proc = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        cwd=str(REPO_ROOT),
-        env={name: value for name, value in os.environ.items() if name not in GIT_LOCATION},
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = warm_python.run(
+            script,
+            timeout=180,
+            cwd=REPO_ROOT,
+            env={**{name: value for name, value in os.environ.items() if name not in GIT_LOCATION}, "TMPDIR": tmp},
+        )
     if proc.returncode != 0:
         raise AssertionError(
             "config-harness child failed (rc=%d). stderr tail:\n%s"

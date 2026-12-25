@@ -326,7 +326,7 @@ def update_node(node_spec_str, is_all=False, cnt_msg=''):
     res = unified_manager.unified_update(node_name, version_spec, no_deps=cmd_ctx.no_deps, return_postinstall=True)
 
     if not res.result:
-        print(f"ERROR: An error occurred while updating '{node_name}'.")
+        print(f"ERROR: An error occurred while updating '{node_name}'.\n{res.msg}")
     elif res.action == 'skip':
         print(f"{cnt_msg} [  SKIPPED  ]: {node_name:50} => {res.msg}")
     else:
@@ -376,18 +376,20 @@ def update_parallel(nodes):
 
     i = 1
     for res in processed:
-        if res is not None:
+        if res is not None and res.result and res.action != 'skip':
             print(f"[{i}/{total}] Post update: {res.target}")
-            if res.postinstall is not None:
-                res.postinstall()
+            res.postinstall()
         i += 1
 
 
 def update_comfyui():
-    res = core.update_path(comfy_path, instant_execution=True)
-    if res == 'fail':
-        print("Updating ComfyUI has failed.")
-    elif res == 'updated':
+    try:
+        res = core.update_path(comfy_path, instant_execution=True)
+    except (ValueError, git.GitCommandError) as e:
+        print(f"Updating ComfyUI has failed: {core.failure_reason(e)}")
+        return
+
+    if res == 'updated':
         print("ComfyUI is updated.")
     else:
         print("ComfyUI is already up to date.")
@@ -456,8 +458,7 @@ def show_list(kind, simple=False):
     for k, v in custom_nodes.items():
         if 'cnr_latest' not in v:
             if len(v['files']) == 1:
-                repo_url = v['files'][0]
-                node_name = repo_url.split('/')[-1]
+                node_name = core.unknown_node_id(v['files'][0])
                 if node_name not in unified_manager.unknown_inactive_nodes and node_name not in unified_manager.unknown_active_nodes:
                     not_installed_unknown_nodes.append(v)
                 else:
@@ -522,8 +523,7 @@ def show_list(kind, simple=False):
     if flag and kind != 'cnr':
         for x in not_installed_unknown_nodes:
             if len(x['files']) == 1:
-                node_id = os.path.basename(x['files'][0])
-                log_item = "[ NOT INSTALLED ] ", x['title'], node_id, x['author']
+                log_item = "[ NOT INSTALLED ] ", x['title'], core.unknown_node_id(x['files'][0]), x['author']
                 unknown_processed.append(log_item)
 
     for x in processed.values():
@@ -644,10 +644,10 @@ def help(ctx: typer.Context):
     ctx.exit(0)
 
 
-@app.command(help="Install custom nodes")
+@app.command(help="Install nodepacks")
 def install(
         nodes: List[str] = typer.Argument(
-            ..., help="List of custom nodes to install"
+            ..., help="List of nodepacks to install"
         ),
         channel: Annotated[
             str,
@@ -686,10 +686,10 @@ def install(
     pip_fixer.fix_broken()
 
 
-@app.command(help="Reinstall custom nodes")
+@app.command(help="Reinstall nodepacks")
 def reinstall(
         nodes: List[str] = typer.Argument(
-            ..., help="List of custom nodes to reinstall"
+            ..., help="List of nodepacks to reinstall"
         ),
         channel: Annotated[
             str,
@@ -724,10 +724,10 @@ def reinstall(
     pip_fixer.fix_broken()
 
 
-@app.command(help="Uninstall custom nodes")
+@app.command(help="Uninstall nodepacks")
 def uninstall(
         nodes: List[str] = typer.Argument(
-            ..., help="List of custom nodes to uninstall"
+            ..., help="List of nodepacks to uninstall"
         ),
         channel: Annotated[
             str,
@@ -745,11 +745,11 @@ def uninstall(
     for_each_nodes(nodes, act=uninstall_node)
 
 
-@app.command(help="Update custom nodes")
+@app.command(help="Update nodepacks")
 def update(
         nodes: List[str] = typer.Argument(
             ...,
-            help="all|List of custom nodes to update"
+            help="all|List of nodepacks to update"
         ),
         channel: Annotated[
             str,
@@ -784,11 +784,11 @@ def update(
     pip_fixer.fix_broken()
 
 
-@app.command(help="Disable custom nodes")
+@app.command(help="Disable nodepacks")
 def disable(
         nodes: List[str] = typer.Argument(
             ...,
-            help="all|List of custom nodes to disable"
+            help="all|List of nodepacks to disable"
         ),
         channel: Annotated[
             str,
@@ -815,11 +815,11 @@ def disable(
     for_each_nodes(nodes, disable_node, allow_all=True)
 
 
-@app.command(help="Enable custom nodes")
+@app.command(help="Enable nodepacks")
 def enable(
         nodes: List[str] = typer.Argument(
             ...,
-            help="all|List of custom nodes to enable"
+            help="all|List of nodepacks to enable"
         ),
         channel: Annotated[
             str,
@@ -846,11 +846,11 @@ def enable(
     for_each_nodes(nodes, enable_node, allow_all=True)
 
 
-@app.command(help="Fix dependencies of custom nodes")
+@app.command(help="Fix dependencies of nodepacks")
 def fix(
         nodes: List[str] = typer.Argument(
             ...,
-            help="all|List of custom nodes to fix"
+            help="all|List of nodepacks to fix"
         ),
         channel: Annotated[
             str,
@@ -1075,7 +1075,7 @@ def save_snapshot(
         full_snapshot: Annotated[
             bool,
             typer.Option(
-                show_default=False, help="If the snapshot should include custom node, ComfyUI version and pip versions (default), or only custom node details"
+                show_default=False, help="If the snapshot should include nodepacks, ComfyUI version and pip versions (default), or only nodepack details"
             ),
         ] = True,
 ):
@@ -1123,7 +1123,7 @@ def restore_snapshot(
         ),
         restore_to: Optional[str] = typer.Option(
             None,
-            help="Manually specify the installation path for the custom node. Ignore user directory."
+            help="Manually specify the installation path for the nodepack. Ignore user directory."
         )
 ):
     cmd_ctx.set_user_directory(user_directory)
@@ -1165,7 +1165,7 @@ def restore_snapshot(
 
 
 @app.command(
-    "restore-dependencies", help="Restore dependencies from whole installed custom nodes."
+    "restore-dependencies", help="Restore dependencies from whole installed nodepacks."
 )
 def restore_dependencies(
         user_directory: str = typer.Option(
@@ -1200,7 +1200,7 @@ def restore_dependencies(
 )
 def post_install(
         path: str = typer.Argument(
-            help="path to custom node",
+            help="path to nodepack",
         )
 ):
     path = os.path.expanduser(path)
@@ -1269,7 +1269,7 @@ def clear():
     cancel()
 
 
-@app.command("export-custom-node-ids", help="Export custom node ids")
+@app.command("export-custom-node-ids", help="Export nodepack ids")
 def export_custom_node_ids(
         path: str,
         channel: Annotated[
@@ -1303,9 +1303,7 @@ def export_custom_node_ids(
         for x in custom_nodes.values():
             if 'cnr_latest' not in x:
                 if len(x['files']) == 1:
-                    repo_url = x['files'][0]
-                    node_id = repo_url.split('/')[-1]
-                    print(f"{node_id}@unknown", file=output_file)
+                    print(f"{core.unknown_node_id(x['files'][0])}@unknown", file=output_file)
 
                 if 'id' in x:
                     print(f"{x['id']}@unknown", file=output_file)

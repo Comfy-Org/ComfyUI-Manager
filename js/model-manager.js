@@ -4,7 +4,7 @@ import {
 	manager_instance, rebootAPI,
 	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, formatSize, sizeToBytes,
-	sanitizeHTML, safeHref
+	sanitizeHTML, textOfHTML, safeHref, getDialogTheme, failureOf, outcomeKind, NO_CONNECTION, show_no_connection
 } from  "./common.js";
 import { api } from "../../scripts/api.js";
 
@@ -50,6 +50,11 @@ export class ModelManager {
 		this.type = '';
 		this.base = '';
 		this.keywords = '';
+
+		// The installs of this page that the queue has not reported the end of.
+		// Each has its button, the rows it waits for a result of, and whether
+		// its requests were all sent.
+		this.installs = [];
 
 		this.init();
 
@@ -291,16 +296,16 @@ export class ModelManager {
 	renderGrid() {
 
 		// update theme
-		const colorPalette = this.app.ui.settings.settingsValues['Comfy.ColorPalette'];
+		const theme = getDialogTheme(this.app);
 		Array.from(this.element.classList).forEach(cn => {
 			if (cn.startsWith("cmm-manager-")) {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`cmm-manager-${colorPalette}`);
+		this.element.classList.add(`cmm-manager-${theme}`);
 
 		const options = {
-			theme: colorPalette === "light" ? "" : "dark"
+			theme: theme === "light" ? "" : "dark"
 		};
 
 		const rows = this.modelList || [];
@@ -429,89 +434,117 @@ export class ModelManager {
 	}
 
 	async installModels(list, btn) {
-		let stats = await api.fetchApi('/manager/queue/status');
+		let install;
 
-		stats = await stats.json();
-		if(stats.is_processing) {
-			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
+		try {
+			let stats = await api.fetchApi('/manager/queue/status');
+
+			stats = await stats.json();
+			if(stats.is_processing) {
+				customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
+				return;
+			}
+
+			btn.classList.add("cmm-btn-loading");
+			this.showError("");
+
+			let needRefresh = false;
+			let errorMsg = "";
+			let failure;
+
+			await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+
+			// The queue reports to every page, and it can report a row of this
+			// install while the requests for the others are still sent. So each
+			// row is on record before its request.
+			install = {btn: btn, targets: [], sent: false};
+			this.installs.push(install);
+
+			let refused;
+
+			for (const item of list) {
+				this.grid.scrollRowIntoView(item);
+				install.targets.push(item);
+
+				if (!this.focusInstall(item)) {
+					this.grid.onNextUpdated(() => {
+						this.focusInstall(item);
+					});
+				}
+
+				// Model names are already escaped by the server.
+				this.showStatus(`Install ${item.name} ...`);
+
+				const data = item.originalData;
+				data.ui_id = item.hash;
+
+				const res = await api.fetchApi(`/manager/queue/install_model`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(data)
+				});
+
+				if (res.status != 200) {
+					const { kind, reason } = await failureOf(res);
+					failure = { name: textOfHTML(item.name), kind, reason };
+					errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}\n`;
+					// The queue does not have the row it refused.
+					install.targets = install.targets.filter((target) => target !== item);
+					refused = item;
+					break;
+				}
+			}
+
+			// A queue that is at work can have reported every row by now.
+			install.sent = true;
+			this.endInstalls();
+
+			if(errorMsg) {
+				this.showError(errorMsg);
+				show_message({ kind: failure.kind, title: "Model not installed", lists: [{ items: [failure] }] });
+
+				// reset
+				for(const item of [...install.targets, refused]) {
+					this.grid.updateCell(item, "installed");
+				}
+			}
+			else {
+				await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+				// The queue can end before this request is answered.
+				if(this.installs.includes(install)) {
+					this.showStop();
+				}
+				showTerminal();
+			}
+		}
+		catch(exception) {
+			this.showError(NO_CONNECTION);
+			show_no_connection(exception);
+			this.element.querySelectorAll(".cmm-btn-loading").forEach(button => button.classList.remove("cmm-btn-loading"));
+
+			// What was asked for before the connection failed is the queue's to report,
+			// and it can have reported all of it by now.
+			if(install) {
+				install.sent = true;
+				this.endInstalls();
+			}
+		}
+	}
+
+	// An install is over when its requests were sent and it waits for no row.
+	endInstalls() {
+		const over = this.installs.filter((install) => install.sent && install.targets.length == 0);
+		if(over.length == 0) {
 			return;
 		}
 
-		btn.classList.add("cmm-btn-loading");
-		this.showError("");
-
-		let needRefresh = false;
-		let errorMsg = "";
-
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-
-		let target_items = [];
-
-		for (const item of list) {
-			this.grid.scrollRowIntoView(item);
-			target_items.push(item);
-
-			if (!this.focusInstall(item)) {
-				this.grid.onNextUpdated(() => {
-					this.focusInstall(item);
-				});
-			}
-
-			// Model names are already escaped by the server.
-			this.showStatus(`Install ${item.name} ...`);
-
-			const data = item.originalData;
-			data.ui_id = item.hash;
-
-			const res = await api.fetchApi(`/manager/queue/install_model`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(data)
-			});
-
-			if (res.status != 200) {
-				errorMsg = `'${item.name}': `;
-
-				if(res.status == 403) {
-					try {
-						const data = await res.json();
-						if(data.error === 'comfyui_outdated') {
-							errorMsg += `ComfyUI version is outdated. Please update ComfyUI to use Manager normally.\n`;
-						} else {
-							errorMsg += `This action is not allowed with this security level configuration.\n`;
-						}
-					} catch {
-						errorMsg += `This action is not allowed with this security level configuration.\n`;
-					}
-				} else {
-					errorMsg += sanitizeHTML(await res.text()) + '\n';
-				}
-
-				break;
-			}
+		this.installs = this.installs.filter((install) => !over.includes(install));
+		if(this.installs.length == 0) {
+			this.hideStop();
+			this.hideLoading();
 		}
 
-		const context = {btn: btn, targets: target_items};
-		this.install_context = context;
-
-		if(errorMsg) {
-			this.showError(errorMsg);
-			show_message("[Installation Errors]\n"+errorMsg);
-
-			// reset
-			for(let k in target_items) {
-				const item = target_items[k];
-				this.grid.updateCell(item, "installed");
-			}
-		}
-		else {
-			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-			// The queue can end before this request is answered.
-			if(this.install_context === context) {
-				this.showStop();
-			}
-			showTerminal();
-		}
+		over.forEach((install) => install.btn.classList.remove("cmm-btn-loading"));
 	}
 
 	async onQueueStatus(event) {
@@ -520,13 +553,17 @@ export class ModelManager {
 		if(event.detail.status == 'in_progress' && event.detail.ui_target == 'model_manager') {
 			const hash = event.detail.target;
 
-			const item = self.grid.getRowItemBy("hash", hash);
+			// A report is of this page when an install of it waits for the row.
+			if(!self.installs.some((install) => install.targets.some((item) => item.hash == hash))) {
+				return;
+			}
 
-			item.refresh = true;
-			self.grid.setRowSelected(item, false);
-			item.selectable = false;
-//			self.grid.updateCell(item, "tg-column-select");
-			self.grid.updateRow(item);
+			for(const item of self.rowsOf(hash)) {
+				item.refresh = true;
+				self.grid.setRowSelected(item, false);
+				item.selectable = false;
+				self.grid.updateRow(item);
+			}
 		}
 		else if(event.detail.status == 'done') {
 			self.onQueueCompleted(event.detail);
@@ -534,68 +571,85 @@ export class ModelManager {
 	}
 
 	async onQueueCompleted(info) {
-		let result = info.model_result;
 		let self = ModelManager.instance;
 
-		if(!self.install_context) {
-			return;
+		// model_result is a dict (model hash -> outcome) of the whole queue;
+		// the results of this page are those of the rows its installs wait for.
+		const result = info.model_result ?? {};
+		const waited = new Map(self.installs.flatMap((install) => install.targets).map((item) => [item.hash, textOfHTML(item.name)]));
+		const outcomes = [...waited].filter(([hash]) => hash in result);
+
+		for(const install of self.installs) {
+			install.targets = install.targets.filter((item) => !(item.hash in result));
 		}
+		self.endInstalls();
 
-		// model_result is a dict (model hash -> outcome). A queue that ends
-		// without one, such as a node pack install, is not this install's
-		// while tasks are left. With none left, this install is over without
-		// a result, as after a refused request or a queue that was reset.
-		const ended_without_result = !result || Object.keys(result).length === 0;
+		if(outcomes.length > 0) {
+			let errorMsg = "";
+			const failures = [];
 
-		if(ended_without_result) {
-			// Another install can start while the server is asked.
-			const context = self.install_context;
-			const stats = await (await api.fetchApi('/manager/queue/status')).json();
+			for(const [hash, name] of outcomes) {
+				const v = result[hash];
 
-			if(stats.total_count > stats.done_count || self.install_context !== context) {
-				return;
+				if(v != 'success') {
+					errorMsg += sanitizeHTML(String(v)) + '\n';
+					failures.push({ name, reason: String(v) });
+					self.rowsOf(hash).forEach((item) => item.refresh = false);
+				}
+
+				self.rowsOf(hash).forEach((item) => self.grid.updateCell(item, "installed"));
 			}
+
+			const total = outcomes.length;
+			if (errorMsg) {
+				self.showError(errorMsg);
+				const installed = total - failures.length;
+				show_message({
+					kind: outcomeKind(failures.length, total),
+					title: failures.length > 1 ? "Models not installed" : "Model not installed",
+					text: installed > 0 ? `${installed} of ${total} models were installed.` : undefined,
+					lists: [{ items: failures }]
+				});
+			} else {
+				self.showStatus(`Install ${outcomes.length} models successfully`);
+			}
+
+			if(failures.length < total) {
+				self.showRefresh();
+				self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red")
+			}
+
+			infoToast('Tasks done', `[ComfyUI-Manager] All model downloading tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
 		}
 
-		self.hideStop();
-
-		let btn = self.install_context.btn;
-
-		self.hideLoading();
-		btn.classList.remove("cmm-btn-loading");
-
-		let errorMsg = "";
-
-		for(let hash in result){
-			let v = result[hash];
-
-			// Escape raw task errors for both HTML message destinations.
-			if(v != 'success')
-				errorMsg += sanitizeHTML(String(v)) + '\n';
-		}
-
-		for(let k in self.install_context.targets) {
-			let item = self.install_context.targets[k];
-			self.grid.updateCell(item, "installed");
-		}
-
-		if(ended_without_result) {
-			self.install_context = undefined;
+		// A queue that ends without a row an install waits for, such as a
+		// nodepack install or the install of another page, is not that
+		// install's while tasks are left. With none left, the install is over
+		// without a result of the row, as after a queue that was reset. An
+		// install that still sends its requests has tasks to come.
+		const sent = self.installs.filter((install) => install.sent);
+		if(sent.length == 0) {
 			return;
 		}
 
-		if (errorMsg) {
-			self.showError(errorMsg);
-			show_message("Installation Error:\n"+errorMsg);
-		} else {
-			self.showStatus(`Install ${Object.keys(result).length} models successfully`);
+		const stats = await (await api.fetchApi('/manager/queue/status')).json();
+		if(stats.total_count > stats.done_count) {
+			return;
 		}
 
-		self.showRefresh();
-		self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red")
+		// A later queue can have reported rows while the server was asked: these are left.
+		const left = sent.flatMap((install) => install.targets);
+		sent.forEach((install) => install.targets = []);
+		self.endInstalls();
 
-		infoToast('Tasks done', `[ComfyUI-Manager] All model downloading tasks in the queue have been completed.\n${info.done_count}/${info.total_count}`);
-		self.install_context = undefined;
+		for(const item of left) {
+			self.rowsOf(item.hash).forEach((row) => self.grid.updateCell(row, "installed"));
+		}
+	}
+
+	// The rows of the list as it is shown now: the list is read again each time the dialog is shown.
+	rowsOf(hash) {
+		return this.modelList.filter((item) => item.hash == hash);
 	}
 
 	getModelList(models) {
@@ -603,10 +657,10 @@ export class ModelManager {
 		const baseMap = new Map();
 
 		models.forEach((item, i) => {
-			const { type, base, name, reference, installed } = item;
+			const { type, base, installed } = item;
 			item.originalData = JSON.parse(JSON.stringify(item));
 			item.size = sizeToBytes(item.size);
-			item.hash = md5(name + reference);
+			item.hash = md5(JSON.stringify([item.url, type, item.save_path, item.filename]));
 			item.id = i + 1;
 
 			if (installed === "True") {

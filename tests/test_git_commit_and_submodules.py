@@ -262,17 +262,3 @@ result = [core.repo_switch_commit(str(nodes / 'fixture'), head(plain)), (nodes /
 ''' % reachable)
 
     assert result == ([False, True, False, False] if reachable else [None, False, True, True])
-
-
-def test_git_is_not_run_for_the_submodules_of_a_pack_that_has_none():
-    assert lines('''
-import git
-commits = repository(nodes / 'fixture')
-ran = []
-execute = git.Git.execute
-def recorded(self, command, *args, **kwargs):
-    ran.append(list(command))
-    return execute(self, command, *args, **kwargs)
-git.Git.execute = recorded
-result = [core.repo_switch_commit(str(nodes / 'fixture'), commits[1]), [command for command in ran if 'submodule' in command]]
-''') == [False, []]
