@@ -39,10 +39,6 @@ FLAGGED_NODEPACK_INSTALL_GUIDANCE = (
 )
 
 
-class FlaggedInstallNotAllowed(PermissionError):
-    pass
-
-
 def reject_non_json_post(request) -> Optional[web.Response]:
     if request.content_type != 'application/json':
         return web.Response(

@@ -108,8 +108,8 @@ test.describe('Custom Nodes Manager', () => {
     // always-visible-admin-buttons. js/custom-nodes-manager.js:26-34 defines 6
     // footer buttons, but `.cn-manager-restart` and `.cn-manager-stop` are
     // `display: none` by default in custom-nodes-manager.css:47-62 (shown only
-    // via showRestart()/showStop() — conditional on restart-required /
-    // task-running state). In a clean Manager state, neither is visible.
+    // via showRestart()/showStop() — conditional on at least one action being
+    // reserved / a task running). In a clean Manager state, neither is visible.
     //
     // The 4 ALWAYS-visible footer admin buttons are:
     //   - "Install via Git URL" — primary install entrypoint

@@ -1,4 +1,5 @@
 import ast
+import json
 import logging
 import os
 import shutil
@@ -46,7 +47,7 @@ def startup_functions(set_module, download=download_url, **module_globals):
     source = Path(manager_util.__file__).parents[1] / 'prestartup_script.py'
     functions = [node for node in ast.parse(source.read_text(encoding='utf-8')).body
                  if isinstance(node, ast.FunctionDef) and node.name in ('execute_lazy_cnr_switch', 'execute_lazy_install_script', 'execute_startup_script')]
-    scope = {'os': os, 'ast': ast, 'logging': logging, 'default_conf': {}, 'manager_util': manager_util, 'manager_files_path': None,
+    scope = {'os': os, 'ast': ast, 'json': json, 'logging': logging, 'reserved_actions_result_path': str(Path(__file__).parent / 'no-report-of-a-start.json'), 'default_conf': {}, 'manager_util': manager_util, 'manager_files_path': None,
              'manager_security': types.SimpleNamespace(is_cnr_install_allowed=lambda *args, **options: True),
              'manager_downloader': types.SimpleNamespace(download_url=download), **module_globals}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), 'exec'), scope)
@@ -69,7 +70,7 @@ def switch_at_once(core, custom_nodes, set_attribute, download=download_url):  #
     manager.active_nodes['fixture'] = ('1.0.0', str(custom_nodes / 'fixture'))
     manager.execute_install_script = Mock(return_value=True)
     version = types.SimpleNamespace(version='2.0.0', download_url='https://example.invalid/fixture.zip', status='NodeVersionStatusActive')
-    return manager._cnr_switch_version('fixture', version, instant_execution=True, no_deps=True).result
+    return manager._cnr_switch_version('fixture', version, no_deps=True).result
 
 
 def old_version(custom_nodes, directory, *tracked):

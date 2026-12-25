@@ -21,7 +21,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from pydantic import ValidationError
 
 import test_invalid_installation
-from _install_flags_testutil import GIT_LOCATION
+from _install_flags_testutil import GIT_LOCATION, _import_real
 from legacy_html_testutil import PACKAGE, generated_models, load_functions
 from test_invalid_installation import (BAR_URL, REGISTRY, block_page, core, custom_nodes, listing,  # noqa: F401 -- fixtures
                                       refused, registry_api, reload, run_glob_worker)
@@ -29,8 +29,8 @@ from test_legacy_install_target import NOT_A_VERSION_OF_BAR, REFUSALS, SECURITY_
 
 GLOB = pytest.mark.parametrize('core', ['glob'], indirect=True)
 LEGACY = pytest.mark.parametrize('core', ['legacy'], indirect=True)
-LEGACY_SERVER = {'Refusal', 'get_risky_level', '_dedicated_install_allowed', 'is_install_allowed', '_install_target',
-                 '_queue_node_install', 'dependency_changes'}
+LEGACY_SERVER = {'Refusal', 'get_risky_level', '_dedicated_install_allowed', 'is_install_allowed', 'asks_for_an_enable', 'replaces_cnr_with_nightly',
+                 '_install_target', '_queue_node_install', 'dependency_changes'}
 
 # uv has no variable that turns its index off: UV_OFFLINE keeps it from every request
 NOTHING_IS_FETCHED = {'PIP_NO_INDEX': '1', 'PIP_NO_CACHE_DIR': '1', 'PIP_DISABLE_PIP_VERSION_CHECK': '1',
@@ -39,7 +39,7 @@ FOO = {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': '1.0.1'}
 LATEST_OF_FOO = {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': 'latest'}
 NIGHTLY_OF_FOO = {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': 'nightly'}
 BAR = {'id': 'ComfyUI-Bar', 'version': 'unknown', 'selected_version': 'unknown', 'files': [BAR_URL]}
-NOTHING_LEFT = {'in the temporary folder': [], 'in custom_nodes': []}
+NOTHING_LEFT = {'in the temporary folder': [], 'in custom_nodes': [], 'scheduled': {}}
 
 
 def write_wheel(folder, name, version, requires=(), summary='a package of the test'):
@@ -195,16 +195,17 @@ def archive_with(requirements, files=(), texts=None):
 class Manager:
     def __init__(self, core, custom_nodes, monkeypatch, tmp_path):  # noqa: F811
         self.core, self.custom_nodes, self.monkeypatch = core, custom_nodes, monkeypatch
+        self.reserved_actions = _import_real('comfyui_manager.common.reserved_actions')
         self.temporary, self.origins = tmp_path / 'temporary', tmp_path / 'origins'
         self.temporary.mkdir()
         monkeypatch.setattr(tempfile, 'tempdir', str(self.temporary))
         for name, value in (('pip_blacklist', set()), ('pip_downgrade_blacklist', []), ('pip_overrides', {})):
             monkeypatch.setattr(core.cm_global, name, value, raising=False)
         core.get_config()['allow_git_url_install'] = True
-        core.get_config()['always_lazy_install'] = False
         self.built = tmp_path / 'built'
         monkeypatch.setenv('DEMO_BUILT', str(self.built))
         monkeypatch.setattr(core.manager_util, 'use_unified_resolver', False)
+        monkeypatch.setattr(core.manager_util, 'unified_resolver_configured', False)
         monkeypatch.setattr(core.manager_util, 'pip_map', None)
         monkeypatch.setattr(core.manager_util, 'make_pip_cmd', Mock(side_effect=AssertionError('an installer was run')))
         for name in GIT_LOCATION:
@@ -242,8 +243,8 @@ class Manager:
     def legacy_server(self, allowed_levels):
         path = PACKAGE / 'legacy/manager_server.py'
         namespace = {
-            'core': self.core, 'logging': logging, 'web': web, 'routes': web.RouteTableDef(), 'temp_queue_batch': [],
-            'manager_security': self.core.manager_security, 'args': SimpleNamespace(listen='127.0.0.1'),
+            'core': self.core, 'asyncio': asyncio, 'logging': logging, 'web': web, 'routes': web.RouteTableDef(), 'temp_queue_batch': [],
+            'manager_security': self.core.manager_security, 'reserved_actions': self.reserved_actions, 'args': SimpleNamespace(listen='127.0.0.1'),
             'is_allowed_security_level': levels(*allowed_levels),
             'SECURITY_MESSAGE_MIDDLE': 'middle', 'SECURITY_MESSAGE_MIDDLE_P': 'middle+', 'SECURITY_MESSAGE_GENERAL': '',
             'SECURITY_MESSAGE_FLAG_GIT_URL': '{listen} {network_mode}',
@@ -261,8 +262,8 @@ class Manager:
             models = generated_models(self.monkeypatch)
             routes = web.RouteTableDef()
             load_functions(PACKAGE / 'glob/manager_server.py', {'_install_target', 'dependency_changes'}, {
-                'core': self.core, 'logging': logging, 'json': json, 'web': web, 'ValidationError': ValidationError, 'routes': routes,
-                'manager_security': self.core.manager_security,
+                'core': self.core, 'asyncio': asyncio, 'logging': logging, 'json': json, 'web': web, 'ValidationError': ValidationError, 'routes': routes,
+                'manager_security': self.core.manager_security, 'reserved_actions': self.reserved_actions,
                 'InstallPackParams': models.InstallPackParams, 'OperationResult': models.OperationResult,
                 'security_utils': SimpleNamespace(reject_non_json_post=self.core.manager_security.reject_non_json_post,
                                                   is_allowed_security_level=lambda level: level in allowed_levels),
@@ -293,7 +294,8 @@ class Manager:
         return message
 
     def left(self):
-        return {'in the temporary folder': sorted(os.listdir(self.temporary)), 'in custom_nodes': listing(self.custom_nodes)}
+        return {'in the temporary folder': sorted(os.listdir(self.temporary)), 'in custom_nodes': listing(self.custom_nodes),
+                'scheduled': self.reserved_actions.view()}
 
 
 @pytest.fixture
@@ -578,67 +580,18 @@ def test_the_installer_is_run_where_no_file_of_the_nodepack_is(manager, installe
     assert not manager.built.exists()
 
 
-PUT_OFF = {
-    'always_lazy_install': lambda manager: manager.core.get_config().update(always_lazy_install=True),
-    'Windows': lambda manager: manager.monkeypatch.setattr(manager.core, 'platform', SimpleNamespace(system=lambda: 'Windows')),
-    'a switch from another registry version': lambda manager: test_invalid_installation.pack(
-        manager.custom_nodes / 'comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True),
-}
+def test_every_line_of_a_switch_from_another_registry_version_is_checked(manager, installer):
+    """The start that carries an install out runs every line, also that of a package that is installed."""
+    test_invalid_installation.pack(manager.custom_nodes / 'comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)
+
+    assert check_of_foo(manager, installer, 'demo-a<2\ndemo_e>1\n') == changes(
+        ('demo-a', '2.0', '1.0', True), ({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
 
 
-@pytest.mark.parametrize('put_off', PUT_OFF.values(), ids=PUT_OFF)
-@pytest.mark.parametrize('requirements, change', [
-    ('demo-a<2\n', []), ('demo-a==1.0\n', []), ('demo-a\n', []), ('demo-a>2\n', [('demo-a', '2.0', '3.0', False)]),
-    ('demo-c\n', [('demo-a', '2.0', '1.0', True)]),
-], ids=['an older version of an installed package', 'another version of an installed package', 'an installed package',
-        'a newer version of an installed package', 'a package that is not installed'])
-def test_an_install_that_puts_pip_off_to_the_next_start_is_checked_for_the_lines_that_the_start_runs(manager, installer, put_off, requirements, change):
-    """The start leaves out the line of a package that is installed, unless the line asks for a newer version."""
-    put_off(manager)
+def test_a_line_that_the_server_has_run_in_this_session_is_checked_as_the_start_runs_it_in_a_process_of_its_own(manager, installer):
+    manager.core.unified_manager.processed_install.add('demo-a<2')
 
-    assert check_of_foo(manager, installer, requirements) == changes(*change)
-
-
-@pytest.mark.parametrize('asked, repository', [(NIGHTLY_OF_FOO, 'ComfyUI-Foo'), (BAR, 'ComfyUI-Bar')], ids=['a nightly', 'an unknown nodepack'])
-def test_a_clone_whose_pip_is_put_off_to_the_next_start_is_checked_for_the_lines_that_the_start_runs(manager, installer, asked, repository):
-    manager.use(installer)
-    manager.core.get_config().update(always_lazy_install=True)
-    manager.origin(repository, 'demo-a<2\ndemo_e>1\n')
-
-    assert manager.ask(asked) == changes(({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
-
-
-def test_what_the_next_start_leaves_out_is_told_from_the_packages_that_are_installed_now(manager, pip_of_one_test):
-    installed_later(manager, pip_of_one_test, 'demo-a==1.0')
-    manager.core.get_config().update(always_lazy_install=True)
-
-    assert check_of_foo(manager, pip_of_one_test, 'demo-a>=2\n') == changes(('demo-a', '1.0', '3.0', False))
-
-
-def test_a_line_of_a_clone_that_names_a_file_of_it_is_left_out_when_the_session_ran_it_for_the_folder_of_the_clone(manager, pip):
-    wheel = 'demo_a-1.0-py3-none-any.whl'
-    manager.use(pip)
-    manager.origin('ComfyUI-Foo', f'./{wheel}\n')
-    committed(manager.origins / 'ComfyUI-Foo', {wheel: (pip.wheels / wheel).read_bytes()})
-    manager.core.unified_manager.processed_install.add(f"{os.path.abspath(manager.custom_nodes / 'comfyui-foo')}: ./{wheel}")
-
-    assert manager.ask(NIGHTLY_OF_FOO) == changes()
-
-
-@pytest.mark.parametrize('put_off', ['always_lazy_install', 'Windows'])
-def test_an_install_that_puts_pip_off_does_not_put_off_a_line_that_the_session_has_run(manager, installer, put_off):
-    PUT_OFF[put_off](manager)
-    manager.core.unified_manager.processed_install.add('demo_e>1')
-
-    assert check_of_foo(manager, installer, 'demo-a>2\ndemo_e>1\n') == changes(('demo-a', '2.0', '3.0', False))
-
-
-def test_the_start_that_carries_out_a_switch_reads_the_requirements_itself_and_runs_a_line_that_the_session_has_run(manager, installer):
-    PUT_OFF['a switch from another registry version'](manager)
-    manager.core.unified_manager.processed_install.add('demo_e>1')
-
-    assert check_of_foo(manager, installer, 'demo-a>2\ndemo_e>1\n') == changes(
-        ('demo-a', '2.0', '3.0', False), ({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
+    assert check_of_foo(manager, installer, 'demo-a<2\n') == changes(('demo-a', '2.0', '1.0', True))
 
 
 def test_an_install_that_skips_the_post_install_runs_no_pip_and_nothing_is_fetched_to_check_it(manager):
@@ -648,18 +601,63 @@ def test_an_install_that_skips_the_post_install_runs_no_pip_and_nothing_is_fetch
     assert manager.core.manager_downloader.download_url.call_count == 0
 
 
+def another_version_is_disabled(manager):
+    test_invalid_installation.pack(manager.custom_nodes / '.disabled/comfyui-foo@1_0_0', 'comfyui-foo', '1.0.0', True, None)
+
+
+def the_nightly_is_disabled(manager):
+    test_invalid_installation.pack(manager.custom_nodes / '.disabled/comfyui-foo@nightly', 'comfyui-foo', '1.0.1', False, 'https://github.com/example/ComfyUI-Foo')
+
+
+NO_VERSION = {'id': 'comfyui-foo', 'version': '1.0.1', 'skip_post_install': True}
+SKIPS = {
+    'another version of a nodepack that is disabled, which the install route enables': (
+        another_version_is_disabled, {**FOO, 'skip_post_install': True}, ['enable'], (200, {'changes': [], 'not_checked': []})),
+    'no version of a nodepack that is disabled, which the install route enables': (
+        another_version_is_disabled, NO_VERSION, ['enable'], (200, {'changes': [], 'not_checked': []})),
+    'no version of a nodepack that is not disabled, which the install route refuses': (
+        lambda manager: None, NO_VERSION, [], (400, 'Specified inactive node not exists: comfyui-foo')),
+    'a version that the registry does not have, which the queue fails without scheduling it': (
+        lambda manager: None, {**FOO, 'skip_post_install': True}, ['install'], (400, 'not available node: comfyui-foo@1.0.1')),
+    'the nightly of a nodepack whose nightly is disabled, which the install route enables': (
+        the_nightly_is_disabled, {**NIGHTLY_OF_FOO, 'skip_post_install': True}, ['enable'], (200, {'changes': [], 'not_checked': []})),
+    'a registry version that is selected as unknown, which the install route refuses': (
+        another_version_is_disabled, {**FOO, 'selected_version': 'unknown', 'skip_post_install': True}, [], (400, 'Invalid installation request')),
+    'no version of a nodepack of a channel, which the install route queues as an install': (
+        lambda manager: None, {**BAR, 'selected_version': None, 'skip_post_install': True}, ['install'], (200, {'changes': [], 'not_checked': []})),
+}
+
+
 @LEGACY
-def test_a_switch_that_a_start_with_the_unified_resolver_carries_out_is_not_checked(manager, installer):
-    """That start resolves the requirements of all nodepacks together, and runs pip for no line of the nodepack."""
-    manager.use(installer)
-    manager.registry(download=archive_with('demo-a>2\n'))
-    PUT_OFF['a switch from another registry version'](manager)
-    manager.monkeypatch.setattr(manager.core.manager_util, 'use_unified_resolver', True)
+@pytest.mark.parametrize('prepare, row, queued, answer', SKIPS.values(), ids=SKIPS)
+def test_a_row_that_skips_the_post_install_is_answered_as_the_install_route_and_the_queue_take_it(manager, prepare, row, queued, answer):
+    """The registry has no such version: the install route asks it nothing for a nodepack that is disabled, and queues its enable."""
+    manager.registry(download=archive_with('demo-a<2\n'))
+    prepare(manager)
+    a_version_that_the_registry_does_not_have(manager)
 
-    status, reason = manager.ask(FOO)
+    assert [kind for kind, item in manager.queue(row)[1]] == queued
+    assert manager.ask(row) == answer
 
-    assert status == 422
-    assert '`use_unified_resolver`' in reason
+
+@LEGACY
+def test_an_enable_that_the_legacy_worker_holds_to_a_higher_level_is_refused_as_by_the_level(manager):
+    """The enable of a nightly that is disabled takes the place of the registry version that is enabled."""
+    test_invalid_installation.pack(manager.custom_nodes / 'comfyui-foo', 'comfyui-foo', '1.0.1', True, None)
+    test_invalid_installation.pack(manager.custom_nodes / '.disabled/comfyui-foo@nightly', 'comfyui-foo', '1.0.1', False, 'https://github.com/example/ComfyUI-Foo')
+    manager.registry()
+
+    assert manager.queue(NO_VERSION, ('middle',))[0] == (200, None)
+    assert manager.ask(NO_VERSION, allowed_levels=('middle',)) == (403, SECURITY_ERROR)
+    assert manager.ask(NO_VERSION) == changes()
+
+
+@LEGACY
+def test_an_enable_that_replaces_no_registry_version_is_checked_at_the_level_of_an_install(manager):
+    another_version_is_disabled(manager)
+    manager.registry()
+
+    assert manager.ask(NO_VERSION, allowed_levels=('middle',)) == changes()
 
 
 HERE = {'the version, disabled': (('.disabled/comfyui-foo@1_0_1', 'comfyui-foo', '1.0.1', True, None), FOO),
@@ -677,22 +675,6 @@ def test_an_install_of_what_is_in_custom_nodes_runs_no_pip_and_nothing_is_fetche
 
     assert manager.ask(asked) == changes()
     assert (manager.core.manager_downloader.download_url.call_count, manager.core.clone_last_commit.call_count) == (0, 0)
-
-
-def test_a_line_that_an_install_of_this_session_has_run_is_not_run_again_and_is_not_checked(manager, installer):
-    manager.core.unified_manager.processed_install.add('demo-a<2')
-
-    assert check_of_foo(manager, installer, 'demo-a<2\ndemo_e>1\n') == changes(
-        ({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
-
-
-@pytest.mark.parametrize('folder, listed', [('comfyui-foo', False), ('comfyui-baz', True)], ids=['run for this nodepack', 'run for another nodepack'])
-def test_a_line_that_names_a_file_of_the_nodepack_is_left_out_when_the_session_ran_it_for_this_nodepack(manager, installer, folder, listed):
-    wheel = 'demo_a-1.0-py3-none-any.whl'
-    manager.core.unified_manager.processed_install.add(f'{manager.custom_nodes / folder}: ./wheels/{wheel}')
-
-    assert lines_not_checked(check_of_foo(manager, installer, f'./wheels/{wheel}\n', files=[installer.wheels / wheel])) == (
-        [f'./wheels/{wheel}'] if listed else [], changes())
 
 
 def test_a_line_that_pip_overrides_replaces_is_checked_as_replaced(manager, installer):
@@ -745,12 +727,21 @@ def test_the_latest_version_is_checked_as_the_version_the_registry_list_has(mana
     assert manager.core.cnr_utils.requests.get.call_args.args[0].rsplit('/', 1)[1] == 'install?version=1.0.7'
 
 
-def test_the_copy_is_not_fetched_in_the_thread_that_serves_the_requests(manager):
-    threads = []
-    manager.registry(download=lambda url, directory, name: threads.append(threading.current_thread()) or archive_with(None)(url, directory, name))
+def test_the_registry_is_asked_and_the_copy_is_fetched_outside_the_thread_that_serves_the_requests(manager):
+    """Both wait for the network, and the server answers no other request while its thread waits."""
+    threads = {}
+
+    def told(what, function):
+        def call(*args, **kwargs):
+            threads[what] = threading.current_thread()
+            return function(*args, **kwargs)
+        return call
+
+    manager.registry(download=told('the copy', archive_with(None)))
+    manager.monkeypatch.setattr(manager.core.cnr_utils.requests, 'get', told('the registry', manager.core.cnr_utils.requests.get))
 
     assert manager.ask(FOO) == changes()
-    assert threads and threading.current_thread() not in threads
+    assert {what: thread is threading.current_thread() for what, thread in threads.items()} == {'the registry': False, 'the copy': False}
 
 
 SOURCES = {
@@ -876,7 +867,6 @@ def a_repository_that_is_a_folder(manager):
 FAILURES = {
     'a download that fails': (lambda manager: manager.registry(download=refused), FOO, 'Connection refused'),
     'an archive that is not a ZIP': (lambda manager: manager.registry(download=block_page), FOO, 'comfyui-foo@1.0.1'),
-    'a version that the registry does not have': (a_version_that_the_registry_does_not_have, FOO, 'comfyui-foo@1.0.1'),
     'a repository that cannot be cloned': (lambda manager: None, NIGHTLY_OF_FOO, 'ComfyUI-Foo'),
     'a submodule that cannot be cloned': (
         lambda manager: manager.origin('ComfyUI-Foo', 'demo-a<2\n', submodule='https://github.com/example/a-repository-that-is-gone'),
@@ -896,15 +886,62 @@ def test_a_check_that_cannot_be_made_is_answered_with_the_reason(manager, failur
     assert reason in answer
 
 
-@GLOB
-def test_with_the_unified_resolver_no_check_is_made_and_the_answer_says_so(manager):
-    manager.registry(download=archive_with('demo-a<2\n'))
-    manager.monkeypatch.setattr(manager.core.manager_util, 'use_unified_resolver', True)
+def a_folder_in_the_place_of_the_install(manager):
+    manager.registry(download=refused)
+    (manager.custom_nodes / 'comfyui-foo').mkdir()
 
-    status, answer = manager.ask(FOO)
+
+FAILS_AT_ONCE = {
+    'a version that the registry does not have': (a_version_that_the_registry_does_not_have, FOO, 'comfyui-foo@1.0.1'),
+    'a folder that is in the place of the install': (a_folder_in_the_place_of_the_install, FOO, 'Install path already exists'),
+}
+
+
+@pytest.mark.parametrize('failure', FAILS_AT_ONCE)
+def test_a_request_that_the_install_fails_at_once_is_refused_with_the_reason_of_that_failure(manager, failure):
+    prepare, params, reason = FAILS_AT_ONCE[failure]
+    prepare(manager)
+
+    status, answer = manager.ask(params)
+
+    assert status == 400
+    assert reason in answer
+
+
+def version_that_is_disabled(manager):
+    test_invalid_installation.pack(manager.custom_nodes / '.disabled/comfyui-foo@1_0_1', 'comfyui-foo', '1.0.1', True, None)
+
+
+RESOLVED_TOGETHER = {
+    'an install': (lambda manager: None, FOO),
+    'an install that skips the post install': (lambda manager: None, {**FOO, 'skip_post_install': True}),
+    'an enable': (version_that_is_disabled, FOO),
+}
+
+
+@pytest.mark.parametrize('resolver_of_this_start', ['ran', 'failed'])
+@pytest.mark.parametrize('prepare, params', RESOLVED_TOGETHER.values(), ids=RESOLVED_TOGETHER)
+def test_with_the_unified_resolver_no_check_is_made_and_the_answer_says_so(manager, prepare, params, resolver_of_this_start):
+    """The next start resolves the requirements of all nodepacks that are in custom_nodes by then together. It reads config.ini again, whatever the resolver of this start did."""
+    manager.registry(download=archive_with('demo-a<2\n'))
+    prepare(manager)
+    manager.monkeypatch.setattr(manager.core.manager_util, 'unified_resolver_configured', True)
+    manager.monkeypatch.setattr(manager.core.manager_util, 'use_unified_resolver', resolver_of_this_start == 'ran')
+
+    status, answer = manager.ask(params)
 
     assert (status, manager.core.manager_downloader.download_url.call_count) == (422, 0)
     assert 'use_unified_resolver' in answer
+
+
+def test_with_the_unified_resolver_a_check_is_made_where_dependency_management_is_off(manager, pip):
+    """A start does not run the resolver then, and the start that carries the install out runs its lines."""
+    manager.use(pip)
+    manager.registry(download=archive_with('demo-a<2\n'))
+    manager.monkeypatch.setattr(manager.core.manager_util, 'unified_resolver_configured', True)
+    manager.monkeypatch.setattr(manager.core.manager_util, 'dependency_management_enabled', False)
+
+    assert manager.ask(FOO) == changes(('demo-a', '2.0', '1.0', True))
 
 
 def line_that_cannot_be_resolved(manager):
@@ -914,12 +951,38 @@ def line_that_cannot_be_resolved(manager):
 @pytest.mark.parametrize('prepare, params', [
     *SOURCES.values(), *((prepare, params) for prepare, params, _ in FAILURES.values()), (line_that_cannot_be_resolved, FOO),
 ], ids=[*SOURCES, *FAILURES, 'a line that cannot be resolved'])
-def test_nothing_is_left_in_the_temporary_folder_or_in_custom_nodes(manager, pip, prepare, params):
+def test_nothing_is_left_in_the_temporary_folder_or_in_custom_nodes_and_nothing_is_scheduled(manager, pip, prepare, params):
     manager.use(pip)
     prepare(manager)
     manager.ask(params)
 
     assert manager.left() == NOTHING_LEFT
+
+
+ONLY_ASKS = {
+    'a request that would replace the action': ('1.0.0', [('demo-a', '2.0', '1.0', True)]),
+    'a request that would cancel the action and take the deletion of the folder back': ('1.0.1', []),
+}
+
+
+@pytest.mark.parametrize('installed, change', ONLY_ASKS.values(), ids=ONLY_ASKS)
+def test_a_check_leaves_what_is_scheduled_for_the_nodepack(manager, pip, installed, change):
+    """An uninstall is scheduled and the deletion of the folder is put off. The queue would change both for the request; the check only asks."""
+    manager.use(pip)
+    folder = test_invalid_installation.pack(manager.custom_nodes / 'comfyui-foo', 'comfyui-foo', version=installed, tracking=True)
+    manager.registry(download=archive_with('demo-a<2\n'))
+    reload(manager.core)
+    manager.reserved_actions.request('comfyui-foo', manager.core.unified_manager.check_uninstall('comfyui-foo', False))
+    manager.core.reserve_script('comfyui-foo', ['#LAZY-DELETE-NODEPACK', str(folder)])
+
+    def scheduled():
+        return manager.reserved_actions.view(), len(manager.core.put_off_deletions())
+
+    before = scheduled()
+
+    assert before == ({'comfyui-foo': {'kind': 'uninstall', 'version': None}}, 1)
+    assert manager.ask(FOO) == changes(*change)
+    assert scheduled() == before
 
 
 def not_permitted(*args, **kwargs):
@@ -966,23 +1029,23 @@ def test_an_install_task_that_the_worker_fails_for_the_security_level_is_answere
 FLAGGED = 'This action is not allowed by the current security configuration. See the terminal for details.'
 REASONS = {
     'the latest version of a nodepack that the registry does not have': (
-        lambda manager: None, {**LATEST_OF_FOO, 'id': 'zz-nowhere'}, 422, "Cannot resolve install target: 'zz-nowhere@latest'"),
-    'a flagged version': (flagged, FOO, 400, FLAGGED),
-    'a nightly that the nodepack does not provide': (no_repository, NIGHTLY_OF_FOO, 422, "Node 'comfyui-foo@nightly' not found in "),
+        lambda manager: None, {**LATEST_OF_FOO, 'id': 'zz-nowhere'}, "Cannot resolve install target: 'zz-nowhere@latest'"),
+    'a flagged version': (flagged, FOO, FLAGGED),
+    'a nightly that the nodepack does not provide': (no_repository, NIGHTLY_OF_FOO, "Node 'comfyui-foo@nightly' not found in "),
 }
 
 
 @GLOB
 @pytest.mark.parametrize('refusal', REASONS)
 def test_an_install_task_that_the_worker_fails_with_a_reason_is_answered_with_that_reason(manager, refusal):
-    prepare, params, status, reason = REASONS[refusal]
+    prepare, params, reason = REASONS[refusal]
     manager.registry()
     prepare(manager)
 
     reported = manager.install(params)
 
     assert reported.startswith(reason)
-    assert manager.ask(params) == (status, reported)
+    assert manager.ask(params) == (400, reported)
     assert (manager.left(), manager.core.manager_downloader.download_url.call_count) == (NOTHING_LEFT, 0)
 
 
@@ -1037,29 +1100,14 @@ def test_a_row_whose_install_the_legacy_worker_holds_to_a_higher_level_is_refuse
 
 
 @LEGACY
-@pytest.mark.parametrize('prepare, row, status, reason', [
-    (lambda manager: None, {**LATEST_OF_FOO, 'id': 'zz-nowhere'}, 422, "Cannot resolve install target: 'zz-nowhere@latest'"),
-    (flagged, FOO, 400, FLAGGED),
+@pytest.mark.parametrize('prepare, row, reason', [
+    (lambda manager: None, {**LATEST_OF_FOO, 'id': 'zz-nowhere'}, "Cannot resolve install target: 'zz-nowhere@latest'"),
+    (flagged, FOO, FLAGGED),
 ], ids=['the latest version of a nodepack that the registry does not have', 'a flagged version'])
-def test_a_row_whose_install_the_legacy_worker_fails_with_a_reason_is_answered_with_that_reason(manager, prepare, row, status, reason):
+def test_a_row_whose_install_the_legacy_worker_fails_with_a_reason_is_answered_with_that_reason(manager, prepare, row, reason):
     manager.registry()
     prepare(manager)
 
     assert manager.queue(row)[0] == (200, None)
-    assert manager.ask(row) == (status, reason)
+    assert manager.ask(row) == (400, reason)
     assert (manager.left(), manager.core.manager_downloader.download_url.call_count) == (NOTHING_LEFT, 0)
-
-
-def test_with_the_unified_resolver_an_install_runs_pip_on_the_legacy_server_alone(manager, pip, tmp_path):
-    legacy = manager.core.__name__.endswith('.legacy.manager_core')
-    ran = []
-    manager.use(pip)
-    manager.registry(download=archive_with('demo-a<2\n'))
-    manager.monkeypatch.setattr(manager.core.manager_util, 'use_unified_resolver', True)
-    manager.monkeypatch.setattr(manager.core.manager_util, 'PIPFixer', Mock())
-    manager.monkeypatch.setattr(manager.core.manager_funcs, 'run_script', lambda cmd, **options: ran.append(cmd[len(pip.base):]) or 0)
-    (tmp_path / 'requirements.txt').write_text('demo-a<2\n')
-
-    assert manager.core.UnifiedManager().execute_install_script('a nodepack', str(tmp_path), instant_execution=True) is True
-    assert ran == ([['install', 'demo-a<2']] if legacy else [])
-    assert manager.ask(FOO)[0] == (200 if legacy else 422)

@@ -94,12 +94,13 @@ def test_a_clone_whose_origin_is_no_url_is_no_nodepack_of_the_repository(core, c
 @pytest.mark.parametrize("mirror, address", [(None, ZZ_MONO), ("https://mirror.example.invalid/", "https://mirror.example.invalid/zz-owner/zz-mono")],
                          ids=["no mirror", "a mirror written with a slash at the end"])
 @pytest.mark.parametrize("pasted", PASTABLE)
+@GLOB
 def test_install_via_git_url_of_a_repository_clones_it_from_github_or_the_mirror_into_its_folder(core, custom_nodes, lists, monkeypatch,  # noqa: F811
                                                                                                  pasted, mirror, address):
     monkeypatch.setattr(core.git_utils, 'GITHUB_ENDPOINT', mirror)
     git_clone_stand_in(monkeypatch, core)
 
-    result = asyncio.run(core.gitclone_install(pasted, instant_execution=True, no_deps=True))
+    result = asyncio.run(core.gitclone_install(pasted, no_deps=True))
 
     assert result.result is True, result.msg
     assert (listing(custom_nodes), origin_of(custom_nodes, 'zz-mono')) == (['zz-mono'], address)
@@ -108,13 +109,14 @@ def test_install_via_git_url_of_a_repository_clones_it_from_github_or_the_mirror
 @pytest.mark.parametrize("mirror", [None, MIRROR, "https://elsewhere.example.invalid"], ids=["no mirror", "the mirror of the URL", "another mirror"])
 @pytest.mark.parametrize("pasted", THROUGH)
 @pytest.mark.parametrize("entries, folder", [([], "zz-mono"), ([ROOT], "zz-root")], ids=["another repository", "the repository of a registry nodepack"])
+@GLOB
 def test_install_via_git_url_through_the_mirror_or_a_proxy_clones_the_url_as_written(core, custom_nodes, lists, monkeypatch, pasted, mirror,  # noqa: F811
                                                                                       entries, folder):
     lists[0][:] = entries
     monkeypatch.setattr(core.git_utils, 'GITHUB_ENDPOINT', mirror)
     git_clone_stand_in(monkeypatch, core)
 
-    result = asyncio.run(core.gitclone_install(pasted, instant_execution=True, no_deps=True))
+    result = asyncio.run(core.gitclone_install(pasted, no_deps=True))
 
     manager = reload(core)
     assert result.result is True, result.msg
@@ -123,12 +125,13 @@ def test_install_via_git_url_through_the_mirror_or_a_proxy_clones_the_url_as_wri
 
 
 @pytest.mark.parametrize("pasted", [url for url in NO_REPOSITORY if url.startswith('https://')] + ["https://git.example.invalid.cn/zz-owner/zz-mono"])
+@GLOB
 def test_install_via_git_url_of_no_repository_clones_the_url_as_written(core, custom_nodes, lists, monkeypatch, pasted):  # noqa: F811
     lists[0][:] = [ROOT]
     monkeypatch.setattr(core.git_utils, 'GITHUB_ENDPOINT', "https://git.example.invalid")
     git_clone_stand_in(monkeypatch, core)
 
-    asyncio.run(core.gitclone_install(pasted, instant_execution=True, no_deps=True))
+    asyncio.run(core.gitclone_install(pasted, no_deps=True))
 
     assert [origin_of(custom_nodes, folder) for folder in listing(custom_nodes)] == [pasted.rstrip('/')]
     assert sorted(reload(core).active_nodes) == []
@@ -487,7 +490,7 @@ def test_a_clone_of_a_repository_of_several_nodepacks_is_cloned_once_on_every_pa
     (tmp_path / 'snapshot.json').write_text(json.dumps(asyncio.run(core.get_current_snapshot(custom_nodes_only=True))))
 
     asyncio.run(core.restore_snapshot(str(tmp_path / 'snapshot.json')))
-    pasted = [asyncio.run(core.gitclone_install(url, instant_execution=True, no_deps=True)).action for url in (ZZ_MONO, f'{ZZ_MONO}.git')]
+    pasted = [asyncio.run(core.check_gitclone_install(url))[2].action for url in (ZZ_MONO, f'{ZZ_MONO}.git')]
 
     assert (found, pasted, listing(custom_nodes)) == ({"zz-root": ["nightly", "zz-folder"]}, ["skip", "skip"], ["zz-folder"])
 
@@ -552,25 +555,24 @@ def test_a_restore_clones_a_url_with_a_user_and_a_password_as_written_and_writes
 DOWNLOAD = f"Download: git clone '{LAB}'"
 
 
-@pytest.mark.parametrize("url, clone_fails, script_fails, system, said, written", [
-    ("https://zz-user:zz-pass@gitlab.example.invalid/zz-owner/zz-comfyui-manager", False, False, "Linux",
+@pytest.mark.parametrize("url, clone_fails, script_fails, said, written", [
+    ("https://zz-user:zz-pass@gitlab.example.invalid/zz-owner/zz-comfyui-manager", False, False,
      "ignored: installing 'https://gitlab.example.invalid/zz-owner/zz-comfyui-manager'", []),
-    ("https://zz-user:zz-pass@[gitlab.example.invalid/zz-owner/zz-lab", False, False, "Linux",
+    ("https://zz-user:zz-pass@[gitlab.example.invalid/zz-owner/zz-lab", False, False,
      "Invalid git url: https://[gitlab.example.invalid/zz-owner/zz-lab", []),
-    (LAB_WITH_A_LOGIN, True, False, "Windows", f"Failed to clone repo: {LAB}", [DOWNLOAD]),
-    (LAB_WITH_A_LOGIN, False, True, "Linux", f"Failed to execute install script: {LAB}", [DOWNLOAD, f"install script failed: {LAB}"]),
-], ids=["the Manager itself", "no git url", "the clone of the script fails", "the install script fails"])
+    (LAB_WITH_A_LOGIN, True, False, f"Install(git-clone) error[2]: {LAB} / the remote end hung up unexpectedly", [DOWNLOAD]),
+    (LAB_WITH_A_LOGIN, False, True, f"Failed to execute install script: {LAB}", [DOWNLOAD, f"install script failed: {LAB}"]),
+], ids=["the Manager itself", "no git url", "the clone fails", "the install script fails"])
 def test_a_clone_that_does_not_go_through_says_why_with_the_address_without_its_user_and_password(
-        core, custom_nodes, lists, monkeypatch, capsys, url, clone_fails, script_fails, system, said, written):  # noqa: F811
+        core, custom_nodes, lists, monkeypatch, capsys, url, clone_fails, script_fails, said, written):  # noqa: F811
     monkeypatch.setattr(core.manager_funcs, 'run_script', lambda cmd, *args, **kwargs: 1)
     git_clone_stand_in(monkeypatch, core, fails=clone_fails)
     manager = reload(core)
     if script_fails:
         monkeypatch.delattr(manager, 'execute_install_script')
         monkeypatch.setattr(test_invalid_installation, 'pack', lambda path, **how: (pack(path, **how) / 'install.py').write_text(''))
-    monkeypatch.setattr(core.platform, 'system', lambda: system)
 
-    result = manager.repo_install(url, str(custom_nodes / 'zz-lab'), instant_execution=system != 'Windows')
+    result = manager.repo_install(url, str(custom_nodes / 'zz-lab'))
 
     assert (result.msg, [line for line in capsys.readouterr().out.splitlines() if 'gitlab.example.invalid' in line]) == (said, written)
 
@@ -625,9 +627,9 @@ def handlers(queue):  # noqa: F811
     return send
 
 
-def run_anew(queue):  # noqa: F811
+def run_anew(queue, core):  # noqa: F811
     queue['events'].clear()
-    return run_the_queue(queue)
+    return run_the_queue(queue, core)
 
 
 @LEGACY
@@ -638,15 +640,15 @@ def test_the_queue_acts_on_an_entry_written_with_git_under_the_id_of_its_row(cor
     seen = {'rows': sorted(asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache')))}
     status, seen['install'] = press_install(queue, {'id': None, 'version': 'unknown', 'selected_version': 'unknown', 'files': [DOTGIT],
                                                     'channel': 'default', 'mode': 'cache', 'ui_id': 'install', 'pip': []})
-    seen['installed'] = [run_anew(queue), listing(custom_nodes)]
+    seen['installed'] = [run_anew(queue, core), listing(custom_nodes)]
     for handler, ui_id in (('_update_custom_node', 'update'), ('_fix_custom_node', 'fix')):
         seen[ui_id] = handlers(handler, ui_id)
         queue['temp_queue_batch'].clear()
     seen['disable'] = handlers('_disable_node', 'disable')
-    seen['disabled'] = [run_anew(queue), listing(custom_nodes)]
+    seen['disabled'] = [run_anew(queue, core), listing(custom_nodes)]
     reload(core)
     seen['uninstall'] = handlers('_uninstall_custom_node', 'uninstall')
-    seen['uninstalled'] = [run_anew(queue), listing(custom_nodes)]
+    seen['uninstalled'] = [run_anew(queue, core), listing(custom_nodes)]
 
     assert seen == {"rows": ["zz-dotgit"], "install": [["install", ["install", "zz-dotgit@unknown", "default", "cache", None, None]]],
                     "installed": [{"install": "success"}, ["zz-dotgit"]],
@@ -662,4 +664,4 @@ def test_an_update_of_a_clone_of_another_host_is_titled_with_the_name_of_its_rep
     monkeypatch.setattr(manager, 'unified_update', lambda node_name, node_ver: core.ManagedResult('update').with_ver('unknown'))
     queue['temp_queue_batch'].append(('update-main', ('the row', 'zz-lab', 'unknown')))
 
-    assert run_the_queue(queue) == {'the row': {'url': 'https://gitlab.example.invalid/zz-owner/zz-lab.git', 'title': 'zz-lab', 'msg': 'success'}}
+    assert run_the_queue(queue, core) == {'the row': {'url': 'https://gitlab.example.invalid/zz-owner/zz-lab.git', 'title': 'zz-lab', 'msg': 'success'}}

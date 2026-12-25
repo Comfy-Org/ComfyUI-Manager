@@ -193,3 +193,36 @@ def test_arguments_survive_a_real_execv(tmp_path):
         time.sleep(0.1)
 
     assert json.loads(result_file.read_text(encoding="utf-8")) == TRICKY_ARGS
+
+
+ECHO_THEN_RESTART = """
+import ast, importlib.util, io, os, sys
+for name in ("stdout", "stderr"):  # as ComfyUI's LogInterceptor wraps them: it keeps line_buffering, not write_through
+    stream = getattr(sys, name)
+    setattr(sys, name, io.TextIOWrapper(stream.buffer, encoding=stream.encoding, line_buffering=stream.line_buffering))
+spec = importlib.util.spec_from_file_location("_manager_util_under_test", sys.argv[1])
+manager_util = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(manager_util)
+print("[!]", "the reason the update failed", file=sys.stderr)
+print("", "an output line")
+tree = ast.parse(open(sys.argv[2], encoding="utf-8").read())
+block = [node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) == "script_executed"]
+sys.argv = ["-c", "pass"]
+exec(compile(ast.Module(body=block, type_ignores=[]), sys.argv[0], "exec"), {"os": os, "sys": sys, "manager_util": manager_util, "script_executed": True})
+"""
+
+
+@pytest.mark.parametrize("unbuffered", [True, False], ids=["PYTHONUNBUFFERED=1", "buffered"])
+def test_what_the_start_wrote_reaches_the_log_across_its_re_exec(tmp_path, unbuffered):
+    log = tmp_path / "comfyui.log"
+    env = {name: value for name, value in os.environ.items() if name not in ("__COMFY_CLI_SESSION__", "PYTHONUNBUFFERED")}
+    if unbuffered:
+        env["PYTHONUNBUFFERED"] = "1"
+    with open(log, "ab") as file:
+        subprocess.run([sys.executable, "-c", ECHO_THEN_RESTART, str(MANAGER_UTIL_PATH), str(PACKAGE_DIR / "prestartup_script.py")],
+                       stdout=file, stderr=subprocess.STDOUT, env=env, check=True, timeout=60)
+
+    written = log.read_text(encoding="utf-8")
+    for line in ("[!] the reason the update failed", " an output line", "Restarting to reapply dependency installation.",
+                 "--------------------------------------------------------------------------"):
+        assert line in written

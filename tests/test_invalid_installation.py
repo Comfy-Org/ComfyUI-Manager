@@ -2,11 +2,13 @@ import ast
 import asyncio
 import concurrent.futures
 import io
+import json
 import logging
 import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import urllib.error
 import zipfile
@@ -17,7 +19,7 @@ from unittest.mock import Mock
 import pytest
 import rich.console
 
-from _install_flags_testutil import import_reader
+from _install_flags_testutil import _import_real, import_reader
 from js_lift import NODE, TEXT_OF_HTML, JsSource, line_containing, parse, run_node, slice_braced
 from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
@@ -80,7 +82,19 @@ def custom_nodes(core, monkeypatch, tmp_path):
     manager = core.UnifiedManager()
     manager.execute_install_script = Mock(return_value=True)
     monkeypatch.setattr(core, 'unified_manager', manager)
+    reserved_actions = _import_real('comfyui_manager.common.reserved_actions')
+    for name in ('startup-scripts', 'manager'):
+        (tmp_path / name).mkdir(exist_ok=True)
+    monkeypatch.setattr(reserved_actions.context, 'manager_startup_script_path', str(tmp_path / 'startup-scripts'))
+    monkeypatch.setattr(reserved_actions.context, 'manager_files_path', str(tmp_path / 'manager'))
+    monkeypatch.setattr(reserved_actions, 'reserved', {})
+    monkeypatch.setattr(reserved_actions, 'synced_file_state', None)
     return custom_nodes
+
+
+@pytest.fixture
+def reservations(custom_nodes):
+    return _import_real('comfyui_manager.common.reserved_actions')
 
 
 def reload(core):
@@ -152,18 +166,6 @@ def git_clone_stand_in(monkeypatch, core, fails=False):
         pack(Path(path), git_url=url)
         return SimpleNamespace(clear_cache=lambda: None, close=lambda: None, git=SimpleNamespace(clear_cache=lambda: None))
 
-    run_script = core.manager_funcs.run_script
-
-    def helper_process(cmd, *args, **kwargs):
-        if '--clone' not in cmd:
-            return run_script(cmd, *args, **kwargs)
-        try:
-            clone(cmd[-2], cmd[-1])
-        except OSError:
-            return 1
-        return 0
-
-    monkeypatch.setattr(core.manager_funcs, 'run_script', helper_process)
     if hasattr(core, 'clone_repo'):
         monkeypatch.setattr(core, 'clone_repo', clone)
     else:
@@ -478,7 +480,9 @@ def test_by_its_folder_name_the_v4_queue_disables_enables_and_uninstalls_an_inva
 
     def run(kind, params):
         task = models.QueueTaskItem.model_validate({'ui_id': 'ui', 'client_id': 'client', 'kind': kind, 'params': params})
+        reload(core)
         assert [(kind, msg) for kind, msg, status in run_glob_worker(monkeypatch, core, task)] == [(kind, 'success')]
+        assert apply_reserved(core, monkeypatch)[0] == 0
         return listing(custom_nodes)
 
     assert run('disable', {'node_name': 'ComfyUI-Foo-main', 'is_unknown': True}) == ['.disabled/ComfyUI-Foo-main']
@@ -599,28 +603,11 @@ def test_the_notice_tells_the_folders_that_a_reinstall_which_did_not_finish_kept
     assert files(tmp_path) == before
 
 
-@pytest.mark.parametrize('core', ['glob'], indirect=True)
-def test_fetching_updates_leaves_an_invalid_installation_alone(core, custom_nodes, capsys):
-    pack(custom_nodes / 'ComfyUI-Bar')
-    manager = reload(core)
-
-    assert manager.fetch_or_pull_git_repo(is_pull=True) == {'updated': [], 'failed': []}
-    assert 'Traceback' not in capsys.readouterr().err
-
-
-@pytest.mark.parametrize('core', ['glob'], indirect=True)
-def test_fetching_updates_reaches_a_git_pack_whose_id_a_stray_invalid_folder_shares(core, custom_nodes, monkeypatch):
-    clone = pack(custom_nodes / 'bar-clone', git_url=BAR_URL)
-    pack(custom_nodes / '.disabled/ComfyUI-Bar')
-    manager = reload(core)
-    fetched = []
-    monkeypatch.setattr(core, 'git_repo_update_check_with', lambda path, **kwargs: fetched.append(path) or (True, True))
-
-    assert manager.fetch_or_pull_git_repo(is_pull=False) == {'updated': ['ComfyUI-Bar@unknown'], 'failed': []}
-    assert fetched == [str(clone)]
-
-
 def update_all(monkeypatch, core):
+    return [task.params.node_name if hasattr(task, 'params') else task[1][1] for task in update_all_queue(monkeypatch, core)]
+
+
+def update_all_queue(monkeypatch, core):
     models = generated_models(monkeypatch)
     queued = []
     server = core.__name__.split('.')[-2]
@@ -635,13 +622,14 @@ def update_all(monkeypatch, core):
         web=SimpleNamespace(Response=lambda status: status),
         security_utils=SimpleNamespace(is_allowed_security_level=lambda level: True),
         is_allowed_security_level=lambda level: True,
-        task_queue=SimpleNamespace(put=lambda task: queued.append(task.params.node_name)),
-        temp_queue_batch=Mock(append=lambda item: queued.append(item[1][1])),
+        task_queue=SimpleNamespace(put=queued.append),
+        temp_queue_batch=Mock(append=queued.append),
         task_worker_lock=Mock(__enter__=Mock(), __exit__=Mock(return_value=False)), task_worker_thread=None,
+        reserved_actions=_import_real('comfyui_manager.common.reserved_actions'),
     )
     path = PACKAGE / server / 'manager_server.py'
     nodes = [node for node in ast.parse(path.read_text(encoding='utf-8')).body
-             if isinstance(node, ast.AsyncFunctionDef) and node.name == '_update_all']
+             if getattr(node, 'name', None) in ('_update_all', 'reservation_key')]
     exec(compile(ast.Module(nodes, []), str(path), 'exec'), namespace)
     if server == 'glob':
         params = models.UpdateAllQueryParams(client_id='client', ui_id='ui', mode='cache')
@@ -794,10 +782,14 @@ def test_uninstall_of_an_invalid_installation_that_cannot_be_deleted_fails(core,
     manager = reload(core)
     scheduled = cannot_delete(monkeypatch, core, lambda path: path == str(folder))
 
-    with pytest.raises(PermissionError):
-        manager.unified_uninstall(node_id, is_unknown)
-
-    assert scheduled == []
+    if is_unknown:
+        res = manager.unified_uninstall(node_id, is_unknown)
+        assert (res.result, res.msg) == (False, f'Removal has not completed. Scheduled for deletion upon restart: {folder}')
+        assert scheduled == [['#LAZY-DELETE-NODEPACK', str(folder)]]
+    else:
+        with pytest.raises(PermissionError):
+            manager.unified_uninstall(node_id, is_unknown)
+        assert scheduled == []
     assert folder.exists()
     core.check_invalid_nodes()
     assert f'{folder} (nodepack: {project_name or name})' in capsys.readouterr().out.splitlines()
@@ -1315,12 +1307,13 @@ def test_a_reload_in_the_middle_of_a_reinstall_leaves_nothing_set_aside(core, cu
     assert listing(custom_nodes) == ['comfyui-foo']
 
 
-def run_glob_worker(monkeypatch, core, task, allowed_levels=('middle', 'middle+')):
+def run_glob_worker(monkeypatch, core, *queued, allowed_levels=('middle', 'middle+')):
     models = generated_models(monkeypatch)
     done = []
+    run_glob_worker.messages = []
 
     class Queue:
-        tasks = [(task, 0)]
+        tasks = [(task, index) for index, task in reversed(list(enumerate(queued)))]
         running_tasks = {}
 
         def get(self, timeout):
@@ -1337,18 +1330,20 @@ def run_glob_worker(monkeypatch, core, task, allowed_levels=('middle', 'middle+'
 
         async def task_done(self, item, index, msg, status):
             done.append((item.kind, msg, status.status_str))
+            run_glob_worker.messages.append(status.messages)
 
     namespace = {name: getattr(models, name) for name in dir(models) if not name.startswith('_')}
     namespace.update(
         core=core, logging=logging, traceback=traceback_module(), os=os, task_queue=Queue(),
+        reserved_actions=_import_real('comfyui_manager.common.reserved_actions'),
         manager_util=SimpleNamespace(clear_pip_cache=lambda: None),
         security_utils=SimpleNamespace(is_allowed_security_level=lambda level: level in allowed_levels),
-        SECURITY_MESSAGE_MIDDLE='', SECURITY_MESSAGE_MIDDLE_P='', replaces_cnr_with_nightly=lambda cnr_id: False,
+        SECURITY_MESSAGE_MIDDLE='', SECURITY_MESSAGE_MIDDLE_P='', SECURITY_MESSAGE_HIGH_P='',
         PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=lambda *args: None)),
     )
     path = PACKAGE / 'glob/manager_server.py'
     nodes = [node for node in ast.parse(path.read_text(encoding='utf-8')).body
-             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in ('_install_target', 'task_worker')]
+             if getattr(node, 'name', None) in ('_install_target', 'task_worker', 'reservation_key', 'replaces_cnr_with_nightly')]
     exec(compile(ast.Module(nodes, []), str(path), 'exec'), namespace)
     asyncio.run(namespace['task_worker']())
     return done
@@ -1375,6 +1370,8 @@ def test_the_v4_queue_reinstalls(core, custom_nodes, monkeypatch):
     done = run_glob_worker(monkeypatch, core, reinstall_task(monkeypatch))
 
     assert [(kind, msg) for kind, msg, status in done] == [('reinstall', 'success')]
+    assert [path.name for path in custom_nodes.iterdir()] == ['ComfyUI-Foo-main']
+    assert apply_reserved(core, monkeypatch)[0] == 0
     assert [path.name for path in custom_nodes.iterdir()] == ['comfyui-foo']
     assert (custom_nodes / 'comfyui-foo/.tracking').exists()
 
@@ -1415,7 +1412,7 @@ def test_the_v4_installed_map_carries_the_flag(core, custom_nodes, monkeypatch):
     models = generated_models(monkeypatch)
 
     state = models.TaskStateMessage(history={}, running_queue=[], pending_queue=[],
-                                    installed_packs=core.get_installed_node_packs())
+                                    installed_packs=core.get_installed_node_packs(), reserved_packs={})
 
     packs = state.model_dump(mode='json')['installed_packs']
     assert packs['ComfyUI-Foo-main']['invalid_installation'] is True
@@ -1429,8 +1426,9 @@ def test_the_console_line_of_a_failed_update_says_why(monkeypatch, caplog, core,
     reload(core)
     models = generated_models(monkeypatch)
     namespace = {'core': core, 'logging': logging, 'os': os, 'traceback': traceback_module(),
-                 'manager_util': SimpleNamespace(clear_pip_cache=lambda: None),
-                 'OperationResult': models.OperationResult, 'UpdatePackParams': models.UpdatePackParams}
+                 'reserved_actions': SimpleNamespace(Plan=_import_real('comfyui_manager.common.reserved_actions').Plan, request=Mock()),
+                 'reservation_key': str,
+                 'OperationResult': models.OperationResult, 'OperationType': models.OperationType, 'UpdatePackParams': models.UpdatePackParams}
     path = PACKAGE / server / 'manager_server.py'
     nodes = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
              if isinstance(node, ast.AsyncFunctionDef) and node.name == 'do_update']
@@ -1438,7 +1436,7 @@ def test_the_console_line_of_a_failed_update_says_why(monkeypatch, caplog, core,
     item = (models.UpdatePackParams(node_name='ComfyUI-Bar', node_ver='unknown') if server == 'glob'
             else ('ui', 'ComfyUI-Bar', 'unknown'))
 
-    asyncio.run(namespace['do_update'](item))
+    asyncio.run(namespace['do_update'](item) if server == 'glob' else namespace['do_update'](item, False))
 
     errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
     assert len(errors) == 1
@@ -1466,6 +1464,54 @@ def test_cm_cli_prints_no_notice(core, custom_nodes, capsys):
 
     assert 'invalid nodes notice' not in capsys.readouterr().out
     assert core.unified_manager.invalid_installations
+
+
+def apply_reserved(core, monkeypatch=None, custom_nodes_paths=None, resolver_runs_next=False, setup_fails=None):
+    import typer
+    from typing import Annotated, List, Optional
+    if core.__name__ != 'comfyui_manager.legacy.manager_core':
+        legacy = import_reader('legacy')
+        for name in ('get_default_custom_nodes_path', 'get_config', 'get_data_by_mode'):
+            monkeypatch.setattr(legacy, name, getattr(core, name))
+        manager = legacy.UnifiedManager()
+        manager.execute_install_script = core.unified_manager.execute_install_script
+        monkeypatch.setattr(legacy, 'unified_manager', manager)
+        core = legacy
+    reserved_actions = _import_real('comfyui_manager.common.reserved_actions')
+    out = io.StringIO()
+    names = {'APPLIED', 'apply_reserved_action', 'apply_reserved', 'install_script_lines', 'name_the_scripts_left_to_the_start'}
+    nodes = [node for node in ast.parse((PACKAGE.parent / 'cm_cli/__main__.py').read_text(encoding='utf-8')).body
+             if getattr(node, 'name', None) in names or isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', None) in names]
+    namespace = {
+        'asyncio': asyncio, 'os': os, 'tempfile': tempfile, 'traceback': traceback_module(), 'typer': typer, 'Optional': Optional, 'List': List, 'Annotated': Annotated, 'core': core,
+        'unified_manager': core.unified_manager, 'glob_core': import_reader('glob'), 'reserved_actions': reserved_actions,
+        'context': reserved_actions.context, 'comfy_path': '', 'app': SimpleNamespace(command=lambda *args, **kwargs: lambda function: function),
+        'manager_util': core.manager_util,
+        'cmd_ctx': SimpleNamespace(set_user_directory=lambda path: None, update_custom_nodes_dir=lambda *paths: setattr(
+            sys.modules['folder_paths'], 'get_folder_paths', lambda name: [os.path.abspath(x) for x in paths]),
+                                   set_channel_mode=lambda channel, mode: (_ for _ in ()).throw(setup_fails) if setup_fails
+                                   else asyncio.run(core.unified_manager.reload('cache'))),
+        'print': lambda *objects, **kwargs: core.print(*objects, file=out, **kwargs),
+    }
+    exec(compile(ast.Module(nodes, []), 'cm_cli/__main__.py', 'exec'), namespace)
+    with pytest.MonkeyPatch.context() as kept:
+        kept.setattr(core.manager_util, 'use_unified_resolver', core.manager_util.use_unified_resolver)
+        kept.setattr(core.manager_util, 'PIPFixer', lambda *args: SimpleNamespace(fix_broken=lambda: None))
+        if core.manager_util.get_installed_packages.__module__ == core.manager_util.__name__:
+            kept.setattr(core.manager_util, 'get_installed_packages', dict)
+        try:
+            namespace['apply_reserved'](reserved_actions.file_path(), None, custom_nodes_paths, resolver_runs_next)
+            code = 0
+        except typer.Exit as exit:
+            code = exit.exit_code
+        except Exception as raised:
+            if raised is not setup_fails:
+                raise
+            code = 'raised'
+    with open(reserved_actions.result_path(), encoding='utf-8') as file:
+        report = json.load(file)
+    apply_reserved.applied_at = report['applied_at']
+    return code, [' '.join(line.split()) for line in out.getvalue().splitlines()], report['results']
 
 
 class NodeInstallError(Exception):

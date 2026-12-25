@@ -31,6 +31,9 @@ PORT=8199 npx playwright test
 # Single file:
 PORT=8199 npx playwright test tests/playwright/legacy-ui-manager-menu.spec.ts
 
+# The spec that restarts the server alone (its project runs after the others otherwise):
+PORT=8199 npx playwright test --project chromium-restart --no-deps
+
 # Headed (visible browser):
 PORT=8199 npx playwright test --headed
 

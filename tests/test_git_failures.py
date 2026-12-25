@@ -139,7 +139,8 @@ def test_a_check_of_a_pack_with_an_update_does_not_ask_for_its_install_script(co
     git(tmp_path / 'origin', 'commit', '-q', '--allow-empty', '-m', 'a commit dated a day later')
     monkeypatch.delenv('GIT_COMMITTER_DATE')
     install_script = Mock(return_value=True)
-    monkeypatch.setattr(core, 'execute_install_script', install_script)
+    monkeypatch.setattr(core.unified_manager, 'execute_install_script', install_script)
+    monkeypatch.setattr(core, 'install_comfyui_requirements', install_script)
     if where == 'in the git helper':
         request.getfixturevalue('helper')
 

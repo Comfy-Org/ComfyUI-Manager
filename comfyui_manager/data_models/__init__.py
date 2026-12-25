@@ -41,6 +41,15 @@ from .generated_models import (
     DependencyChangesResponse,
     DependencyLineNotChecked,
     
+    # Reserved Action Models
+    ReservedAction,
+    ReservedActionKind,
+    ReservedActionStatus,
+    ReservedActionResult,
+    ReservedActionsResponse,
+    ReservedCancelRequest,
+    ReservedCancelResponse,
+    
     # Other models
     OperationType,
     OperationResult,
@@ -109,6 +118,15 @@ __all__ = [
     "DependencyChange",
     "DependencyChangesResponse",
     "DependencyLineNotChecked",
+    
+    # Reserved Action Models
+    "ReservedAction",
+    "ReservedActionKind",
+    "ReservedActionStatus",
+    "ReservedActionResult",
+    "ReservedActionsResponse",
+    "ReservedCancelRequest",
+    "ReservedCancelResponse",
     
     # Other models
     "OperationType",

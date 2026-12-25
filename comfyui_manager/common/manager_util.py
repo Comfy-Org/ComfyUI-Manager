@@ -2,6 +2,7 @@
 description:
     `manager_util` is the lightest module shared across the prestartup_script, main code, and cm-cli of ComfyUI-Manager.
 """
+import ast
 import csv
 import sysconfig
 import shutil
@@ -43,6 +44,9 @@ cache_dir = os.path.join(comfyui_manager_path, '.cache')  # This path is also up
 
 use_uv = False
 use_unified_resolver = False
+# What config.ini says. `use_unified_resolver` is turned off for the rest of a start whose resolver failed,
+# and the next start reads config.ini again.
+unified_resolver_configured = False
 bypass_ssl = False
 
 # When False, ComfyUI-Manager will not attempt to install, upgrade, or
@@ -54,6 +58,11 @@ bypass_ssl = False
 # Read-only pip operations (`list`, `freeze`, `show`) still run so the UI,
 # inventory, and security checks keep working.
 dependency_management_enabled = True
+
+
+def a_start_runs_the_unified_resolver():
+    """Whether a start of ComfyUI resolves the requirements of all nodepacks together, and leaves the requirements of an install to that."""
+    return unified_resolver_configured and dependency_management_enabled
 
 
 _OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
@@ -389,8 +398,13 @@ def _clear_read_only(func, path, _):
 
 
 def force_rmtree(path):
-    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file."""
-    if platform.system() != "Windows":
+    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file.
+
+    A symbolic link is removed itself; what it points to is left alone.
+    """
+    if os.path.islink(path):
+        os.unlink(path)
+    elif platform.system() != "Windows":
         shutil.rmtree(path)
     elif sys.version_info >= (3, 12):
         shutil.rmtree(path, onexc=_clear_read_only)
@@ -595,6 +609,18 @@ def _upper_bound_state(operator, version, installed):
 def _is_met(clauses, installed):
     """Whether the installed version meets every clause."""
     return all(Specifier(operator + version).contains(installed, prereleases=True) for operator, version in clauses)
+
+
+def is_known_to_be_met(install_args, installed):
+    if len(install_args) != 1:
+        return False
+    name, extras, clauses = parse_pip_spec(install_args[0])
+    if name not in installed or extras or any(operator in ('@', '?') for operator, _ in clauses):
+        return False
+    try:
+        return _is_met(clauses, Version(installed[name]))
+    except InvalidVersion:
+        return False
 
 
 def _is_excluded(clauses, installed):
@@ -1716,6 +1742,10 @@ def sanitize(data):
 def sanitize_filename(input_string):
     result_string = re.sub(r'[^a-zA-Z0-9_]', '_', input_string)
     return result_string
+
+
+def parse_install_script_line(line):
+    return ast.literal_eval(line.decode('utf-8'))
 
 
 def robust_readlines(fullpath):

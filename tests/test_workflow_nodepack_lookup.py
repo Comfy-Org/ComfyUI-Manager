@@ -22,7 +22,7 @@ SCRIPTS = {
             getSystemStats: async () => ({system: {comfyui_version: '0.3.60'}}),
             async fetchApi(path) {
                 const answer = window.server[path.split('?')[0]];
-                if(answer === undefined) return {status: 404, statusText: 'Not Found'};
+                if(answer === undefined) return {status: 404, statusText: 'Not Found', headers: new Headers()};
                 return {status: 200, json: async () => structuredClone(answer)};
             }
         };

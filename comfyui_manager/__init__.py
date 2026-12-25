@@ -20,6 +20,7 @@ try:
         .setdefault('manager', {})
     )
     _mgr_flags['supports_csrf_post'] = True
+    _mgr_flags['supports_reserved_actions'] = True
 except ImportError:
     # Older ComfyUI core without comfy_api.feature_flags module.
     # Manager functions but clients will not observe the flag.

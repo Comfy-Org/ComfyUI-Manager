@@ -94,9 +94,9 @@ def write(user, writer):
 
 
 def handlers(user, server, names):
-    return load_functions(PACKAGE / server / 'manager_server.py', names, {
+    return load_functions(PACKAGE / server / 'manager_server.py', names | {'reservation_key'}, {
         'core': user.cores[server], 'web': web, 'routes': SimpleNamespace(get=route, post=route),
-        'populate_markdown': lambda node_pack: None})
+        'populate_markdown': lambda node_pack: None, 'reserved_actions': SimpleNamespace(view=dict)})
 
 
 def answer(handler, **query):
