@@ -1,4 +1,4 @@
-"""The stable update of ComfyUI on a clone whose HEAD is detached at an older tag, with or without a local `master`."""
+"""The stable update of ComfyUI that the start carries out, on a clone whose HEAD is detached at an older tag, with or without a local `master`."""
 import pytest
 
 from test_install_flags_config import _run_child
@@ -28,10 +28,9 @@ git(comfyui, 'checkout', '-q', start)
 if not local_master:
     git(comfyui, 'branch', '-D', 'master')
 
-try:
-    result = list(core.update_to_stable_comfyui(str(comfyui)))
-except Exception as e:
-    result = repr(e)
+core.comfy_path = str(comfyui)
+outcome = core.update_comfyui(True)
+result = [outcome.result, outcome.action, outcome.msg]
 print()
 print(json.dumps({'result': result, 'at': git(comfyui, 'describe', '--tags', '--exact-match'),
                   'install scripts': core.execute_install_script.call_count}))
@@ -48,10 +47,10 @@ def update(start, local_master, commit_after_latest_tag):
     (True, False),
     (True, True),
 ], ids=['no-local-master', 'no-local-master-master-at-the-latest-tag', 'master-at-the-latest-tag', 'master-after-the-latest-tag'])
-def test_stable_update_from_an_older_tag_checks_out_the_latest_tag_and_runs_its_install_script(local_master, commit_after_latest_tag):
-    assert update('v0.3.1', local_master, commit_after_latest_tag) == {'result': ['updated', 'v0.3.2'], 'at': 'v0.3.2', 'install scripts': 1}
+def test_stable_update_from_an_older_tag_checks_out_the_latest_tag(local_master, commit_after_latest_tag):
+    assert update('v0.3.1', local_master, commit_after_latest_tag) == {'result': [True, 'update-comfyui', 'v0.3.2'], 'at': 'v0.3.2', 'install scripts': 0}
 
 
 @pytest.mark.parametrize('local_master', [False, True], ids=['no-local-master', 'local-master'])
 def test_stable_update_at_the_latest_tag_is_skipped(local_master):
-    assert update('v0.3.2', local_master, True) == {'result': ['skip', None], 'at': 'v0.3.2', 'install scripts': 0}
+    assert update('v0.3.2', local_master, True) == {'result': [True, 'skip', 'ComfyUI is already up to date.'], 'at': 'v0.3.2', 'install scripts': 0}

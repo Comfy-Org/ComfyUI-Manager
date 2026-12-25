@@ -15,6 +15,7 @@ confined to the child), points manager_core.manager_config_path at a tmp config.
 resets cached_config, runs the scenario, and prints one JSON line for the
 parent to assert.
 """
+import contextlib
 import json
 import os
 import tempfile
@@ -61,10 +62,13 @@ _CHILD_PREAMBLE = textwrap.dedent(
 )
 
 
-def _run_child(body):
-    """Run a scenario body in the isolated child; return its JSON payload."""
+def _run_child(body, tmp=None):
+    """Run a scenario body in the isolated child; return its JSON payload.
+
+    The temp folder of the child is removed when it ends, unless `tmp` names one that the caller still reads.
+    """
     script = _CHILD_PREAMBLE.format(glob_path=str(REPO_ROOT / "glob")) + textwrap.dedent(body)
-    with tempfile.TemporaryDirectory() as tmp:
+    with contextlib.nullcontext(tmp) if tmp else tempfile.TemporaryDirectory() as tmp:
         proc = warm_python.run(
             script,
             timeout=180,

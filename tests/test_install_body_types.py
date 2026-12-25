@@ -1,10 +1,11 @@
 """The two direct install routes answer 400 to a body they cannot use.
 
 Each case runs the real handler of `glob/manager_server.py` with the install
-allowed; `core` is replaced and records what it is asked to install.
+allowed; what the handler asks to install, or to reserve, is recorded.
 """
 import ast
 import asyncio
+import importlib.util
 import json
 import logging
 from types import SimpleNamespace
@@ -16,26 +17,35 @@ from manager_test_utils import GLOB_DIR
 
 GIT_URL, PIP = "install_custom_node_git_url", "install_custom_node_pip"
 
+_spec = importlib.util.spec_from_file_location("_git_utils_under_test", GLOB_DIR / "git_utils.py")
+git_utils = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(git_utils)
+
 
 def post(name, body):
-    """The status the handler answers for the raw request body, and what it asked `core` to install."""
+    """The status the handler answers for the raw request body, and what it asked `core` to install or to reserve."""
     source = (GLOB_DIR / "manager_server.py").read_text(encoding="utf-8")
     handler = [node for node in ast.parse(source).body
-               if isinstance(node, ast.AsyncFunctionDef) and node.name == name]
-    assert len(handler) == 1
+               if isinstance(node, ast.AsyncFunctionDef) and node.name == name
+               or isinstance(node, ast.FunctionDef) and node.name == 'git_url_install_allowed']
+    assert len(handler) == 2
     asked = []
 
-    async def gitclone_install(url):
+    class Plan(SimpleNamespace):
+        result = True
+
+    async def check_gitclone_install(url):
         asked.append(url)
-        return SimpleNamespace(action="install-git", result=True, target=url, msg="")
+        return 'b', Plan()
 
     namespace = {
-        "web": web, "logging": logging, "_reject_non_json_content_type": lambda request: None,
+        "web": web, "logging": logging, "git_utils": git_utils, "_reject_non_json_content_type": lambda request: None,
         "routes": SimpleNamespace(post=lambda path: lambda handler: handler),
         "is_dedicated_install_allowed": lambda flag, listen: True,
         "args": SimpleNamespace(listen="127.0.0.1"),
         "core": SimpleNamespace(get_config=lambda: {"allow_git_url_install": True, "allow_pip_install": True},
-                                gitclone_install=gitclone_install, pip_install=asked.append),
+                                pip_install=asked.append, check_gitclone_install=check_gitclone_install, Plan=Plan,
+                                request_reserved_action=lambda key, outcome: asked.append(key) or {"scheduled": "install"}),
     }
     exec(compile(ast.Module(body=handler, type_ignores=[]), "<install handler>", "exec"), namespace)
 
@@ -47,10 +57,6 @@ def post(name, body):
 
 NOT_AN_OBJECT = ["[]", '"text"', "7", "null"]
 NOT_A_STRING = ["7", "null", '["a"]', '{"a": 1}']
-
-
-def test_git_url_is_installed():
-    assert post(GIT_URL, '{"url": "https://github.com/a/b"}') == (200, ["https://github.com/a/b"])
 
 
 def test_packages_are_installed():

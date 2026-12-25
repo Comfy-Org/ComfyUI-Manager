@@ -94,15 +94,60 @@ emit({{'read_only': a_clone(folder, FOO_URL)}})
     assert not folder.exists()
 
 
-def test_a_folder_that_is_a_link_is_refused_as_shutil_refuses_it(as_on_windows, tmp_path):
+def test_a_folder_that_is_a_link_is_removed_as_a_link_and_its_target_is_left(as_on_windows, tmp_path):
     (tmp_path / 'clone').mkdir()
+    (tmp_path / 'clone' / '__init__.py').write_text('')
     link = tmp_path / 'comfyui-foo'
     try:
         link.symlink_to(tmp_path / 'clone', target_is_directory=True)
     except OSError:
         pytest.skip('this user cannot make a symbolic link')
 
-    with pytest.raises(OSError, match='symbolic link'):
-        load_manager_util().force_rmtree(str(link))
+    load_manager_util().force_rmtree(str(link))
 
-    assert link.is_symlink()
+    assert not os.path.lexists(link)
+    assert [path.name for path in (tmp_path / 'clone').iterdir()] == ['__init__.py']
+
+
+def test_the_first_disable_of_a_clone_moves_the_whole_clone_into_a_new_disabled_folder():
+    data = run(CLONE + '''
+folder = nodes / 'ComfyUI-Bar'
+read_only = a_clone(folder, BAR_URL)
+reload()
+as_on_windows()
+try:
+    result = manager.unified_disable('ComfyUI-Bar', True)
+    answer = [result.action, result.result]
+except OSError as e:
+    answer = [type(e).__name__, e.strerror]
+emit({'read_only': read_only, 'answer': answer, 'left': listing(), 'whole': (nodes / '.disabled' / 'ComfyUI-Bar' / '__init__.py').exists()})
+''')
+    assert data['read_only'], 'git left no read-only file in the clone'
+    assert {key: data[key] for key in ('answer', 'left', 'whole')} == {'answer': ['disable', True], 'left': ['.disabled/ComfyUI-Bar'], 'whole': True}
+
+
+def test_a_move_of_a_clone_that_cannot_be_renamed_leaves_the_clone_where_it_was():
+    data = run(CLONE + '''
+folder = nodes / 'ComfyUI-Bar'
+read_only = a_clone(folder, BAR_URL)
+(nodes / '.disabled').mkdir()
+reload()
+as_on_windows()
+rename = os.rename
+
+def held(src, dst, *args, **kwargs):
+    if os.fspath(src) == str(folder):
+        raise PermissionError(13, 'Access is denied', os.fspath(src))
+    return rename(src, dst, *args, **kwargs)
+
+os.rename = held
+try:
+    result = manager.unified_disable('ComfyUI-Bar', True)
+    answer = [result.action, result.result]
+except OSError as e:
+    answer = [type(e).__name__, e.strerror]
+emit({'read_only': read_only, 'answer': answer, 'left': listing(), 'files': len([x for x in folder.rglob('*') if x.is_file()]),
+      'before': len(read_only)})
+''')
+    assert data['read_only'], 'git left no read-only file in the clone'
+    assert [data['answer'], data['left']] == [['PermissionError', 'Access is denied'], ['ComfyUI-Bar']]

@@ -1,7 +1,7 @@
 import pytest
 
 import test_update_all_result
-from test_manager_messages import (MENU, MESSAGE, NO_CONNECTION, NODE_LIST, PLAIN_TEXT, QUEUE_IDLE, ROW_BUTTON, drive, items_of, kind_of,
+from test_manager_messages import (MENU, MESSAGE, NO_CONNECTION, NODE_LIST, PLAIN_TEXT, QUEUE_ENDS, QUEUE_IDLE, ROW_BUTTON, drive, items_of, kind_of,
                                    message, no_connection, prepare, requested, row_pack)
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -20,7 +20,7 @@ PACKAGING = {"name": "packaging", "installed": "24.1", "version": "26.4", "downg
 CHANGES = {"json": {"changes": [NUMPY, PACKAGING], "not_checked": []}}
 NOTHING_CHANGES = {"json": {"changes": [], "not_checked": []}}
 NO_WHEEL = {"requirement": "numpy<2", "reason": "ERROR: No matching distribution found for numpy<2"}
-NOT_AVAILABLE = {"status": 422, "text": "not available node: pack-x@99.99.99", **PLAIN_TEXT}
+NOT_FETCHED = {"status": 422, "text": "Failed to get the archive: pack-x@1.0.1: Connection refused", **PLAIN_TEXT}
 NO_LIST = "The answer of the check has no list of changes and of lines that were not checked."
 SERVER_ERROR = {"status": 500, "text": "500 Internal Server Error\n\nServer got itself in trouble", **PLAIN_TEXT}
 CLICK = ROW_BUTTON % "button[mode=\"%s\"]"
@@ -84,7 +84,7 @@ def test_the_check_gets_the_body_of_the_install_request_and_install_goes_on_as_w
     lambda page, box: page.keyboard.press("Escape"),
     lambda page, box: box.locator(".cm-ui-close").click(),
 ], ids=["Cancel", "Escape", "the x of the frame"])
-@pytest.mark.parametrize("check, title", [(CHANGES, QUESTION), (NOT_AVAILABLE, NOT_CHECKED)], ids=["changes", "not checked"])
+@pytest.mark.parametrize("check, title", [(CHANGES, QUESTION), (NOT_FETCHED, NOT_CHECKED)], ids=["changes", "not checked"])
 def test_a_question_that_is_not_confirmed_queues_nothing_and_leaves_the_list_as_it_was(page, check, title, answer):
     prepare(page, server(check=check))
     drive(page, CLICK % "install")
@@ -142,7 +142,7 @@ def test_an_install_that_changes_no_installed_package_goes_on_without_a_question
 
 
 @pytest.mark.parametrize("check, reason", [
-    (NOT_AVAILABLE, ["not available node: pack-x@99.99.99"]),
+    (NOT_FETCHED, ["Failed to get the archive: pack-x@1.0.1: Connection refused"]),
     (SERVER_ERROR, ["500 Internal Server Error Server got itself in trouble"]),
     ({"status": 502}, ["HTTP 502"]),
     ({"json": {}}, [NO_LIST]),
@@ -200,13 +200,28 @@ def test_a_refusal_that_the_install_gets_as_well_is_reported_once_by_the_install
     assert len(requested(page, CHECK)) == 1
 
 
+TAKEN = "Install path already exists: custom_nodes/pack-x"
+TASK_FAILS = QUEUE_ENDS % ("model_result: {}, nodepack_result: {[cnm.install_context.targets[0].hash]: %r}" % TAKEN)
+
+
+def test_a_request_that_the_queue_fails_at_once_is_not_asked_about_and_the_queue_reports_it(page):
+    """The check refuses it with the reason, the install route takes it, and the task fails with that reason."""
+    prepare(page, server(check={"status": 400, "text": TAKEN, **PLAIN_TEXT}))
+    drive(page, TASK_FAILS + CLICK % "install")
+
+    box = message(page, "Nodepack not installed")
+    assert items_of(box) == [["Pack X", TAKEN]]
+    assert {seen["title"] for seen in page.evaluate("shown")} == {"Nodepack not installed"}
+    assert (len(requested(page, CHECK)), queue_requests(page)) == (1, QUEUED)
+
+
 BUSY = "[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (0/1)"
 PROCESSING = "answers['/manager/queue/status'] = {is_processing: true, done_count: 0, total_count: 1};"
 WATCH_ALERTS = "window.alerts = []; window.app.extensionManager.toast.addAlert = (message) => alerts.push(message);"
 QUEUE_STARTS_DURING_THE_CHECK = WATCH_ALERTS + "window.onRequest = (request) => { if(request.path == '%s') { %s } };" % (CHECK, PROCESSING)
 
 
-@pytest.mark.parametrize("check, title, confirm", [(NOTHING_CHANGES, None, None), (CHANGES, QUESTION, "Install"), (NOT_AVAILABLE, NOT_CHECKED, "Install anyway")],
+@pytest.mark.parametrize("check, title, confirm", [(NOTHING_CHANGES, None, None), (CHANGES, QUESTION, "Install"), (NOT_FETCHED, NOT_CHECKED, "Install anyway")],
                          ids=["no question", "changes confirmed", "not checked, confirmed"])
 def test_a_queue_that_started_while_the_nodepack_was_checked_is_left_alone_as_by_a_click_at_that_moment(page, check, title, confirm):
     prepare(page, server(check=check))

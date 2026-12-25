@@ -16,8 +16,9 @@ def restore(tmp_path, monkeypatch, environ):
     scheduled = tmp_path / "restore-snapshot.json"
     scheduled.write_text("{}")
     block = [node for node in ast.parse(PRESTARTUP.read_text(encoding="utf-8")).body
-             if isinstance(node, ast.If) and "'restore-snapshot'" in ast.unparse(node)]
-    assert len(block) == 1
+             if isinstance(node, ast.FunctionDef) and node.name in ("run_cm_cli", "cm_cli_output")
+             or isinstance(node, ast.If) and "'restore-snapshot'" in ast.unparse(node)]
+    assert len(block) == 3
 
     cli_args = types.ModuleType("comfy.cli_args")
     cli_args.args = types.SimpleNamespace(listen="127.0.0.1")

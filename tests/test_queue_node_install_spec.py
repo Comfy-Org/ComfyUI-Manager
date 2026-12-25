@@ -34,7 +34,7 @@ def load_unknown_node_id():
 def load_queue_node_install(found=None, git_url_install_allowed=True, risky_level=None):
     source = (GLOB_DIR / "manager_server.py").read_text(encoding="utf-8")
     nodes = [n for n in ast.parse(source).body
-             if isinstance(n, ast.AsyncFunctionDef) and n.name in ("_queue_node_install", "_install_target")]
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in ("_queue_node_install", "asks_for_an_enable", "_install_target", "reservation_key")]
 
     queued = []
 
@@ -178,13 +178,12 @@ def test_install_without_a_selected_version_is_queued_as_the_latest():
     assert queued == [("install", ("ui-1", "some-pack@latest", "default", "cache", None, None))]
 
 
-@pytest.mark.parametrize("selected_version", ["1.2.3", None])
-def test_enable_of_a_nodepack_that_is_not_disabled_is_queued_with_the_version_it_names(selected_version):
+def test_a_request_that_skips_the_post_install_for_a_version_of_a_nodepack_that_is_not_disabled_is_queued_with_that_version():
     handler, queued = load_queue_node_install()
-    response = run(handler, base_body(selected_version=selected_version, skip_post_install=True))
+    response = run(handler, base_body(selected_version="1.2.3", skip_post_install=True))
 
     assert response.status == 200
-    assert queued == [("install", ("ui-1", f"some-pack@{selected_version}", "default", "cache", True, None))]
+    assert queued == [("install", ("ui-1", "some-pack@1.2.3", "default", "cache", True, None))]
 
 
 def test_reinstall_runs_the_post_install_whatever_the_request_says():

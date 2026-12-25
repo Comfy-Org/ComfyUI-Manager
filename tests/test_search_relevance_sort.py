@@ -25,6 +25,7 @@ OPEN_GRID = """async (rows) => {
         filter: '',
         grid: new ManagerGrid(document.getElementById('grid')),
         setDisabled() {},
+        showRowCount() {},
         %(show_loading)s,
         %(hide_loading)s,
         %(update_grid)s,
