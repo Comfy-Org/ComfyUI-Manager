@@ -156,7 +156,7 @@ def warn_outdated_comfyui():
     print("\n" + "!"*70)
     print("[ComfyUI-Manager] ERROR: ComfyUI version is outdated!")
     print("  - Every operation but the update of ComfyUI is blocked for security.")
-    print("  - ComfyUI update is still allowed.")
+    print("  - ComfyUI update is still allowed. It is carried out at the next start.")
     print("  - Please update ComfyUI to use Manager normally.")
     print("!"*70 + "\n")
 

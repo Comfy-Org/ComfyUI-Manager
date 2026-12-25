@@ -420,17 +420,22 @@ export async function install_pip(packages) {
 	}
 }
 
+function addressWithoutLogin(url) {
+	return url.replace(/^(https?:\/\/)[^/]*@/i, "$1");
+}
+
 export async function install_via_git_url(url) {
 	if(!url) {
 		return;
 	}
 
+	const shown = addressWithoutLogin(url);
 	if(!isValidURL(url)) {
-		show_message({ kind: "error", title: "Invalid Git URL", text: "Enter the address of a Git repository, such as https://github.com/owner/repo.", detail: url });
+		show_message({ kind: "error", title: "Invalid Git URL", text: "Enter the address of a Git repository, such as https://github.com/owner/repo.", detail: shown });
 		return;
 	}
 
-	show_message({ kind: "progress", title: "Installing nodepack", text: "Cloning the repository. This can take a minute.", detail: url });
+	show_message({ kind: "progress", title: "Scheduling install", text: "Checking the address before the install is scheduled.", detail: shown });
 
 	let res;
 	try {
@@ -451,16 +456,19 @@ export async function install_via_git_url(url) {
 	}
 
 	if(res.status == 200) {
-		if((await res.json().catch(() => null))?.changed === false) {
-			show_message({ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so nothing was changed.", detail: url });
+		const answer = await res.json().catch(() => null);
+		if(answer?.canceled) {
+			show_message({ kind: "info", title: "Nodepack already installed", text: `The nodepack is already installed. Its scheduled ${RESERVED_KINDS[answer.canceled].toLowerCase()} was canceled.`, detail: shown });
+		}
+		else if(answer?.changed === false) {
+			show_message({ kind: "info", title: "Nodepack already installed", text: "The nodepack is already installed, so nothing was changed.", detail: shown });
 		}
 		else {
-			show_message({ kind: "done", title: "Nodepack installed", text: "The nodepack was installed from its Git URL.", detail: url, restart: "Restart ComfyUI to load it." });
+			show_message({ kind: "done", title: "Install scheduled", text: "The nodepack is installed from its Git URL when ComfyUI starts again.", detail: shown, restart: "Restart ComfyUI to install it." });
 		}
 	}
 	else {
-		show_message({ kind: "error", title: "Nodepack not installed", lists: [{ items: [{ name: url, reason: await failureReason(res) }] }],
-			hint: "If git asks for a login, check the address: the repository does not exist or is private." });
+		show_message({ kind: "error", title: "Nodepack not installed", lists: [{ items: [{ name: shown, reason: await failureReason(res) }] }] });
 	}
 }
 
@@ -758,6 +766,104 @@ api.addEventListener("reconnected", () => {
 		return now ?? before;
 	});
 });
+
+const RESERVED_KINDS = {install: 'Install', reinstall: 'Reinstall', uninstall: 'Uninstall', update: 'Update', fix: 'Fix', enable: 'Enable', disable: 'Disable', 'update-comfyui': 'Update', 'switch-comfyui': 'Switch'};
+
+export const COMFYUI_KEY = '/comfyui';
+
+export const RESERVED_MESSAGE = "The actions are scheduled. Restart ComfyUI to carry them out, then refresh the browser.";
+
+export function reservationKey(pack) {
+	return pack.version == 'unknown' ? pack.files[0].split('/').pop() : pack.id;
+}
+
+export function reservedLabel(reserved, pack) {
+	if((reserved.kind == 'install' || reserved.kind == 'enable') && reserved.version != 'unknown' && pack.state == 'enabled') {
+		return `Switch to ${sanitizeHTML(String(reserved.version))} scheduled`;
+	}
+	return `${RESERVED_KINDS[reserved.kind]} scheduled`;
+}
+
+export async function getReserved() {
+	const res = await fetchData('/manager/reserved');
+	return res.error ? null : { ...res.data, reserved: Object.assign(Object.create(null), res.data.reserved) };
+}
+
+export function announceReserved(data) {
+	if(!data) {
+		return;
+	}
+
+	if(Object.keys(data.reserved).length > 0) {
+		askAfterRestart();
+	}
+	showFailedReservedActions(data);
+}
+
+// True when nothing is scheduled for the key any more, false when the server refused, null when ComfyUI did not answer.
+export async function cancelReservation(key, title) {
+	let res;
+	try {
+		res = await api.fetchApi('/manager/reserved/cancel', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: key })
+		});
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return null;
+	}
+
+	if(res.status == 200 || res.status == 404) {
+		return true;
+	}
+	if(res.status == 403) {
+		await handle403Response(res);
+	}
+	else {
+		show_message({ kind: "error", title: "Scheduled action not canceled", lists: [{ items: [{ name: title, reason: await failureReason(res) }] }] });
+	}
+	return false;
+}
+
+const SHOWN_APPLY = "comfyui-manager.reserved-actions-shown";
+
+async function nodepackTitles() {
+	const res = await fetchData('/customnode/getlist?mode=cache&skip_update=true');
+	return new Map(Object.values(res.data?.node_packs ?? {}).map((pack) => [reservationKey(pack), textOfHTML(pack.title)]));
+}
+
+async function showFailedReservedActions({ last_result, last_applied_at, last_unreadable }) {
+	if(!last_applied_at || localStorage.getItem(SHOWN_APPLY) == last_applied_at) {
+		return;
+	}
+
+	const failed = Object.entries(last_result).filter(([key, result]) => result.status == 'error');
+	if(failed.length == 0 && !last_unreadable) {
+		return;
+	}
+
+	const titles = await nodepackTitles().catch((error) => {
+		console.warn("[ComfyUI-Manager] The titles of the nodepacks could not be read, so their names are shown:", error);
+		return new Map();
+	});
+	const items = failed.map(([key, result]) => ({
+		name: key == COMFYUI_KEY ? "ComfyUI" : titles.get(key) ?? key,
+		reason: `The scheduled ${RESERVED_KINDS[result.kind].toLowerCase()} failed${result.msg ? `: ${result.msg}` : "."}`
+	}));
+	if(last_unreadable) {
+		items.push({ name: last_unreadable.file, reason: `The scheduled actions could not be read, so they were not carried out: ${last_unreadable.reason}` });
+	}
+	show_message({
+		kind: last_unreadable ? "error" : outcomeKind(failed.length, Object.keys(last_result).length),
+		title: items.length > 1 ? "Scheduled actions failed" : "Scheduled action failed",
+		text: "These failed when ComfyUI last started.",
+		lists: [{ items }],
+		hint: failed.some(([key, result]) => result.git_url) ? "If git asks for a login, check the address: the repository does not exist or is private." : undefined
+	});
+	localStorage.setItem(SHOWN_APPLY, last_applied_at);
+}
 
 const storeId = "comfyui-manager-grid";
 let timeId;

@@ -35,7 +35,6 @@ if comfy_path is None:
 # This should be placed here
 sys.path.append(comfy_path)
 
-import utils.extra_config
 import cm_global
 import manager_core as core
 from manager_core import unified_manager
@@ -96,9 +95,6 @@ def read_downgrade_blacklist():
         pass
 
 
-read_downgrade_blacklist()  # This is a preparation step for manager_core
-
-
 class Ctx:
     folder_paths = None
     
@@ -141,6 +137,7 @@ class Ctx:
         if user_directory is not None:
             extra_model_paths_yaml = os.path.join(user_directory, 'extra_model_paths.yaml')
             if os.path.exists(extra_model_paths_yaml):
+                import utils.extra_config
                 utils.extra_config.load_extra_path_config(extra_model_paths_yaml)
 
             core.update_user_directory(user_directory)
@@ -156,12 +153,12 @@ class Ctx:
                         if y != '':
                             cm_global.pip_blacklist.add(y)
 
+        read_downgrade_blacklist()
         core.setup_git_executable()
 
-    def update_custom_nodes_dir(self, target_dir):
+    def update_custom_nodes_dirs(self, target_dirs):
         import folder_paths
-        a, b = folder_paths.folder_names_and_paths['custom_nodes']
-        folder_paths.folder_names_and_paths['custom_nodes'] = [os.path.abspath(target_dir)], set()
+        folder_paths.folder_names_and_paths['custom_nodes'] = [os.path.abspath(x) for x in target_dirs], set()
 
     @staticmethod
     def get_startup_scripts_path():
@@ -170,6 +167,10 @@ class Ctx:
     @staticmethod
     def get_restore_snapshot_path():
         return os.path.join(core.manager_startup_script_path, "restore-snapshot.json")
+
+    @staticmethod
+    def get_reserved_actions_path():
+        return os.path.join(core.manager_startup_script_path, core.RESERVED_ACTIONS_FILE)
 
     @staticmethod
     def get_snapshot_path():
@@ -212,7 +213,7 @@ def install_node(node_spec_str, is_all=False, cnt_msg='', **kwargs):
         if not is_specified:
             version_spec = None
 
-        res = asyncio.run(unified_manager.install_by_id(node_name, version_spec, cmd_ctx.channel, cmd_ctx.mode, instant_execution=True, no_deps=cmd_ctx.no_deps))
+        res = asyncio.run(unified_manager.install_by_id(node_name, version_spec, cmd_ctx.channel, cmd_ctx.mode, no_deps=cmd_ctx.no_deps))
 
         if res.action == 'skip':
             print(f"{cnt_msg} [   SKIP  ] {node_name:50} => Already installed")
@@ -256,7 +257,7 @@ def reinstall_node(node_spec_str, is_all=False, cnt_msg=''):
                 version_spec = installed
                 break
 
-    res = asyncio.run(unified_manager.reinstall_by_id(node_name, version_spec, cmd_ctx.channel, cmd_ctx.mode, instant_execution=True,
+    res = asyncio.run(unified_manager.reinstall_by_id(node_name, version_spec, cmd_ctx.channel, cmd_ctx.mode,
                                                       no_deps=cmd_ctx.no_deps, repo_url=repo_url))
     if res.action == 'skip':
         print(f"{cnt_msg} [   SKIP  ] {node_name:50} => Already installed")
@@ -308,7 +309,7 @@ def uninstall_node(node_spec_str: str, is_all: bool = False, cnt_msg: str = ''):
     elif res.result:
         print(f"{cnt_msg} [UNINSTALLED] {node_name:50}")
     else:
-        print(f"ERROR: An error occurred while uninstalling '{node_name}'.")
+        print(f"ERROR: An error occurred while uninstalling '{node_name}'.\n{res.msg}")
 
 
 def update_node(node_spec_str, is_all=False, cnt_msg=''):
@@ -384,23 +385,22 @@ def update_parallel(nodes):
 
 def update_comfyui():
     try:
-        res = core.update_path(comfy_path, instant_execution=True)
+        res = core.update_path(comfy_path)
     except (ValueError, git.GitCommandError) as e:
         print(f"Updating ComfyUI has failed: {core.failure_reason(e)}")
         return
 
     if res == 'updated':
+        failed = core.install_comfyui_requirements(comfy_path, core.comfyui_requirements_to_install(comfy_path))
         print("ComfyUI is updated.")
+        if failed:
+            print(f"ERROR: These requirements of ComfyUI could not be installed: {', '.join(failed)}", style="bold red")
     else:
         print("ComfyUI is already up to date.")
 
 
 def enable_node(node_spec_str, is_all=False, cnt_msg=''):
-    if unified_manager.resolve_node_spec(node_spec_str, guess_mode='active') is not None:
-        print(f"{cnt_msg} [  SKIP ] {node_spec_str:50} => Already enabled")
-        return
-
-    node_spec = unified_manager.resolve_node_spec(node_spec_str, guess_mode='inactive')
+    node_spec = unified_manager.resolve_node_spec(node_spec_str, guess_mode='active') or unified_manager.resolve_node_spec(node_spec_str, guess_mode='inactive')
 
     if node_spec is None:
         print(f"{cnt_msg} [  SKIP ] {node_spec_str:50} => Not found")
@@ -411,7 +411,7 @@ def enable_node(node_spec_str, is_all=False, cnt_msg=''):
     res = unified_manager.unified_enable(node_name, version_spec)
 
     if res.action == 'skip':
-        print(f"{cnt_msg} [  SKIP ] {node_name:50} => {res.msg}")
+        print(f"{cnt_msg} [  SKIP ] {node_spec_str:50} => {res.msg}")
     elif res.result:
         print(f"{cnt_msg} [ENABLED] {node_name:50}")
     else:
@@ -423,21 +423,18 @@ def disable_node(node_spec_str: str, is_all=False, cnt_msg=''):
         print(f"{cnt_msg} [  SKIP  ] {node_spec_str:50} => Not disabled: its name has 'comfyui-manager'")
         return
 
-    node_spec = unified_manager.resolve_node_spec(node_spec_str, guess_mode='active')
+    node_spec = unified_manager.resolve_node_spec(node_spec_str, guess_mode='active') or unified_manager.resolve_node_spec(node_spec_str, guess_mode='inactive')
 
     if node_spec is None:
-        if unified_manager.resolve_node_spec(node_spec_str, guess_mode='inactive') is not None:
-            print(f"{cnt_msg} [  SKIP  ] {node_spec_str:50} => Already disabled")
-        else:
-            print(f"{cnt_msg} [  SKIP  ] {node_spec_str:50} => Not found")
+        print(f"{cnt_msg} [  SKIP  ] {node_spec_str:50} => Not found")
         return
 
     node_name, version_spec, _ = node_spec
 
-    res = unified_manager.unified_disable(node_name, version_spec == 'unknown')
+    res = unified_manager.unified_disable(node_name, version_spec == 'unknown', version_spec)
 
     if res.action == 'skip':
-        print(f"{cnt_msg} [  SKIP  ] {node_name:50} => {res.msg}")
+        print(f"{cnt_msg} [  SKIP  ] {node_spec_str:50} => {res.msg}")
     elif res.result:
         print(f"{cnt_msg} [DISABLED] {node_name:50}")
     else:
@@ -574,6 +571,9 @@ def cancel():
 
     if os.path.exists(cmd_ctx.get_restore_snapshot_path()):
         os.remove(cmd_ctx.get_restore_snapshot_path())
+
+    if os.path.exists(cmd_ctx.get_reserved_actions_path()):
+        os.remove(cmd_ctx.get_reserved_actions_path())
 
 
 async def auto_save_snapshot():
@@ -1129,7 +1129,7 @@ def restore_snapshot(
     cmd_ctx.set_user_directory(user_directory)
 
     if restore_to:
-        cmd_ctx.update_custom_nodes_dir(restore_to)
+        cmd_ctx.update_custom_nodes_dirs([restore_to])
 
     extras = []
     if pip_non_url:
@@ -1164,6 +1164,100 @@ def restore_snapshot(
         raise typer.Exit(code=1)
 
 
+APPLIED_LABELS = {'install': 'INSTALLED', 'reinstall': 'REINSTALLED', 'uninstall': 'UNINSTALLED', 'update': 'UPDATED',
+                  'fix': 'FIXED', 'enable': 'ENABLED', 'disable': 'DISABLED', 'update-comfyui': 'UPDATED', 'switch-comfyui': 'SWITCHED'}
+
+
+@app.command("apply-reserved", help="Carry out the actions that the Manager reserved for the start of ComfyUI")
+def apply_reserved(
+        reserved_file: str,
+        user_directory: str = typer.Option(
+            None,
+            help="user directory"
+        ),
+        custom_nodes_path: Optional[List[str]] = typer.Option(
+            None,
+            help="A custom nodes folder of the ComfyUI that reserved the actions, in the order ComfyUI uses them. Repeat it for each folder."
+        ),
+        comfyui_update_only: bool = typer.Option(
+            False,
+            help="Carry out only the reserved update of ComfyUI, and leave the other reserved actions in the file"
+        )
+):
+    if not comfyui_update_only:
+        cmd_ctx.set_user_directory(user_directory)
+    elif user_directory is not None:
+        core.update_user_directory(user_directory)
+
+    if custom_nodes_path:
+        cmd_ctx.update_custom_nodes_dirs(custom_nodes_path)
+
+    try:
+        actions = core.read_reserved_actions(reserved_file)
+    except Exception as e:
+        unreadable = {'file': core.set_aside_reserved_actions(reserved_file), 'reason': str(e)}
+        core.write_reserved_actions_result({}, unreadable)
+        print(f"The scheduled actions could not be read, so they were not carried out and are set aside as '{unreadable['file']}': {e}", style="bold red")
+        raise typer.Exit(code=1)
+
+    if comfyui_update_only:
+        update = [x for x in actions if x[0] == core.COMFYUI_KEY and x[1] == 'update-comfyui' and x[2] in ({'stable': True}, {'stable': False})]
+        if not update:
+            return
+
+        left = [{'key': key, 'kind': kind, 'params': params} for key, kind, params in actions if (key, kind, params) not in update]
+        actions = update
+
+    actions.sort(key=lambda action: action[0] == core.COMFYUI_KEY)
+
+    def result(kind, params, status, msg, deletions_put_off=()):
+        return {'kind': kind, 'status': status, 'msg': msg, **({'git_url': True} if 'url' in params else {}),
+                **({'deletions_put_off': deletions_put_off} if deletions_put_off else {})}
+
+    results = {}
+    try:
+        if not comfyui_update_only:
+            cmd_ctx.set_channel_mode(None, None)
+
+        total = len(actions)
+        pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), comfy_path,
+                                          core.manager_files_path if core.manager_migration.has_system_user_api() else None)
+        for i, (key, kind, params) in enumerate(actions, 1):
+            deletions_put_off = []
+            try:
+                res = asyncio.run(core.apply_reserved_action(kind, params))
+                status = 'error' if not res.result else 'skip' if res.action == 'skip' else 'success'
+                msg = (res.msg if res.result else res.reason) or ''
+                deletions_put_off = res.deletions_put_off
+            except Exception as e:
+                traceback.print_exc()
+                status, msg = 'error', core.failure_reason(e)
+
+            results[key] = result(kind, params, status, msg, deletions_put_off)
+            if status == 'success':
+                print(f"{i}/{total} [{APPLIED_LABELS[kind]:^11}] {key:50}")
+            elif status == 'skip':
+                print(f"{i}/{total} [  SKIPPED  ]: {key:50} => {msg}")
+            else:
+                print(f"ERROR: An error occurred while carrying out the reserved {kind} of '{key}'.\n{msg}", style="bold red")
+        pip_fixer.fix_broken()
+    except BaseException as e:
+        for key, kind, params in actions:
+            if key not in results:
+                results[key] = result(kind, params, 'error', core.failure_reason(e))
+        raise
+    finally:
+        core.write_reserved_actions_result(results)
+        if comfyui_update_only:
+            if left:
+                core.write_json_atomically(reserved_file, {'version': 1, 'actions': left})
+            else:
+                os.remove(reserved_file)
+
+    if any(x['status'] == 'error' for x in results.values()):
+        raise typer.Exit(code=1)
+
+
 @app.command(
     "restore-dependencies", help="Restore dependencies from whole installed nodepacks."
 )
@@ -1190,7 +1284,7 @@ def restore_dependencies(
     for x in node_paths:
         print("----------------------------------------------------------------------------------------------------")
         print(f"Restoring [{i}/{total}]: {x}")
-        unified_manager.execute_install_script('', x, instant_execution=True)
+        unified_manager.execute_install_script('', x)
         i += 1
     pip_fixer.fix_broken()
 
@@ -1204,9 +1298,10 @@ def post_install(
         )
 ):
     path = os.path.expanduser(path)
+    read_downgrade_blacklist()
 
     pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), comfy_path, core.manager_files_path)
-    unified_manager.execute_install_script('', path, instant_execution=True)
+    unified_manager.execute_install_script('', path)
     pip_fixer.fix_broken()
 
 
@@ -1255,7 +1350,7 @@ def install_deps(
                 if state == 'installed':
                     continue
                 elif state == 'not-installed':
-                    asyncio.run(core.gitclone_install(k, instant_execution=True))
+                    asyncio.run(core.gitclone_install(k))
                 else:  # disabled
                     cnr = unified_manager.get_cnr_by_repo(k)
                     enable_node(cnr['id'] if cnr else core.unknown_node_id(k))

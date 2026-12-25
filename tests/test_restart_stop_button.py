@@ -43,15 +43,17 @@ def click(steps, rewrite):
         %s
         %s
         %s
+        %s
         for (const step of %s) {
             await {in_progress: set_inprogress_mode, done: reset_action_buttons}[step]();
         }
         restartOrStop();
         console.log(JSON.stringify({label: restart_stop_button.innerText, calls}));
     """ % (json.dumps(rewrite),
-           JS.lift_span(FILE, "var update_comfyui_button = null;", "var update_policy_chosen = false;"),
+           JS.lift_span(FILE, "var update_comfyui_button = null;", "var comfyui_update_left_out = false;"),
            JS.lift_declaration(FILE, "async function set_inprogress_mode()"),
            JS.lift_declaration(FILE, "async function reset_action_buttons()"),
+           JS.lift_declaration(FILE, "function label_comfyui_buttons()"),
            JS.lift_declaration(FILE, "function restartOrStop()"),
            json.dumps(steps))
     return run_node(script)

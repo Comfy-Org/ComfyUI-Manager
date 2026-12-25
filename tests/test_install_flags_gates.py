@@ -45,6 +45,7 @@ _HANDLER_NAMES = {
     "install_custom_node_pip",       # S-B
     "_queue_node_install",           # S-C
     "_install_target",
+    "git_url_install_allowed",
 }
 
 
@@ -172,8 +173,9 @@ class BindingProofTest(unittest.TestCase):
         right flag + args.listen (request-time); S-C keeps the 'middle'
         entry gate and a variable-arg retained is_allowed_security_level path.
         S-C applies its risk policy in _install_target."""
+        self.assertIn("git_url_install_allowed()", ast.unparse(HANDLERS["install_custom_node_git_url"]))
         for name, flag in (
-            ("install_custom_node_git_url", "allow_git_url_install"),
+            ("git_url_install_allowed", "allow_git_url_install"),
             ("install_custom_node_pip", "allow_pip_install"),
             ("_install_target", "allow_git_url_install"),
         ):

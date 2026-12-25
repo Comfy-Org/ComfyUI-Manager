@@ -79,7 +79,7 @@ NODE_LIST[:] = []
 found = {}
 for url in %(urls)r:
     del clones[:]
-    result = asyncio.run(core.gitclone_install(url, instant_execution=True, no_deps=True))
+    result = asyncio.run(core.gitclone_install(url, no_deps=True))
     found[url] = [result.result, clones[:]]
     shutil.rmtree(nodes)
     nodes.mkdir()
@@ -228,6 +228,15 @@ def test_only_the_row_of_the_nodepack_that_a_clone_is_carries_the_aux_id_of_its_
 CLONES = '''
 clones = []
 clone_stand_in(cloned=clones)
+
+def carry_out():
+    path = pathlib.Path(core.manager_startup_script_path) / core.RESERVED_ACTIONS_FILE
+    reserved = core.read_reserved_actions(str(path))
+    path.unlink()
+    reload()
+    for key, kind, params in reserved:
+        asyncio.run(core.apply_reserved_action(kind, params))
+    return [[key, kind] for key, kind, params in reserved]
 '''
 
 PASTE = CLONES + '''
@@ -257,12 +266,14 @@ def listed():
 def test_install_via_git_url_of_a_page_installs_the_repository_only_when_the_url_names_it(pasted, cloned, folder, registry):
     listed = ({"nightly": {"zz-root": "zz-root"}, "unknown": {}} if registry and cloned == ZZ_MONO
               else {"nightly": {}, "unknown": {cloned.rsplit("/", 1)[-1]: folder}})
+    key = "zz-root" if listed["nightly"] else folder
     assert _run_child(test_invalid_installation.PRELUDE + PASTE + f'''
 REGISTRY[:] = {registry!r}
 reload()
 status = paste({pasted!r})
-emit({{'status': status, 'clones': clones, 'listed': listed()}})
-''') == {"status": 200, "clones": [[cloned, "zz-root" if listed["nightly"] else folder]], "listed": listed}
+asked = [clones[:], listing()]
+emit({{'status': status, 'asked': asked, 'scheduled': carry_out(), 'clones': clones, 'listed': listed()}})
+''') == {"status": 200, "asked": [[], []], "scheduled": [[key, "install"]], "clones": [[cloned, key]], "listed": listed}
 
 
 CM_CLI = CLONES + '''
@@ -294,9 +305,10 @@ reload()
 status, queued = press_install({'id': %(pack)r, 'version': '1.0.0', 'selected_version': 'nightly', 'channel': 'default',
                                 'mode': 'cache', 'ui_id': 'the row', 'pip': []})
 results = run_the_queue()
+scheduled, before = start()
 reload()
-emit({'results': results, 'origin': origin_of(%(pack)r), 'nightly': {k: os.path.basename(v[1]) for k, v in manager.active_nodes.items()},
-      'unknown': sorted(manager.unknown_active_nodes), **seen})
+emit({'results': results, 'scheduled': [x[:2] for x in scheduled], 'before': before, 'origin': origin_of(%(pack)r),
+      'nightly': {k: os.path.basename(v[1]) for k, v in manager.active_nodes.items()}, 'unknown': sorted(manager.unknown_active_nodes), **seen})
 '''
 
 
@@ -306,7 +318,8 @@ def test_the_nightly_of_a_nodepack_of_a_repository_is_cloned_from_github_or_the_
 core.git_utils.GITHUB_ENDPOINT = {mirror!r}
 REGISTRY[:] = {[SLASH]!r}
 seen = {{}}
-''' + NIGHTLY % {'pack': 'zz-slash'}) == {"results": {"the row": "success"}, "origin": origin, "nightly": {"zz-slash": "zz-slash"}, "unknown": []}
+''' + NIGHTLY % {'pack': 'zz-slash'}) == {"results": {"the row": "success"}, "scheduled": [["zz-slash", "install"]], "before": [], "origin": origin,
+                                           "nightly": {"zz-slash": "zz-slash"}, "unknown": []}
 
 
 BRANCH = registry_entry("zz-branchy", "https://github.com/zz-owner/zz-branchy/tree/zz-branch")
@@ -330,11 +343,12 @@ reload()
 for pack in ('zz-root', 'zz-folder'):
     press_install({{'id': pack, 'version': '1.0.0', 'selected_version': 'nightly', 'channel': 'default', 'mode': 'cache', 'ui_id': pack, 'pip': []}})
 results = run_the_queue()
+scheduled, before = start()
 reload()
-emit({{'results': results, 'origins': {{pack: origin_of(pack) for pack in ('zz-root', 'zz-folder')}},
+emit({{'results': results, 'scheduled': [x[:2] for x in scheduled], 'before': before, 'origins': {{pack: origin_of(pack) for pack in ('zz-root', 'zz-folder')}},
        'nightly': {{k: os.path.basename(v[1]) for k, v in manager.active_nodes.items()}}}})
-''') == {"results": {"zz-root": "success", "zz-folder": "success"}, "origins": {"zz-root": ZZ_MONO, "zz-folder": FOLDER["repository"]},
-           "nightly": {"zz-root": "zz-root", "zz-folder": "zz-folder"}}
+''') == {"results": {"zz-root": "success", "zz-folder": "success"}, "scheduled": [["zz-root", "install"], ["zz-folder", "install"]], "before": [],
+           "origins": {"zz-root": ZZ_MONO, "zz-folder": FOLDER["repository"]}, "nightly": {"zz-root": "zz-root", "zz-folder": "zz-folder"}}
 
 
 def test_the_manager_runs_with_an_empty_GITHUB_ENDPOINT(monkeypatch):
@@ -346,7 +360,7 @@ seen = {{'endpoint': core.git_utils.GITHUB_ENDPOINT, 'rows': sorted(asyncio.run(
         'keys': sorted(manager.repo_cnr_map)}}
 ''' + NIGHTLY % {'pack': 'zz-root'}) == {
         "endpoint": "", "rows": ["zz-elsewhere", "zz-root"], "keys": ["https://github.com/zz-owner/zz-mono", "https://gitlab.example.invalid/zz-owner/zz-elsewhere.git"],
-        "results": {"the row": "success"}, "origin": ZZ_MONO, "nightly": {"zz-root": "zz-root"}, "unknown": []}
+        "results": {"the row": "success"}, "scheduled": [["zz-root", "install"]], "before": [], "origin": ZZ_MONO, "nightly": {"zz-root": "zz-root"}, "unknown": []}
 
 
 ONE_CLONE = CLONES + '''
@@ -364,7 +378,7 @@ snapshot = asyncio.run(core.get_current_snapshot(custom_nodes_only=True))
 snapshot_path = pathlib.Path(tmp) / 'snapshot.json'
 snapshot_path.write_text(json.dumps(snapshot))
 asyncio.run(core.restore_snapshot(str(snapshot_path)))
-pasted = [asyncio.run(core.gitclone_install(url, instant_execution=True, no_deps=True)).action for url in (%(origin)r, %(origin)r + '.git')]
+pasted = [asyncio.run(core.gitclone_install(url, no_deps=True)).action for url in (%(origin)r, %(origin)r + '.git')]
 emit({'listed': listed, 'checked': checked, 'pasted': pasted, 'clones': clones, 'folders': listing()})
 '''
 
@@ -419,22 +433,24 @@ def send(handler, ui_id):
 
 seen = {{'rows': sorted(asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache')))}}
 status, seen['install'] = press_install(dict({ROW!r}, ui_id='install'))
-seen['installed'] = [run_the_queue(), sorted(manager.unknown_active_nodes), listing()]
+seen['installed'] = [run_the_queue(), start()[0], sorted(manager.unknown_active_nodes), listing()]
 for handler, ui_id in (('update_custom_node', 'update'), ('fix_custom_node', 'fix')):
     seen[ui_id] = send(handler, ui_id)
     task_queue.queue.clear()
 seen['disable'] = send('disable_node', 'disable')
-seen['disabled'] = [run_the_queue(), listing()]
+seen['disabled'] = [run_the_queue(), [x[:2] for x in start()[0]], listing()]
 reload()
 seen['uninstall'] = send('uninstall_custom_node', 'uninstall')
-seen['uninstalled'] = [run_the_queue(), listing()]
+seen['uninstalled'] = [run_the_queue(), [x[:2] for x in start()[0]], listing()]
 emit(seen)
 ''')
     assert seen == {"rows": ["zz-dotgit"], "install": [["install", ["install", "zz-dotgit@unknown", "default", "cache", None, None]]],
-                    "installed": [{"install": "success"}, ["zz-dotgit"], ["zz-dotgit"]],
+                    "installed": [{"install": "success"}, [["zz-dotgit", "install", {"id": "zz-dotgit", "version": "unknown", "channel": "default", "mode": "cache",
+                                                                                     "repo_url": DOTGIT, "skip_post_install": False}]],
+                                  ["zz-dotgit"], ["zz-dotgit"]],
                     "update": [["update", ["update", "zz-dotgit", "unknown"]]], "fix": [["fix", ["fix", "zz-dotgit", "unknown"]]],
-                    "disable": [["disable", ["disable", "zz-dotgit", True]]], "disabled": [{"disable": "success"}, [".disabled/zz-dotgit"]],
-                    "uninstall": [["uninstall", ["uninstall", "zz-dotgit", True]]], "uninstalled": [{"uninstall": "success"}, []]}
+                    "disable": [["disable", ["disable", "zz-dotgit", True]]], "disabled": [{"disable": "success"}, [["zz-dotgit", "disable"]], [".disabled/zz-dotgit"]],
+                    "uninstall": [["uninstall", ["uninstall", "zz-dotgit", True]]], "uninstalled": [{"uninstall": "success"}, [["zz-dotgit", "uninstall"]], []]}
 
 
 def test_a_restore_finds_the_registry_nodepack_of_a_clone_written_another_way():
@@ -467,7 +483,7 @@ core.git_utils.GITHUB_ENDPOINT = {mirror!r}
 REGISTRY[:] = []
 NODE_LIST[:] = []
 reload()
-seen = {{'whole name': [paste({pasted!r}), clones[:], listing()]}}
+seen = {{'whole name': [paste({pasted!r}), carry_out(), clones[:], listing()]}}
 shutil.rmtree(nodes / 'zz.pack')
 del clones[:]
 pack('zz', git_url={ZZ_DOT!r})
@@ -475,8 +491,9 @@ reload()
 seen['over the short folder'] = [paste({pasted!r}), clones, listing()]
 emit(seen)
 ''') == {
-        "whole name": [200, [[pasted if pasted.startswith(MIRROR) else f"{mirror or 'https://github.com'}/zz-owner/zz.pack", "zz.pack"]], ["zz.pack"]],
-        "over the short folder": [400, [], ["zz"]]}
+        "whole name": [200, [["zz.pack", "install"]], [[pasted if pasted.startswith(MIRROR) else f"{mirror or 'https://github.com'}/zz-owner/zz.pack", "zz.pack"]],
+                       ["zz.pack"]],
+        "over the short folder": [200, [], ["zz"]]}
 
 
 TRY_INSTALL = '''
@@ -679,26 +696,25 @@ if %(script_fails)r:
     del manager.execute_install_script
     (nodes / 'zz-lab').mkdir()
     (nodes / 'zz-lab/install.py').write_text('')
-core.platform.system = lambda: %(system)r
 with contextlib.redirect_stdout(written):
-    result = manager.repo_install(%(url)r, str(nodes / 'zz-lab'), instant_execution=%(system)r != 'Windows')
+    result = manager.repo_install(%(url)r, str(nodes / 'zz-lab'))
 emit({'clones': clones, 'said': result.msg, 'written': [line for line in written.getvalue().splitlines() if 'gitlab.example.invalid' in line]})
 '''
 LAB = "https://gitlab.example.invalid/zz-owner/zz-lab.git"
 DOWNLOAD = f"Download: git clone '{LAB}'"
 
 
-@pytest.mark.parametrize("url, clone_fails, script_fails, system, cloned, said, written", [
-    ("https://zz-user:zz-pass@gitlab.example.invalid/zz-owner/zz-comfyui-manager", False, False, "Linux", False,
+@pytest.mark.parametrize("url, clone_fails, script_fails, cloned, said, written", [
+    ("https://zz-user:zz-pass@gitlab.example.invalid/zz-owner/zz-comfyui-manager", False, False, False,
      "ignored: installing 'https://gitlab.example.invalid/zz-owner/zz-comfyui-manager'", []),
-    ("https://zz-user:zz-pass@[gitlab.example.invalid/zz-owner/zz-lab", False, False, "Linux", False,
+    ("https://zz-user:zz-pass@[gitlab.example.invalid/zz-owner/zz-lab", False, False, False,
      "Invalid git url: https://[gitlab.example.invalid/zz-owner/zz-lab", []),
-    (LAB_WITH_A_LOGIN, True, False, "Windows", True, f"Failed to clone repo: {LAB}", [DOWNLOAD]),
-    (LAB_WITH_A_LOGIN, False, True, "Linux", True, f"Failed to execute install script: {LAB}", [DOWNLOAD, f"install script failed: {LAB}"]),
-], ids=["the Manager itself", "no git url", "the clone of the script fails", "the install script fails"])
-def test_a_clone_that_does_not_go_through_says_why_with_the_address_without_its_user_and_password(url, clone_fails, script_fails, system, cloned, said, written):
+    (LAB_WITH_A_LOGIN, True, False, True, f"Install(git-clone) error[2]: {LAB} / the remote end hung up unexpectedly", [DOWNLOAD]),
+    (LAB_WITH_A_LOGIN, False, True, True, f"Failed to execute install script: {LAB}", [DOWNLOAD, f"install script failed: {LAB}"]),
+], ids=["the Manager itself", "no git url", "the clone fails", "the install script fails"])
+def test_a_clone_that_does_not_go_through_says_why_with_the_address_without_its_user_and_password(url, clone_fails, script_fails, cloned, said, written):
     assert _run_child(test_invalid_installation.PRELUDE + CLONE_AND_WHAT_IS_WRITTEN % {
-        "url": url, "clone_fails": clone_fails, "script_fails": script_fails, "system": system}) == {
+        "url": url, "clone_fails": clone_fails, "script_fails": script_fails}) == {
         "clones": [[url, "zz-lab"]] if cloned else [], "said": said, "written": written}
 
 
@@ -707,8 +723,8 @@ def test_install_via_git_url_of_a_url_behind_a_proxy_clones_through_the_proxy_al
 REGISTRY[:] = {[ROOT]!r}
 reload()
 status = paste({PROXIED!r})
-emit({{'status': status, 'clones': clones, 'listed': listed()}})
-''') == {"status": 200, "clones": [[PROXIED, "zz-root"]], "listed": {"nightly": {"zz-root": "zz-root"}, "unknown": {}}}
+emit({{'status': status, 'scheduled': carry_out(), 'clones': clones, 'listed': listed()}})
+''') == {"status": 200, "scheduled": [["zz-root", "install"]], "clones": [[PROXIED, "zz-root"]], "listed": {"nightly": {"zz-root": "zz-root"}, "unknown": {}}}
 
 
 MAPPINGS = '''
