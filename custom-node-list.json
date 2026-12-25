@@ -64025,6 +64025,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "SparkRay",
+            "title": "SparkRay Cloud Nodes (comfyui-sparkray)",
+            "id": "comfyui-sparkray",
+            "reference": "https://github.com/sparkray-ai/comfyui-sparkray",
+            "files": [
+                "https://github.com/sparkray-ai/comfyui-sparkray"
+            ],
+            "install_type": "git-clone",
+            "description": "Run hosted Seedance, Kling, Wan, MiniMax H3, FLUX, Nano Banana, GPT Image, and Suno models inside ComfyUI without local GPUs. Zero extra pip dependencies; quotes exact USD cost before every paid run and enforces a per-run spending limit. Requires a SparkRay API key."
         }
     ]
 }
