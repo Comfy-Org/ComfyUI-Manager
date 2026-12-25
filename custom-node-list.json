@@ -64025,6 +64025,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "sinogate-hq",
+            "title": "ComfyUI-SinoGate",
+            "id": "comfyui-sinogate",
+            "reference": "https://github.com/sinogate-hq/ComfyUI-SinoGate",
+            "files": [
+                "https://github.com/sinogate-hq/ComfyUI-SinoGate"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI custom nodes for SinoGate & Shenkongdu: Seedream 5.5 / Qwen-Image 3.0 image generation, Seedance 2.0 / Wan 3.0 video generation (T2V & I2V), and DeepSeek V4.1 / Qwen4 prompt enhancement."
         }
     ]
 }
