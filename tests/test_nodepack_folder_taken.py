@@ -30,7 +30,7 @@ def clone(url, path, **options):
 manager.repo_install = Mock(side_effect=clone)
 
 def install(version):
-    installed = asyncio.run(manager.install_by_id('comfyui-foo', version, core.DEFAULT_CHANNEL, 'cache', instant_execution=True))
+    installed = asyncio.run(manager.install_by_id('comfyui-foo', version, core.DEFAULT_CHANNEL, 'cache'))
     return [installed.result, core.manager_downloader.download_url.call_count + manager.repo_install.call_count, folders()]
 '''
 
@@ -211,6 +211,17 @@ async def row():
 reason = 'Destination already exists: ' + str(nodes / 'comfyui-foo')
 result = [asyncio.run(enable(SimpleNamespace(json=row), 'install')) == [400, reason], any(reason in line for line in logged), sent, folders()]
 ''') == [True, True, [], ['.disabled', '.disabled/comfyui-foo@1_0_1', 'comfyui-foo']]
+
+
+def test_an_unknown_enable_whose_place_is_taken_is_refused_when_it_is_asked():
+    assert run(f'''
+pack('.disabled/ComfyUI-Bar', {UNKNOWN})
+reload()
+(nodes / 'ComfyUI-Bar').mkdir()
+install = server_function('do_install', core=core, logging=logging, traceback=traceback)
+answer = asyncio.run(install(('the row', 'ComfyUI-Bar@unknown', 'default', 'cache', True, None), 'install'))
+result = [answer == 'Destination already exists: ' + str(nodes / 'ComfyUI-Bar'), core.reserved_actions_view(), folders()]
+''') == [True, {}, ['.disabled', '.disabled/ComfyUI-Bar', 'ComfyUI-Bar']]
 
 
 def test_cm_cli_install_reports_an_enable_that_failed():

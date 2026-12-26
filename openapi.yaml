@@ -404,7 +404,7 @@ paths:
   /customnode/install/git_url:
     post:
       summary: Install custom node via Git URL
-      description: Installs a custom node from a Git repository URL
+      description: Checks the install and schedules it for the next start of ComfyUI. The address of a nodepack that is already installed cancels what is scheduled for that nodepack and schedules nothing. Allowed only when `allow_git_url_install` is on and ComfyUI listens on a loopback address.
       security:
         - securityLevel: []
       requestBody:
@@ -417,14 +417,37 @@ paths:
               properties:
                 url:
                   type: string
-                  description: Git repository URL
+                  description: Git repository URL, optionally with `@<commit>`
       responses:
         '200':
-          description: Installation successful or already installed
+          description: What the request changed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed:
+                    type: boolean
+                    description: False when the request scheduled and canceled nothing
+                  scheduled:
+                    type: string
+                    description: The kind of the action it scheduled, `install`
+                  canceled:
+                    type: string
+                    description: The kind of the scheduled action it canceled
         '400':
-          description: Installation failed
+          description: "The reason as text: Content-Type is not application/json, the body is not a JSON object with a `url`, an address with a user or a password is not installed from the page, the address is not a Git URL, or a nodepack is in the way (`Already exists: '<folder>'`)"
         '403':
-          description: Security policy violation
+          description: "`allow_git_url_install` is off or ComfyUI does not listen on a loopback address"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: "`allow_git_url_install`"
           
   /customnode/install/pip:
     post:
@@ -540,7 +563,7 @@ paths:
   /customnode/dependency_changes:
     post:
       summary: List the installed pip packages an install would change
-      description: Takes the body of `/manager/queue/install`, installs nothing. Reads the `requirements.txt` of the version that would be installed and asks the installer in use what each line would install, with one dry run for a line. Only the lines that the install would run are asked. A version that is in `custom_nodes` has none. Where the install puts its pip commands off to the next start of ComfyUI (on Windows, with `always_lazy_install`, and for a switch from another registry version), the line of a package that is installed is left out, unless the line asks for a newer version. Answers with the packages that are installed and would get another version; for a package that two lines would install, the version is that of the later line. A package that would be added is not listed. The installer is asked to build no package, so a line whose packages the installer does not tell without a build is not checked and is in `not_checked`, and the other lines are checked. uv is asked for every line but an editable. pip is asked for a line that names a package with its versions, and not for one that names a path, an address or an index; with pip one build is left, that of a dependency which a wheel of an index names by its address. The installer runs in an empty folder of its own and gets nothing of the nodepack but the line, so a line that names a file or a folder of the nodepack is not checked, and with uv no line of a nodepack that has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`) is. The installer answers with the newest versions that it can install from wheels alone, so where a release or a package that it needs has no wheel and an older release has, the answer is that of the older release, while the install builds the newer one. Each line is checked against the packages installed now, while the install runs a line after the lines before it have changed the packages and repairs some packages afterwards, so its result can differ, and what the `install.py` of the nodepack installs is not known.
+      description: Takes the body of `/manager/queue/install`, installs nothing. Reads the `requirements.txt` of the version that would be installed and asks the installer in use what each line would install, with one dry run for a line. The check asks what the request would schedule, as the queue does, and schedules nothing. A request for a version that is in `custom_nodes` schedules no install and has no change. The start of ComfyUI that carries an install out runs every line, and every line is asked. Answers with the packages that are installed and would get another version; for a package that two lines would install, the version is that of the later line. A package that would be added is not listed. The installer is asked to build no package, so a line whose packages the installer does not tell without a build is not checked and is in `not_checked`, and the other lines are checked. uv is asked for every line but an editable. pip is asked for a line that names a package with its versions, and not for one that names a path, an address or an index; with pip one build is left, that of a dependency which a wheel of an index names by its address. The installer runs in an empty folder of its own and gets nothing of the nodepack but the line, so a line that names a file or a folder of the nodepack is not checked, and with uv no line of a nodepack that has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`) is. The installer answers with the newest versions that it can install from wheels alone, so where a release or a package that it needs has no wheel and an older release has, the answer is that of the older release, while the install builds the newer one. Each line is checked against the packages installed now, while the install runs a line after the lines before it have changed the packages and repairs some packages afterwards, so its result can differ, and what the `install.py` of the nodepack installs is not known.
       security:
         - securityLevel: []
       requestBody:
@@ -586,7 +609,7 @@ paths:
                           type: string
                           description: Why the line was not checked. For an installer that failed it is what the installer printed as its error.
         '400':
-          description: The request is invalid, or the version is flagged, as for an install
+          description: The request is invalid, or the queue would fail it at once, as for a version that is flagged or not found. The text is the reason.
           content:
             text/plain:
               schema:
@@ -596,7 +619,7 @@ paths:
         '404':
           description: Target node not found or security issue, as for `/manager/queue/install`
         '422':
-          description: The install route accepts the request, and the check could not be made, as for a download or a clone that fails. The text is the reason.
+          description: The request can be scheduled, and the check could not be made, as for a download or a clone that fails. The text is the reason.
           content:
             text/plain:
               schema:
@@ -864,7 +887,7 @@ paths:
                   description: Target version
       responses:
         '200':
-          description: Version switch successful
+          description: The switch is scheduled for the next start of ComfyUI (GET /manager/reserved shows it under the key `/comfyui`)
         '400':
           description: Error switching version
         '403':
@@ -882,6 +905,102 @@ paths:
               schema:
                 type: string
 
+  /manager/reserved:
+    get:
+      summary: Scheduled actions and the report of the last start
+      description: The actions scheduled for the next start of ComfyUI, and what the start that carried out the last ones reported
+      responses:
+        '200':
+          description: The scheduled actions and the last report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reserved:
+                    type: object
+                    description: Per nodepack key, or `/comfyui` for ComfyUI, the scheduled action
+                    additionalProperties:
+                      type: object
+                      properties:
+                        kind:
+                          type: string
+                          enum: [install, reinstall, uninstall, update, fix, enable, disable, update-comfyui, switch-comfyui]
+                        version:
+                          type: [string, "null"]
+                          description: The version it installs, enables or switches to; null for the other kinds
+                  last_result:
+                    type: object
+                    description: Per key, what the last start did with its scheduled action
+                    additionalProperties:
+                      type: object
+                      properties:
+                        kind:
+                          type: string
+                        status:
+                          type: string
+                          enum: [success, skip, error]
+                        msg:
+                          type: string
+                          description: The reason of a failure, or what the action reported
+                        git_url:
+                          type: boolean
+                          description: True for an install by Git URL
+                        deletions_put_off:
+                          type: array
+                          items:
+                            type: string
+                          description: For an uninstall that could not delete some folders, the folders whose deletion it put off to the start; a start that carries out put-off deletions reports the uninstall as `success` once none of them is left
+                  last_applied_at:
+                    type: [string, "null"]
+                    description: When the last start carried the actions out (ISO 8601); null when there is no report
+                  last_unreadable:
+                    type: [object, "null"]
+                    description: The scheduled actions that the last start could not read, and so did not carry out but set aside once under the file name given; null when it could read them
+                    properties:
+                      file:
+                        type: string
+                        description: The name the file was set aside under, in the startup-scripts folder
+                      reason:
+                        type: string
+                        description: Why it could not be read
+
+  /manager/reserved/cancel:
+    post:
+      summary: Cancel a scheduled action
+      description: Cancels the action scheduled for a nodepack key, or `/comfyui` for ComfyUI. A scheduled action can be canceled wherever it could be scheduled.
+      security:
+        - securityLevel: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  description: The key of the scheduled action
+      responses:
+        '200':
+          description: Canceled; the body has the scheduled actions that are left
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reserved:
+                    type: object
+        '400':
+          description: Content-Type is not application/json, or the body is not a JSON object with an `id` that is a string
+        '403':
+          description: Security policy violation
+        '404':
+          description: No action is scheduled for the key
+        '409':
+          description: The action scheduled for the key changed while it was canceled; nothing was canceled
+          
   /manager/reboot:
     post:
       summary: Reboot ComfyUI

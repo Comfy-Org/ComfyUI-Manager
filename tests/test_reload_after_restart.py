@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import pytest
 
 import test_update_all_result
-from test_manager_messages import (GIT_URL, MANAGER_MENU, PIP, PLAIN_TEXT, QUEUE_ENDS, REFUSED, RESTORE, ROW_BUTTON, SNAPSHOT_LIST, UPDATE_ALL, URL,
+from test_manager_messages import (GIT_URL, MENU, PIP, PLAIN_TEXT, REFUSED, RESTORE, ROW_BUTTON, SNAPSHOT_LIST, UPDATE_ALL, URL, USAGE,
                                    drive, node_list, prepare, row_pack, usage_list)
 from test_update_all_result import ANSWERS, BOOT, FIRST_START
 
@@ -24,12 +24,16 @@ page = test_update_all_result.page
 TITLE = "document.querySelector('#cm-message-dialog h2')?.innerText.trim() == '%s'"
 GIT_URL_INSTALL = f"const {{ install_via_git_url }} = await mod('common.js'); await install_via_git_url('{URL}');"
 PIP_INSTALL = "const { install_pip } = await mod('common.js'); await install_pip('verify-package');"
-USAGE_UNINSTALL = MANAGER_MENU + """
-    const { NodeUsageAnalyzer } = await mod('node-usage-analyzer.js');
-    const analyzer = NodeUsageAnalyzer.instance = new NodeUsageAnalyzer(app, null);
-    analyzer.show();
-    await until(() => analyzer.modelList?.length);
-    await analyzer.uninstallModels([analyzer.modelList[0]], document.createElement('button'));
+OPEN_MENU = """
+    await mod('comfyui-manager.js');
+    window.extension.commands.find((command) => command.id == 'Comfy.Manager.Menu.ToggleVisibility').function();
+"""
+# The queue schedules what it was asked for the row, and reports the task done
+QUEUE_SCHEDULES = """
+    window.onRequest = (request) => request.path == '/manager/queue/start' && setTimeout(() => {
+        answers['/manager/reserved'] = {reserved: {'Other-Pack': {kind: '%s', version: null}}, last_result: {}, last_applied_at: null};
+        api.dispatchEvent(new CustomEvent('cm-queue-status', {detail: {status: 'done', model_result: {}, restart_required: true, nodepack_result: {[%s]: 'success'}}}));
+    }, 50);
 """
 
 
@@ -43,15 +47,16 @@ class Flow:
 
 WAITING = [
     Flow("update-all", UPDATE_ALL, TITLE % "Update All", {route: {"json": answer} for route, answer in ANSWERS.items()}),
-    Flow("git-url", GIT_URL_INSTALL, TITLE % "Nodepack installed"),
+    Flow("git-url", GIT_URL_INSTALL, TITLE % "Install scheduled"),
     Flow("pip", PIP_INSTALL, TITLE % "Pip packages scheduled"),
     Flow("snapshot", RESTORE, "document.querySelector('#cm-reboot-button2')", {**SNAPSHOT_LIST, "/snapshot/restore": {}}),
     Flow("custom-nodes-manager",
-         QUEUE_ENDS % "model_result: {}, restart_required: true, nodepack_result: {[cnm.install_context.targets[0].hash]: 'success'}"
-         + ROW_BUTTON % "button[mode=\"install\"]",
+         QUEUE_SCHEDULES % ("install", "cnm.install_context.targets[0].hash") + ROW_BUTTON % "button[mode=\"install\"]",
          "document.querySelector('.cn-manager-restart')?.checkVisibility()", node_list(row_pack())),
-    Flow("node-usage-analyzer", USAGE_UNINSTALL,
-         "document.querySelector('.nu-manager-message')?.innerText.includes('please restart ComfyUI and refresh browser')", usage_list()),
+    Flow("node-usage-analyzer", QUEUE_SCHEDULES % ("uninstall", "requested.find((r) => r.path == '/manager/queue/uninstall').body.ui_id") + USAGE,
+         "document.querySelector('.nu-manager-reserved')?.innerText.includes('Restart ComfyUI to carry them out')", usage_list()),
+    Flow("menu-of-a-page-loaded-after-an-update-of-comfyui-was-scheduled", OPEN_MENU, "window.button('Cancel ComfyUI update') != undefined",
+         {**MENU, "/manager/reserved": {"json": {"reserved": {"/comfyui": {"kind": "update-comfyui", "version": None}}, "last_result": {}, "last_applied_at": None}}}),
 ]
 GIT_URL_FLOW = WAITING[1]
 NOT_WAITING = [

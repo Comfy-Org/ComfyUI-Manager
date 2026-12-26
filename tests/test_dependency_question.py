@@ -21,7 +21,7 @@ DOWN = [{"name": "numpy", "reason": "2.5.4 → 1.26.4"}, {"name": "urllib3", "re
 UP = [{"name": "packaging", "reason": "24.1 → 26.4"}]
 FILE = [{"name": "demo-wheel", "reason": "1.0 → " + NOT_KNOWN}]
 CLONE_FAILED = {"kind": "error", "reason": "Failed to clone repo: https://example.test/someone/pack"}
-NOT_AVAILABLE = {"kind": "error", "reason": "not available node: pack-y@99.99.99"}
+NOT_FETCHED = {"kind": "error", "reason": "Failed to get the archive: pack-y@1.0.1: Connection refused"}
 NO_WHEEL = {"requirement": "numpy<2", "reason": "ERROR: No matching distribution found for numpy<2"}
 BY_ADDRESS = {"requirement": "git+https://example.test/someone/package", "reason": "With pip, a line is checked when it names a package with its versions and nothing else."}
 LINES = [{"name": "numpy<2", "reason": NO_WHEEL["reason"]}, {"name": "git+https://example.test/someone/package", "reason": BY_ADDRESS["reason"]}]
@@ -72,10 +72,10 @@ def test_the_one_nodepack_of_several_that_changes_packages_is_named():
 
 
 def test_a_nodepack_that_was_not_checked_is_listed_after_the_changes_of_the_others():
-    assert question([{"name": "Pack X", "changes": [PACKAGING], "notChecked": []}, {"name": "Pack Y", "failure": NOT_AVAILABLE}]) == {
+    assert question([{"name": "Pack X", "changes": [PACKAGING], "notChecked": []}, {"name": "Pack Y", "failure": NOT_FETCHED}]) == {
         "kind": "warning", "title": TITLE, "text": ONE % "Pack X", "hint": HINT, "confirm": "Install",
         "lists": [{"heading": "Upgrade", "items": UP},
-                  {"heading": "Not checked", "kind": "error", "items": [{"name": "Pack Y", "reason": NOT_AVAILABLE["reason"]}]}]}
+                  {"heading": "Not checked", "kind": "error", "items": [{"name": "Pack Y", "reason": NOT_FETCHED["reason"]}]}]}
 
 
 def test_a_nodepack_that_was_not_checked_can_be_installed_without_the_check():
@@ -88,9 +88,9 @@ def test_a_nodepack_that_was_not_checked_can_be_installed_without_the_check():
 def test_several_nodepacks_that_were_not_checked_are_listed_with_the_kind_of_the_first():
     refused = {"kind": "warning", "reason": "The security level of the Manager does not allow this action."}
 
-    assert question([{"name": "Pack X", "failure": refused}, {"name": "Pack Y", "changes": [], "notChecked": []}, {"name": "Pack Z", "failure": NOT_AVAILABLE}]) == {
+    assert question([{"name": "Pack X", "failure": refused}, {"name": "Pack Y", "changes": [], "notChecked": []}, {"name": "Pack Z", "failure": NOT_FETCHED}]) == {
         "kind": "warning", "title": "Dependencies not checked", "confirm": "Install anyway",
-        "lists": [{"items": [{"name": "Pack X", "reason": refused["reason"]}, {"name": "Pack Z", "reason": NOT_AVAILABLE["reason"]}]}],
+        "lists": [{"items": [{"name": "Pack X", "reason": refused["reason"]}, {"name": "Pack Z", "reason": NOT_FETCHED["reason"]}]}],
         "hint": "The nodepacks can be installed without the check."}
 
 
@@ -109,11 +109,11 @@ def test_lines_that_were_not_checked_are_asked_about_when_no_package_is_known_to
 
 def test_the_lines_of_several_nodepacks_that_were_not_checked_are_listed_by_nodepack_with_their_changes():
     assert question([{"name": "Pack X", "changes": [PACKAGING], "notChecked": [NO_WHEEL]}, {"name": "Pack Y", "changes": [], "notChecked": [BY_ADDRESS]},
-                     {"name": "Pack Z", "failure": NOT_AVAILABLE}]) == {
+                     {"name": "Pack Z", "failure": NOT_FETCHED}]) == {
         "kind": "warning", "title": TITLE, "text": ONE % "Pack X", "hint": HINT, "confirm": "Install",
         "lists": [{"heading": "Pack X", "items": UP}, {"heading": "Pack X: lines not checked", "items": LINES[:1]},
                   {"heading": "Pack Y: lines not checked", "items": LINES[1:]},
-                  {"heading": "Not checked", "kind": "error", "items": [{"name": "Pack Z", "reason": NOT_AVAILABLE["reason"]}]}]}
+                  {"heading": "Not checked", "kind": "error", "items": [{"name": "Pack Z", "reason": NOT_FETCHED["reason"]}]}]}
 
 
 def test_lines_of_several_nodepacks_that_were_not_checked_are_asked_about_when_no_package_is_known_to_change():

@@ -1,4 +1,5 @@
 import ast
+import errno
 import importlib.util
 import json
 import logging
@@ -39,7 +40,7 @@ def startup_functions(set_module, download=download_url, **module_globals):
     functions = [node for node in ast.parse(PRESTARTUP_SCRIPT.read_text(encoding='utf-8')).body
                  if isinstance(node, ast.FunctionDef) and node.name in ('execute_lazy_cnr_switch', 'execute_lazy_install_script', 'execute_startup_script')]
     scope = {'os': os, 'ast': ast, 'logging': logging, 'default_conf': {}, 'manager_util': load_manager_util(),
-             'manager_downloader': types.SimpleNamespace(download_url=download), **module_globals}
+             'manager_downloader': types.SimpleNamespace(download_url=download), 'reserved_actions_result_path': '', **module_globals}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(PRESTARTUP_SCRIPT), 'exec'), scope)
     return scope
 
@@ -85,7 +86,7 @@ manager = core.UnifiedManager()
 manager.active_nodes['fixture'] = ('1.0.0', str(custom_nodes / 'fixture'))
 manager.execute_install_script = Mock(return_value=True)
 version = SimpleNamespace(version='2.0.0', download_url='https://example.invalid/fixture.zip', status='NodeVersionStatusActive')
-print(json.dumps(manager._cnr_switch_version('fixture', version, instant_execution=True, no_deps=True).result))
+print(json.dumps(manager._cnr_switch_version('fixture', version, no_deps=True).result))
 ''' % (str(custom_nodes), member, not_a_zip)
     with tempfile.TemporaryDirectory() as tmp:
         child = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, cwd=str(REPO_ROOT),
@@ -519,3 +520,36 @@ def test_switch_at_once_reads_a_name_with_a_space_at_its_start_as_it_is_written(
     assert switch_at_once(custom_nodes) is True
 
     assert sorted(os.listdir(pack)) == ['.tracking', '__init__.py', 'removed.py']
+
+
+def test_a_switch_left_by_an_earlier_version_moves_the_pack_from_a_custom_nodes_folder_on_another_filesystem(switch, tmp_path, monkeypatch):
+    more_custom_nodes, custom_nodes = tmp_path / 'more_custom_nodes', tmp_path / 'custom_nodes'
+    custom_nodes.mkdir()
+    old, new = old_version(more_custom_nodes, 'fixture'), custom_nodes / 'fixture'
+    rename = os.rename
+
+    def across_filesystems(src, dst, *args, **kwargs):
+        if os.path.commonpath([os.fspath(src), os.fspath(more_custom_nodes)]) == os.fspath(more_custom_nodes) and \
+                os.path.commonpath([os.fspath(dst), os.fspath(custom_nodes)]) == os.fspath(custom_nodes):
+            raise OSError(errno.EXDEV, 'Invalid cross-device link', src)
+        return rename(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, 'rename', across_filesystems)
+
+    assert switch('fixture', 'https://example.invalid/fixture.zip', str(old), str(new), False, str(custom_nodes), 'NodeVersionStatusActive')
+
+    assert not old.exists()
+    assert sorted(os.listdir(new)) == ['.tracking', '__init__.py', 'removed.py']
+
+
+def test_a_switch_left_by_an_earlier_version_whose_target_folder_is_taken_changes_nothing(switch, tmp_path):
+    custom_nodes = tmp_path / 'custom_nodes'
+    old, new = old_version(custom_nodes, 'fixture@1_0_0'), custom_nodes / 'fixture'
+    new.mkdir()
+    (new / 'my_settings.json').write_text('{"user": "added this"}')
+    before = sorted(str(path.relative_to(custom_nodes)) for path in custom_nodes.rglob('*'))
+
+    assert switch('fixture', 'https://example.invalid/fixture.zip', str(old), str(new), False, str(custom_nodes), 'NodeVersionStatusActive') is False
+
+    assert sorted(str(path.relative_to(custom_nodes)) for path in custom_nodes.rglob('*')) == before
+    assert (old / '__init__.py').read_text() == 'VERSION = 1'

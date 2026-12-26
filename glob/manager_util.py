@@ -59,10 +59,6 @@ FLAGGED_NODEPACK_INSTALL_GUIDANCE = (
 )
 
 
-class FlaggedInstallNotAllowed(PermissionError):
-    pass
-
-
 def is_loopback_listener(listen_address: str) -> bool:
     """All addresses bound by --listen must resolve exclusively to loopback."""
     if not isinstance(listen_address, str) or not listen_address:
@@ -482,8 +478,13 @@ def _clear_read_only(func, path, _):
 
 
 def force_rmtree(path):
-    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file."""
-    if platform.system() != "Windows":
+    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file.
+
+    A symbolic link is removed itself; what it points to is left alone.
+    """
+    if os.path.islink(path):
+        os.unlink(path)
+    elif platform.system() != "Windows":
         shutil.rmtree(path)
     elif sys.version_info >= (3, 12):
         shutil.rmtree(path, onexc=_clear_read_only)
@@ -697,6 +698,20 @@ def _is_met(clauses, installed):
     from packaging.specifiers import Specifier
 
     return all(Specifier(operator + version).contains(installed, prereleases=True) for operator, version in clauses)
+
+
+def is_known_to_be_met(install_args, installed):
+    from packaging.version import InvalidVersion, Version
+
+    if len(install_args) != 1:
+        return False
+    name, extras, clauses = parse_pip_spec(install_args[0])
+    if name not in installed or extras or any(operator in ('@', '?') for operator, _ in clauses):
+        return False
+    try:
+        return _is_met(clauses, Version(installed[name]))
+    except InvalidVersion:
+        return False
 
 
 def _is_excluded(clauses, installed):

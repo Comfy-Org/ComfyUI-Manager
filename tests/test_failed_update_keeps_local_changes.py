@@ -1,8 +1,9 @@
 import pytest
 
 from test_check_update_server import ON_DISK, run
+from test_reserved_actions_apply import APPLY
 
-LOCAL_CHANGES = ON_DISK + '''
+LOCAL_CHANGES = ON_DISK + APPLY + '''
 import re, stat
 with open(os.environ['GIT_CONFIG_GLOBAL'], 'a', encoding='utf-8') as config_of_git:
     config_of_git.write('[protocol "file"]\\n\\tallow = always\\n')
@@ -24,8 +25,11 @@ def change(pack):
     (pack / '__init__.py').write_text('VERSION = 1\\nMINE = True\\n')
 
 def update(pack):
+    # the request schedules the update, and the start carries it out
     reload()
-    return ended(('update', ('row', pack.name, 'unknown')))['row'][0]
+    asked = ended(('update', ('row', pack.name, 'unknown')))['row']
+    reserved = core.read_reserved_actions(str(pathlib.Path(core.manager_startup_script_path) / core.RESERVED_ACTIONS_FILE))
+    return [asked, apply(*reserved)['results'][pack.name]['status']]
 
 def seen(pack):
     return {'file': (pack / '__init__.py').read_text(), 'commit': git(pack, 'log', '-1', '--format=%s').strip(),
@@ -33,7 +37,7 @@ def seen(pack):
 '''
 
 WHERE = pytest.mark.parametrize('where', ['', "core.platform.system = lambda: 'Windows'\n"], ids=['in the server process', 'in the git helper'])
-FAILED = "An error occurred while updating 'zz-pack'."
+FAILED = ['success', 'error']
 GIVEN_BACK = {'update': FAILED, 'file': 'VERSION = 1\nMINE = True\n', 'commit': 'version 1', 'stashes': []}
 
 
@@ -143,7 +147,7 @@ pack = a_clone('zz-pack')
 change(pack)
 emit({'update': update(pack), **seen(pack)})
 ''')
-    assert data == {'update': 'success', 'file': 'VERSION = 2\n', 'commit': 'version 2', 'stashes': ['WIP on main: version 1']}
+    assert data == {'update': ['success', 'success'], 'file': 'VERSION = 2\n', 'commit': 'version 2', 'stashes': ['WIP on main: version 1']}
 
 
 def test_an_update_with_nothing_to_do_leaves_the_local_changes_in_the_file():
@@ -152,7 +156,7 @@ pack = a_clone('zz-pack', commits_behind=0)
 (pack / '__init__.py').write_text('VERSION = 2\\nMINE = True\\n')
 emit({'update': update(pack), **seen(pack)})
 ''')
-    assert data == {'update': 'skip', 'file': 'VERSION = 2\nMINE = True\n', 'commit': 'version 2', 'stashes': []}
+    assert data == {'update': ['success', 'skip'], 'file': 'VERSION = 2\nMINE = True\n', 'commit': 'version 2', 'stashes': []}
 
 
 @WHERE
