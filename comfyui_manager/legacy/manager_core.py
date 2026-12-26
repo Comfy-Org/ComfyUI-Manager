@@ -3078,23 +3078,23 @@ async def save_snapshot_with_postfix(postfix, path=None, custom_nodes_only = Fal
         file_name = f"{date_time_format}_{postfix}"
 
         path = os.path.join(context.manager_snapshot_path, f"{file_name}.json")
+        saved_as = f"{file_name}.json"
     else:
-        file_name = path.replace('\\', '/').split('/')[-1]
-        file_name = file_name.split('.')[-2]
+        saved_as = path
 
     snapshot = await get_current_snapshot(custom_nodes_only)
     if path.endswith('.json'):
         with open(path, "w") as json_file:
             json.dump(snapshot, json_file, indent=4)
 
-        return file_name + '.json'
+        return saved_as
 
     elif path.endswith('.yaml'):
         with open(path, "w") as yaml_file:
             snapshot = {'custom_nodes': snapshot}
             yaml.dump(snapshot, yaml_file, allow_unicode=True)
 
-        return path
+        return saved_as
 
 
 async def extract_nodes_from_workflow(filepath, mode='local', channel_url='default'):

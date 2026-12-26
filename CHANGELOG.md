@@ -127,6 +127,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- `cm-cli save-snapshot --output <path>` says the path it saved to. For a
+  `.json` path it said the part of the file name between its last two dots,
+  without the folder: `--output backups/snapshot.json` said `snapshot.json`,
+  and `--output backup.2026.12.25.json` said `25.json`. It now says the path
+  it was given, as it already did for a `.yaml` path. The file is written
+  where it was before.
 - A request that removes or restores a snapshot, or reads a batch history,
   gives its name, and a batch of the legacy UI gives the name its history is
   saved under. The name is taken when the file it names is in the folder of
