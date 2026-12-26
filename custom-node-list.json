@@ -64147,6 +64147,50 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI-APIMODELS (Image, Video, Audio & 3D: Hunyuan 3D 3.6, Tripo, Seed3D 3.0, Seedance 2.6, Kling 4.5, Muse Video 2)",
+            "id": "comfyui-apimodels",
+            "reference": "https://github.com/apimodels/ComfyUI-APIMODELS",
+            "files": [
+                "https://github.com/apimodels/ComfyUI-APIMODELS"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-VRAM all-in-one ComfyUI custom nodes for 100+ cloud image, video, audio, and 3D models on one API key via api.apimodels.app — including 3 native 3D mesh nodes covering 7 models (Hunyuan 3D 3.6 & 3.6 Flash, Tripo H3.5/H3.1/P1/P2, and ByteDance Seed3D 3.0 with multi-view PBR up to 8K and GLB/OBJ/FBX/USDZ/3MF/STL export as remote URLs; the primary file downloads to output/apimodels_3d/), plus Seedance 2.6, Kling 4.5 (3-45s & draft-to-1080p), Muse Video 2, Muse Image 2, HappyWan, PixVerse V7, and Nano Banana 3. Requires an APIMODELS_API_KEY via env var or ~/.apimodels/credentials.json; general nodes also support ComfyUI Settings → APIMODELS, while 3D and model-specific nodes also accept an api_key node input."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI-Kling-4-5 (45s Video, 2D Anime Sakuga & Draft-to-1080p)",
+            "id": "comfyui-kling-4-5",
+            "reference": "https://github.com/apimodels/ComfyUI-Kling-4-5",
+            "files": [
+                "https://github.com/apimodels/ComfyUI-Kling-4-5"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for Kuaishou Kling 4.5: 3-45s single-pass video with native stereo audio, First/Last Frame IMAGE tensor I2V, 2D Anime 4-Beat Sakuga prompt builder, and 480p-to-1080p frame-locked draft_task_id upgrade via api.apimodels.app. Requires an APIMODELS_API_KEY."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI-HappyWan (Wan 4.0 45s Video & 1080P Edit)",
+            "id": "comfyui-happywan",
+            "reference": "https://github.com/apimodels/ComfyUI-HappyWan",
+            "files": [
+                "https://github.com/apimodels/ComfyUI-HappyWan"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI custom nodes for HappyWan (Wan 4.0): 2-45s single-pass native-audio video, First/Last-Frame control, multi-asset omni-reference (@Image1/@Video1/@Audio1), and 1080P localized video edit/extend via api.apimodels.app. Requires an APIMODELS_API_KEY."
+        },
+        {
+            "author": "APIMODELS",
+            "title": "ComfyUI Nano Banana 3 (0.5K-8K, Layer Split, Mask & SVG)",
+            "id": "comfyui-nano-banana-3",
+            "reference": "https://github.com/apimodels/comfyui-nano-banana-3",
+            "files": [
+                "https://github.com/apimodels/comfyui-nano-banana-3"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-VRAM ComfyUI custom nodes for Nano Banana 3: 0.5K-8K image generation, native 4-channel RGBA transparent PNGs, 3-6 RGBA layer decomposition, ComfyUI Mask Editor binary mask inpainting, and layered SVG export via api.apimodels.app. Requires an APIMODELS_API_KEY."
         }
     ]
 }
