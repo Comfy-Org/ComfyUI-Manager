@@ -64026,7 +64026,7 @@
                 "https://github.com/alexadams6ix/comfyui-imagera"
             ],
             "install_type": "git-clone",
-            "description": "Nine nodes that run hosted picture, video, voice, music and 3D models through the Imagera API: Seedream, Seedance, HappyWan, Kling, FLUX, ElevenLabs and others. Each model shows its own settings, and every run has a price limit. Needs an API key; runs are paid."
+            "description": "Nine nodes that run hosted picture, video, voice, music and 3D models through the Imagera API: Seedream, Seedance, HappyWan, Kling, FLUX, ElevenLabs and others. Each model shows its own settings, and every run has a price limit. Needs an API key: runs are paid, and a key of the type Test answers with sample files for free."
         }
     ]
 }
