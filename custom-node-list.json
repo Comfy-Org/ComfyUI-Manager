@@ -64147,6 +64147,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "DropRouter",
+            "title": "DropRouter",
+            "id": "comfyui-droprouter",
+            "reference": "https://github.com/JaredStivala/comfyui-droprouter",
+            "files": [
+                "https://github.com/JaredStivala/comfyui-droprouter"
+            ],
+            "install_type": "git-clone",
+            "description": "Text, image and video from hosted models with one DropRouter API key. Five nodes: text (with images), image, edit image, video and image to video. The model menus are a live list, and each image or video has a price limit. Needs a DropRouter key: runs are paid from a prepaid balance."
         }
     ]
 }
