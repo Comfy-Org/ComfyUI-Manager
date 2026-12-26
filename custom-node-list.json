@@ -13945,17 +13945,6 @@
             "description": "ComfyUI implementation of '[a/Blind Image Restoration via Fast Diffusion Inversion](https://github.com/hamadichihaoui/BIRD)' Original [a/article](https://arxiv.org/abs/2405.19572)"
         },
         {
-            "author": "magichourhq",
-            "title": "Magic Hour",
-            "id": "magic-hour",
-            "reference": "https://github.com/magichourhq/comfyui-magic-hour",
-            "files": [
-                "https://github.com/magichourhq/comfyui-magic-hour"
-            ],
-            "install_type": "git-clone",
-            "description": "Official Magic Hour nodes for video, image and voice: image to video, text to video, talking photo, lip sync, face swap, video translation, subtitles, image generation and editing, upscaling, background removal and text to speech. Cloud API: needs your own Magic Hour API key and spends Magic Hour credits; no local model or GPU."
-        },
-        {
             "author": "denfrost",
             "title": "Den_ComfyUI_Workflows",
             "id": "den",
@@ -63886,6 +63875,17 @@
             ],
             "install_type": "git-clone",
             "description": "Official ComfyUI video, keyframe image, and script-director nodes for Scenepond API: Seedance 2.5 voiced video, HappyWan 45s lip-sync long takes, 4K scene-preserving SKU retouch (Nano Banana 3, Seedream 5.5), free local IMAGE upload, and last_frame multi-shot chaining."
+        },
+        {
+            "author": "magichourhq",
+            "title": "Magic Hour",
+            "id": "magic-hour",
+            "reference": "https://github.com/magichourhq/comfyui-magic-hour",
+            "files": [
+                "https://github.com/magichourhq/comfyui-magic-hour"
+            ],
+            "install_type": "git-clone",
+            "description": "Official Magic Hour nodes for video, image and voice: image to video, text to video, talking photo, lip sync, face swap, video translation, subtitles, image generation and editing, upscaling, background removal and text to speech. Cloud API: needs your own Magic Hour API key and spends Magic Hour credits; no local model or GPU."
         },
         {
             "author": "ntdviet",

@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "magichourhq",
+            "title": "Magic Hour",
+            "id": "magic-hour",
+            "reference": "https://github.com/magichourhq/comfyui-magic-hour",
+            "files": [
+                "https://github.com/magichourhq/comfyui-magic-hour"
+            ],
+            "install_type": "git-clone",
+            "description": "Official Magic Hour nodes for video, image and voice: image to video, text to video, talking photo, lip sync, face swap, video translation, subtitles, image generation and editing, upscaling, background removal and text to speech. Cloud API: needs your own Magic Hour API key and spends Magic Hour credits; no local model or GPU."
+        },
+        {
             "author": "lingozhi",
             "title": "ComfyUI-Scenepond",
             "id": "comfyui-scenepond",
