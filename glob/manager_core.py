@@ -555,6 +555,10 @@ class UnifiedManager:
             if version_spec is None:
                 return None
 
+        # the registry API answers only to the id in its own letter case
+        if version_spec != 'unknown' and node_name in self.cnr_map:
+            node_name = self.cnr_map[node_name]['id']
+
         return node_name, version_spec, len(spec) > 1
 
     def resolve_from_path(self, fullpath):
@@ -781,11 +785,11 @@ class UnifiedManager:
 
     async def reload(self, cache_mode, dont_wait=True, update_cnr_map=True):
         self.custom_node_map_cache = {}
-        self.cnr_inactive_nodes = {}      # node_id -> node_version -> fullpath
-        self.nightly_inactive_nodes = {}  # node_id -> fullpath
+        self.cnr_inactive_nodes = NormalizedKeyDict()      # node_id -> node_version -> fullpath
+        self.nightly_inactive_nodes = NormalizedKeyDict()  # node_id -> fullpath
         self.unknown_inactive_nodes = {}  # node_id -> repo url * fullpath
         self.unknown_active_nodes = {}    # node_id -> repo url * fullpath
-        self.active_nodes = {}            # node_id -> node_version * fullpath
+        self.active_nodes = NormalizedKeyDict()            # node_id -> node_version * fullpath
         self.invalid_installations = {}
 
         if get_config()['network_mode'] != 'public':

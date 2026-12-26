@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### An installed nodepack is found by its id in any letter case
+
+`cm-cli` commands such as `install`, `update`, `disable` and `uninstall` took
+an installed registry nodepack as not installed when its id was typed in
+another letter case than the registry's, such as `ComfyUI-Impact-Pack` for
+`comfyui-impact-pack`. The id is now matched without regard to case.
+
 ### `cm-cli save-snapshot --output` says the path it saved to
 
 For a `.json` path, `cm-cli save-snapshot --output <path>` said the snapshot was saved
