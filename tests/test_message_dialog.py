@@ -88,6 +88,24 @@ def test_a_failure_or_a_warning_has_a_ring_of_its_color_and_a_running_message_a_
     assert box.evaluate(RING) == expected
 
 
+# What paints with a color: the message itself is "box", any other element is its tag
+PAINTED = """(box, color) => [...new Set([box, ...box.querySelectorAll('*')].flatMap((element) => [null, '::before', '::after'].map((part) => [element, part]))
+    .filter(([element, part]) => { const style = getComputedStyle(element, part);
+        return (!part || style.content != 'none') && [style.color, style.backgroundColor, style.borderTopColor, style.borderLeftColor, style.outlineColor,
+            style.boxShadow].some((value) => value.includes(color)); })
+    .map(([element]) => element == box ? 'box' : element.tagName.toLowerCase()))]"""
+
+
+@pytest.mark.parametrize("kind, painted", [("error", ["box", "i"]), ("warning", ["box", "i"]), ("done", ["i"])])
+def test_the_color_of_the_kind_is_on_the_icon_and_the_ring_and_on_no_item(page, kind, painted):
+    page.add_style_tag(content=TOKENS)
+    box = show(page, {"kind": kind, "title": "Nodepacks not updated", "text": "Two nodepacks were not updated.",
+                      "lists": [{"heading": "Not updated", "items": [{"name": "Pack A", "url": "https://example.test/a", "reason": "local changes"}, "Pack B"]}],
+                      "detail": TRACEBACK, "hint": "Try again later.", "restart": "Restart ComfyUI to apply the updates."})
+
+    assert box.evaluate(PAINTED, color_of(page, KIND_TOKENS[kind])) == painted
+
+
 def test_a_running_message_shows_a_bar_that_moves(page):
     page.add_style_tag(content=TOKENS)
     box = show(page, {"kind": "progress", "title": "Installing nodepack"})

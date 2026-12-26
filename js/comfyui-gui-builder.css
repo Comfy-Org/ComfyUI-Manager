@@ -231,25 +231,13 @@
 }
 
 .cm-message-list li {
-	position: relative;
 	min-height: var(--node-widget-height, 24px);
-	padding: 4px 12px 4px 20px;
+	padding: 4px 12px;
 	border: var(--node-widget-border-width, 0) solid var(--node-border, var(--border-color));
 	border-radius: var(--node-widget-radius, 6px);
 	background: var(--input, var(--comfy-input-bg));
 	color: var(--foreground, var(--fg-color));
 	font-size: 12px;
-}
-
-.cm-message-list li::before {
-	position: absolute;
-	top: 11px;
-	left: 9px;
-	width: 6px;
-	height: 6px;
-	border-radius: 999px;
-	background: var(--cm-kind);
-	content: "";
 }
 
 .cm-message-list a {
@@ -283,7 +271,6 @@
 	padding: 4px 12px;
 	border-radius: var(--node-widget-radius, 6px);
 	background: var(--input, var(--comfy-input-bg));
-	box-shadow: inset 3px 0 0 var(--cm-kind);
 	color: var(--foreground, var(--fg-color));
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: 12px;

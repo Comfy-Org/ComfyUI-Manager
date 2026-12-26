@@ -45,7 +45,7 @@ WAITING = [
     Flow("update-all", UPDATE_ALL, TITLE % "Update All", {route: {"json": answer} for route, answer in ANSWERS.items()}),
     Flow("git-url", GIT_URL_INSTALL, TITLE % "Nodepack installed"),
     Flow("pip", PIP_INSTALL, TITLE % "Pip packages scheduled"),
-    Flow("snapshot", RESTORE, "document.querySelector('#cm-reboot-button2')", {**SNAPSHOT_LIST, "/snapshot/restore": {}}),
+    Flow("snapshot", RESTORE, TITLE % "Snapshot restore scheduled", {**SNAPSHOT_LIST, "/snapshot/restore": {}}),
     Flow("custom-nodes-manager",
          QUEUE_ENDS % "model_result: {}, restart_required: true, nodepack_result: {[cnm.install_context.targets[0].hash]: 'success'}"
          + ROW_BUTTON % "button[mode=\"install\"]",
@@ -231,10 +231,8 @@ def test_a_restore_whose_list_cannot_be_read_again_is_asked_about(page):
     load(page, WAITING[3])
     page.evaluate("() => { window.onRequest = (request) => request.path == '/snapshot/restore' && window.failing.push('/snapshot/getlist'); }")
     drive(page, WAITING[3].drive)
-    page.wait_for_function("requested.some((request) => request.path == '/snapshot/restore')")
-    page.wait_for_timeout(300)
+    page.wait_for_function(TITLE % "Snapshot restore scheduled")
 
-    page.evaluate("errors.length = 0")
     reconnect(page, restarted=True)
     assert asked(page) == 1
 

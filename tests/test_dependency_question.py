@@ -75,7 +75,7 @@ def test_a_nodepack_that_was_not_checked_is_listed_after_the_changes_of_the_othe
     assert question([{"name": "Pack X", "changes": [PACKAGING], "notChecked": []}, {"name": "Pack Y", "failure": NOT_AVAILABLE}]) == {
         "kind": "warning", "title": TITLE, "text": ONE % "Pack X", "hint": HINT, "confirm": "Install",
         "lists": [{"heading": "Upgrade", "items": UP},
-                  {"heading": "Not checked", "kind": "error", "items": [{"name": "Pack Y", "reason": NOT_AVAILABLE["reason"]}]}]}
+                  {"heading": "Not checked", "items": [{"name": "Pack Y", "reason": NOT_AVAILABLE["reason"]}]}]}
 
 
 def test_a_nodepack_that_was_not_checked_can_be_installed_without_the_check():
@@ -113,7 +113,7 @@ def test_the_lines_of_several_nodepacks_that_were_not_checked_are_listed_by_node
         "kind": "warning", "title": TITLE, "text": ONE % "Pack X", "hint": HINT, "confirm": "Install",
         "lists": [{"heading": "Pack X", "items": UP}, {"heading": "Pack X: lines not checked", "items": LINES[:1]},
                   {"heading": "Pack Y: lines not checked", "items": LINES[1:]},
-                  {"heading": "Not checked", "kind": "error", "items": [{"name": "Pack Z", "reason": NOT_AVAILABLE["reason"]}]}]}
+                  {"heading": "Not checked", "items": [{"name": "Pack Z", "reason": NOT_AVAILABLE["reason"]}]}]}
 
 
 def test_lines_of_several_nodepacks_that_were_not_checked_are_asked_about_when_no_package_is_known_to_change():

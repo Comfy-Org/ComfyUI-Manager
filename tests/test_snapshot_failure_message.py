@@ -49,10 +49,11 @@ def run(action, status, body="", content_type=None, status_text="", fails=False)
         }};
         const show_message = (message) => calls.push(message);
         const handle403Response = async () => calls.push('refused');
-        const askAfterRestart = () => calls.push('a change waits for a restart');
         const SnapshotManager = {instance: {
-            invalidateControl: async () => calls.push('list refreshed'),
-            updateMessage: (text, button) => calls.push(button ? 'restart asked' : 'message line: ' + text),
+            opening: 'the opening',
+            startAction: () => {},
+            readAgain: async () => { calls.push('list refreshed'); },
+            updateMessage: (text) => calls.push('message line: ' + text),
         }};
         %s
         %s
@@ -106,7 +107,10 @@ def test_request_refused_by_the_security_level_asks_for_no_restart(action):
 
 
 def test_accepted_restore_asks_for_a_restart():
-    assert run("Restore", 200, status_text="OK") == ["a change waits for a restart", "list refreshed", "restart asked"]
+    scheduled = {"kind": "done", "title": "Snapshot restore scheduled", "text": "The snapshot is restored when ComfyUI starts again.",
+                 "lists": [{"items": [NAME]}], "restart": "Restart ComfyUI to restore it."}
+
+    assert run("Restore", 200, status_text="OK") == [scheduled, "list refreshed"]
 
 
 def test_accepted_removal_asks_for_none():
@@ -119,11 +123,11 @@ def not_saved(reason):
 
 @pytest.mark.parametrize("status, body, content_type, status_text, reason", REFUSALS)
 def test_a_save_that_failed_says_why_and_not_that_it_saved(status, body, content_type, status_text, reason):
-    assert run("Save", status, body, content_type, status_text) == [not_saved(reason), "message line: <BR>"]
+    assert run("Save", status, body, content_type, status_text) == [not_saved(reason), "message line: <BR>", "list refreshed"]
 
 
 def test_a_save_without_an_answer_says_why_and_not_that_it_saved():
-    assert run("Save", 0, fails=True) == [not_saved("TypeError: Failed to fetch"), "message line: <BR>"]
+    assert run("Save", 0, fails=True) == [not_saved("TypeError: Failed to fetch"), "message line: <BR>", "list refreshed"]
 
 
 def test_a_save_that_succeeded_says_it_saved():
