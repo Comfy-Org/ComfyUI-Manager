@@ -64105,6 +64105,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "lod-io",
+            "title": "ComfyUI CLōD Nodes",
+            "id": "clod",
+            "reference": "https://github.com/lod-io/comfyui-clod",
+            "files": [
+                "https://github.com/lod-io/comfyui-clod"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate video and images through the CLōD API with one key: Seedance 2.5/2.6, Kling 4.0, MiniMax H3, Veo 3.1, LTX 2.5, Wan 3.0, FLUX.2, Seedream 5.5, GPT Image 2.6 and Nano Banana. Requires a CLōD API key."
         }
     ]
 }
