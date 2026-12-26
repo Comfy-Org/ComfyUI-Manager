@@ -64017,6 +64017,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "BeatAPI",
+            "title": "BeatAPI Muse Video 2 & Muse Image 2 Nodes",
+            "id": "comfyui-muse-video-2",
+            "reference": "https://github.com/BeatAPI/comfyui-muse-video-2",
+            "files": [
+                "https://github.com/BeatAPI/comfyui-muse-video-2"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes (BeatAPIMuseImage2Node, BeatAPIMuseVideo2Node, BeatAPIMuseUploadImageNode) for Muse Video 2 (720p 4-30s video with native synced audio) and Muse Image 2 (text-to-image and multi-reference editing up to 10 reference images) via api.beatapi.io. Supports chaining image outputs into video generation and requires a BEATAPI_API_KEY via environment variable or node input."
         }
     ]
 }
