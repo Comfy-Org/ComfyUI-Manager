@@ -64147,6 +64147,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Suprsonic",
+            "title": "ComfyUI-Suprsonic (Video Download, Transcripts, Watch, Ad Breakdown & Scrape)",
+            "id": "comfyui-suprsonic",
+            "reference": "https://github.com/founden-bot/ComfyUI-Suprsonic",
+            "files": [
+                "https://github.com/founden-bot/ComfyUI-Suprsonic"
+            ],
+            "install_type": "git-clone",
+            "description": "Five zero-dependency custom nodes for downloading YouTube, TikTok, Instagram Reels, Facebook, and X videos straight to ComfyUI input/, extracting transcripts and SRT subtitles, watching video frames, breaking down ads, and scraping webpages on cloud GPU servers (RunPod, Modal, Vast.ai, AWS) without datacenter IP blocks. Requires a Suprsonic API key (25 free credits, no card)."
         }
     ]
 }
