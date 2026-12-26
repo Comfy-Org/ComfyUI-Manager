@@ -64191,6 +64191,17 @@
             ],
             "install_type": "git-clone",
             "description": "Native ComfyUI DynamicVRAM custom nodes for BAGEL-7B-MoT and BAGEL-7B-MoT-Turbo with ConvRot (INT8, INT6, INT4) and BF16 support across T2I, Image Edit, Multi-Ref, Understanding, and Interleaved modes."
+        },
+        {
+            "author": "SUSSYEATING",
+            "title": "ComfyUI Janus ConvRot",
+            "id": "comfyui-janus-convrot",
+            "reference": "https://github.com/SUSSYEATING/ComfyUI-Janus-ConvRot",
+            "files": [
+                "https://github.com/SUSSYEATING/ComfyUI-Janus-ConvRot"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for DeepSeek Janus-1.3B and Janus-Pro with native ConvRot (INT8, INT6, INT4) and BF16 support, transformers 5.x compatibility, 384x384 T2I, KV-cached Image Understanding / VQA, and EN/ZH chat."
         }
     ]
 }
