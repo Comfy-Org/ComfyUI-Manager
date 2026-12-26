@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "Imagera",
+            "title": "Imagera",
+            "reference": "https://github.com/alexadams6ix/comfyui-imagera",
+            "files": [
+                "https://github.com/alexadams6ix/comfyui-imagera"
+            ],
+            "install_type": "git-clone",
+            "description": "Nine nodes that run hosted picture, video, voice, music and 3D models through the Imagera API: Seedream, Seedance, HappyWan, Kling, FLUX, ElevenLabs and others. Each model shows its own settings, and every run has a price limit. Needs an API key: runs are paid, and a key of the type Test answers with sample files for free."
+        },
+        {
             "author": "HotAPI",
             "title": "HotAPI for ComfyUI (Seedance 2.6, Wan 3.0, Seedream 5.5)",
             "reference": "https://github.com/Dikese411980/ComfyUI-HotAPI",
