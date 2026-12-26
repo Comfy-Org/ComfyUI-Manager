@@ -53,9 +53,7 @@ def batches(page):
 
 
 def lists_of(box):
-    return box.locator(".cm-message-list").evaluate_all("""lists => lists.map((list) => [
-        list.querySelector('h3 > span')?.innerText ?? null,
-        [...list.classList].find((name) => /^cm-message-(error|warning|info)$/.test(name)).slice('cm-message-'.length)])""")
+    return box.locator(".cm-message-list").evaluate_all("lists => lists.map((list) => list.querySelector('h3 > span')?.innerText ?? null)")
 
 
 def test_an_install_that_changes_installed_packages_asks_before_anything_is_queued(page):
@@ -65,7 +63,7 @@ def test_an_install_that_changes_installed_packages_asks_before_anything_is_queu
     box = message(page, QUESTION)
     assert kind_of(box) == "warning"
     assert box.locator(".cm-message-body > p").all_inner_texts() == ["Installing 'Pack X' changes Python packages that are already installed.", HINT]
-    assert lists_of(box) == [["Downgrade", "warning"], ["Upgrade", "warning"]]
+    assert lists_of(box) == ["Downgrade", "Upgrade"]
     assert items_of(box) == [["numpy", "2.5.4 → 1.26.4"], ["packaging", "24.1 → 26.4"]]
     assert box.locator(".cm-message-footer button").all_inner_texts() == ["Cancel", "Install"]
     assert batches(page) == []
@@ -165,7 +163,7 @@ def test_a_check_that_could_not_be_made_says_why_and_the_install_can_go_on_witho
 
     box = message(page, NOT_CHECKED)
     assert kind_of(box) == "error"
-    assert lists_of(box) == [[None, "error"]]
+    assert lists_of(box) == [None]
     assert items_of(box) == [["Pack X", NOT_AVAILABLE]]
     assert box.locator(".cm-message-body > p").all_inner_texts() == ["The nodepack can be installed without the check."]
     assert box.locator(".cm-message-footer button").all_inner_texts() == ["Cancel", "Install anyway"]
@@ -189,8 +187,8 @@ def test_a_check_that_the_server_fails_is_a_check_that_could_not_be_made(page, s
 
 
 @pytest.mark.parametrize("changes, title, lists, items, confirm", [
-    ([], NOT_CHECKED, [["Lines not checked", "warning"]], [["numpy<2", NO_WHEEL["reason"]]], "Install anyway"),
-    ([PACKAGING], QUESTION, [["Upgrade", "warning"], ["Lines not checked", "warning"]], [["packaging", "24.1 → 26.4"], ["numpy<2", NO_WHEEL["reason"]]], "Install"),
+    ([], NOT_CHECKED, ["Lines not checked"], [["numpy<2", NO_WHEEL["reason"]]], "Install anyway"),
+    ([PACKAGING], QUESTION, ["Upgrade", "Lines not checked"], [["packaging", "24.1 → 26.4"], ["numpy<2", NO_WHEEL["reason"]]], "Install"),
 ], ids=["nothing is known to change", "with a change"])
 def test_a_line_that_was_not_checked_is_asked_about_before_anything_is_queued(page, changes, title, lists, items, confirm):
     custom_nodes_manager(page, check={"changes": changes, "not_checked": [NO_WHEEL]})
@@ -300,7 +298,7 @@ def test_the_nodepacks_of_a_selection_are_checked_one_at_a_time_and_asked_about_
     box = message(page, QUESTION)
     assert page.evaluate("checked") == [["pack-" + name, f"Checking dependencies of Pack {name.upper()} ..."] for name in "xyz"]
     assert box.locator(".cm-message-body > p").first.inner_text() == "Installing 'Pack X' changes Python packages that are already installed."
-    assert lists_of(box) == [["Downgrade", "warning"], ["Upgrade", "warning"], ["Not checked", "error"]]
+    assert lists_of(box) == ["Downgrade", "Upgrade", "Not checked"]
     assert items_of(box)[-1] == ["Pack Y", "HTTP 422"]
     assert batches(page) == []
 

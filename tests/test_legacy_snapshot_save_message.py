@@ -36,9 +36,11 @@ def saves(*answers):
         }};
         const show_message = (message) => shown.push(message);
         const SnapshotManager = {instance: {
-            invalidateControl: async () => {
+            opening: 'the opening',
+            startAction: () => {},
+            readAgain: async () => {
                 if(server_down) {
-                    throw new TypeError('Failed to fetch');
+                    return 'TypeError: Failed to fetch';
                 }
                 refreshes++;
                 foot = '<BR>';

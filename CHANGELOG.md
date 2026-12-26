@@ -125,7 +125,49 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   For a file or a URL, uv gives no version, and the version in the answer is
   `null`.
 
+### Changed
+
+- The rows of a message of the legacy UI have no mark in the color of its
+  kind. A message is drawn after a node of Nodes 2.0, and the row of a widget
+  of such a node has no mark. A row of a list of a message had a dot before
+  it, and the first line of a reason of several lines had a bar at its left,
+  both in the color of the kind. Both are gone. The kind shows in the icon of
+  the title, and in the ring of a failure or a warning. A list no longer has a
+  kind of its own, which only the dot showed: the result of **Update All**
+  tells **Not updated** and **Updated** apart by their headings.
+
 ### Fixed
+
+- The Snapshot Manager of the legacy UI tells the outcome of an action in a
+  message of the Manager when the list of snapshots cannot be read again
+  after it. The page reads the list again after **Save snapshot**, **Remove**
+  and **Restore**. When that read failed, the page said nothing: a snapshot
+  that was saved showed neither `Current snapshot saved.` nor a message, a
+  snapshot that was removed stayed in the list, and a restore that was
+  scheduled did not ask for the restart. After a save or a removal the
+  message is now **Snapshot saved** or **Snapshot removed**, as a warning: it
+  says that the list could not be read again and why, and the Snapshot Manager
+  closes, as it does when the list cannot be read at its opening. An action
+  that failed shows its own reason, as before, and the list stays as it was.
+  When the server answers the read of the list with an error, the message
+  gives that answer as the reason.
+
+- The Snapshot Manager of the legacy UI does one thing at a time: its buttons
+  are off from a click until the action and the read of the list after it are
+  done, and while it reads the list at its opening. An action goes on when the
+  Snapshot Manager is closed: when it is opened again before the action is
+  done, its buttons stay off until then, and the action shows the list and
+  tells its outcome there as it does otherwise. The read of the list at an
+  opening that ends after the Snapshot Manager was closed is not shown: it
+  does not close the Snapshot Manager that was opened again, and it does not
+  put an older list there.
+
+- A restore that is scheduled says so in the message **Snapshot restore
+  scheduled**, with the name of the snapshot and **Restart** beside **Close**,
+  as an install by Git URL or of pip packages does. The Snapshot Manager wrote
+  a sentence under its list with a RESTART button in the middle of it. On
+  Comfy Desktop that button restarted the app and then raised an error in the
+  page.
 
 - `cm-cli save-snapshot --output <path>` says the path it saved to. For a
   `.json` path it said the part of the file name between its last two dots,

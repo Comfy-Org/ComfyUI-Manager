@@ -344,14 +344,27 @@ def test_close_and_the_x_of_the_frame_take_the_message_away(page):
     assert page.locator(MESSAGE).count() == 0
 
 
-def test_a_snapshot_list_that_cannot_be_read_leaves_no_empty_snapshot_manager_open(page):
+NOT_REACHED = "TypeError: Failed to fetch"
+ERROR_OF_THE_SERVER = "500 Internal Server Error\n\nServer got itself in trouble"
+LIST_NOT_READ = [pytest.param(NOT_REACHED, id="the server is not reached"), pytest.param(ERROR_OF_THE_SERVER, id="the server answers with an error")]
+
+
+def snapshot_list_cannot_be_read(page, reason):
+    if reason == NOT_REACHED:
+        page.evaluate("(path) => (window.unreachable ??= []).push(path)", "/v2/snapshot/getlist")
+    else:
+        answer(page, "/v2/snapshot/getlist", reason, 500, "text/plain")
+
+
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_a_snapshot_list_that_cannot_be_read_leaves_no_empty_snapshot_manager_open(page, reason):
     open_menu(page)
-    page.evaluate("(path) => (window.unreachable ??= []).push(path)", "/v2/snapshot/getlist")
+    snapshot_list_cannot_be_read(page, reason)
     open_snapshot_manager(page)
 
     box = message(page, "Snapshot list not loaded")
     assert kind_of(box) == "error"
-    assert "Failed to fetch" in box.locator(".cm-message-detail").inner_text()
+    assert box.locator(".cm-message-detail pre").inner_text() == reason
     assert not page.locator("#snapshot-manager-dialog").is_visible()
 
 
@@ -371,6 +384,7 @@ class Message:
 
 
 SNAPSHOT = "2026-12-10_00-00-00_snapshot"
+LIST_CLOSED = "The list of snapshots could not be read again, so the Snapshot Manager was closed."
 NEW_PACK = {"id": "comfyui-new", "title": "New Pack", "state": "not-installed", "author": "someone", "description": "",
             "files": ["https://example.test/new"], "version": "1.0.0", "cnr_latest": "1.0.0"}
 CHANNEL_PACK = {"id": "comfyui-channel", "title": "Channel Pack", "state": "not-installed", "author": "someone", "description": "",
@@ -483,6 +497,17 @@ def in_snapshot_manager(button):
         open_snapshot_manager(page)
         page.get_by_role("button", name=button, exact=True).click()
     return drive
+
+
+def click_in_the_snapshot_manager_whose_list_cannot_be_read_again(page, button, reason=NOT_REACHED, refused=None):
+    answer(page, "/v2/snapshot/getlist", {"items": [SNAPSHOT]})
+    if refused:
+        answer(page, refused, "Permission denied", 400, "text/plain")
+    open_snapshot_manager(page)
+    clicked = page.get_by_role("button", name=button, exact=True)
+    clicked.wait_for()
+    snapshot_list_cannot_be_read(page, reason)
+    clicked.click()
 
 
 def click_in_menu(name):
@@ -615,6 +640,8 @@ MESSAGES = [
     Message("restore-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: String'),
             "Restore of a snapshot, no answer", in_snapshot_manager("Restore"), "error", "Snapshot not restored",
             (SNAPSHOT, "TypeError: Failed to fetch"), answers={"/v2/snapshot/restore": {"fails": True}}),
+    Message("restore-scheduled", ("snapshot.js", '{ kind: "done", title: "Snapshot restore scheduled"'), "Restore of a snapshot, accepted",
+            in_snapshot_manager("Restore"), "done", "Snapshot restore scheduled", ("The snapshot is restored when ComfyUI starts again.", SNAPSHOT), restart=True),
     Message("remove-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: await'),
             "Remove of a snapshot, another answer that is not ok", in_snapshot_manager("Remove"), "error", "Snapshot not removed",
             (SNAPSHOT, "HTTP 400"), answers={"/v2/snapshot/remove": {"status": 400}}),
@@ -624,6 +651,10 @@ MESSAGES = [
     Message("backup-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and the server cannot write it",
             in_snapshot_manager("Save snapshot"), "error", "Snapshot not saved", ("Permission denied",),
             answers={"/v2/snapshot/save": {"status": 400, "json": "Permission denied", **PLAIN_TEXT}}),
+    Message("saved-without-list", ("snapshot.js", '{ kind: "warning", title, text: "The list of snapshots could not be read again'),
+            "Save snapshot or Remove of a snapshot, done, and the list cannot be read after it",
+            lambda page: click_in_the_snapshot_manager_whose_list_cannot_be_read_again(page, "Save snapshot"), "warning", "Snapshot saved",
+            (LIST_CLOSED, "TypeError: Failed to fetch")),
     Message("snapshot-list-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot list not loaded"'), "the Snapshot Manager opens, and its list cannot be read",
             open_snapshot_manager, "error", "Snapshot list not loaded", ("TypeError: Failed to fetch",), answers={"/v2/snapshot/getlist": {"fails": True}}),
 ]
@@ -1008,7 +1039,7 @@ def test_a_save_that_fails_after_a_refresh_that_failed_does_not_leave_the_foot_s
     page.evaluate("window.unreachable = ['/v2/snapshot/remove', '/v2/snapshot/getlist']")
     page.get_by_role("button", name="Remove", exact=True).click()
     message(page, "Snapshot not removed").get_by_role("button", name="Close", exact=True).last.click()
-    page.evaluate("window.unreachable.push('/v2/snapshot/save'); errors.length = 0")
+    page.evaluate("window.unreachable.push('/v2/snapshot/save')")
     page.get_by_role("button", name="Save snapshot", exact=True).click()
 
     message(page, "Snapshot not saved")
@@ -1016,3 +1047,304 @@ def test_a_save_that_fails_after_a_refresh_that_failed_does_not_leave_the_foot_s
     assert page.evaluate("errors") == []
     assert foot.count() == 1
     assert foot.inner_text().strip() == ""
+
+
+def snapshot_manager_with_the_list_it_had(page):
+    page.wait_for_timeout(200)
+    return (page.evaluate("errors") == [] and page.locator("#snapshot-manager-dialog").is_visible() and page.locator(".snapshot-remove-btn").count() == 1
+            and page.evaluate(BUTTONS_OFF) == [False, False, False])
+
+
+@pytest.mark.parametrize("button, title, rows", [("Save snapshot", "Snapshot saved", []), ("Remove", "Snapshot removed", [[SNAPSHOT]])])
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_a_save_or_a_removal_whose_list_cannot_be_read_again_says_that_it_was_done_and_closes_the_snapshot_manager(page, button, title, rows, reason):
+    open_menu(page)
+    click_in_the_snapshot_manager_whose_list_cannot_be_read_again(page, button, reason)
+
+    box = message(page, title)
+    assert kind_of(box) == "warning"
+    assert box.locator(".cm-message-body p").all_inner_texts() == [LIST_CLOSED]
+    assert items_of(box) == rows
+    assert box.locator(".cm-message-detail pre").inner_text() == reason
+    assert box.locator(".cm-message-footer button").all_inner_texts() == ["Close"]
+    assert not page.locator("#snapshot-manager-dialog").is_visible()
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+SNAPSHOT_ROUTES = {"Save snapshot": "/v2/snapshot/save", "Remove": "/v2/snapshot/remove", "Restore": "/v2/snapshot/restore"}
+LIST_ROUTE = "/v2/snapshot/getlist"
+LATER = "2026-12-11_00-00-00_snapshot"
+LISTED = "[...document.querySelectorAll('#snapshot-list-grid tbody tr')].map((row) => row.cells[1].innerText.trim())"
+BUTTONS_OFF = "[...document.querySelectorAll('.snapshot-manager button')].map((button) => button.disabled)"
+HOLD_THE_NEXT = """async (route) => {
+    const { api } = await import('/scripts/api.js');
+    const answer = api.fetchApi.bind(api);
+    api.fetchApi = (path, options) => path.split('?')[0] != route || window.release ? answer(path, options)
+        : new Promise((resolve) => window.release = () => resolve(answer(path, options)));
+}"""
+HELD = [pytest.param(False, id="its request has no answer yet"), pytest.param(True, id="the list is not read again yet")]
+
+
+def snapshots_listed(page, names):
+    answer(page, LIST_ROUTE, {"items": names})
+
+
+def refused(page, route):
+    answer(page, route, "Permission denied", 400, "text/plain")
+
+
+def snapshot_manager_shows(page, names):
+    page.wait_for_function("(names) => String(%s) == String(names) && !(%s).some(Boolean)" % (LISTED, BUTTONS_OFF), arg=names)
+
+
+def click_and_hold(page, button, held_route, is_refused=False):
+    """Opens the Snapshot Manager with one snapshot and clicks the button; the next request of the route gets no answer until release()."""
+    open_menu(page)
+    snapshots_listed(page, [SNAPSHOT])
+    open_snapshot_manager(page)
+    snapshot_manager_shows(page, [SNAPSHOT])
+    if is_refused:
+        refused(page, SNAPSHOT_ROUTES[button])
+    page.evaluate(HOLD_THE_NEXT, held_route)
+    page.get_by_role("button", name=button, exact=True).click()
+    page.wait_for_function("window.release !== undefined")
+
+
+def close_the_snapshot_manager(page):
+    page.locator("#snapshot-manager-dialog .cm-ui-close").click()
+
+
+@pytest.mark.parametrize("button", ["Save snapshot", "Remove", "Restore"])
+@pytest.mark.parametrize("list_held", HELD)
+def test_the_buttons_of_the_snapshot_manager_are_off_until_an_action_and_the_list_after_it_are_done(page, button, list_held):
+    click_and_hold(page, button, LIST_ROUTE if list_held else SNAPSHOT_ROUTES[button])
+
+    assert page.evaluate(BUTTONS_OFF) == [True, True, True]
+    page.evaluate("window.release()")
+    snapshot_manager_shows(page, [SNAPSHOT])
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+def test_the_buttons_are_off_while_the_snapshot_manager_opened_again_reads_its_list(page):
+    open_menu(page)
+    snapshots_listed(page, [SNAPSHOT])
+    open_snapshot_manager(page)
+    snapshot_manager_shows(page, [SNAPSHOT])
+    close_the_snapshot_manager(page)
+    page.evaluate(HOLD_THE_NEXT, LIST_ROUTE)
+    open_snapshot_manager(page)
+    page.wait_for_function("window.release !== undefined")
+
+    assert page.evaluate(BUTTONS_OFF) == [True, True, True]
+    snapshots_listed(page, [SNAPSHOT, LATER])
+    page.evaluate("window.release()")
+    snapshot_manager_shows(page, [SNAPSHOT, LATER])
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+@pytest.mark.parametrize("button, title", [("Save snapshot", "Snapshot not saved"), ("Remove", "Snapshot not removed"), ("Restore", "Snapshot not restored")])
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_the_buttons_are_back_after_an_action_that_failed_while_the_list_cannot_be_read(page, button, title, reason):
+    open_menu(page)
+    snapshots_listed(page, [SNAPSHOT])
+    open_snapshot_manager(page)
+    snapshot_manager_shows(page, [SNAPSHOT])
+    refused(page, SNAPSHOT_ROUTES[button])
+    snapshot_list_cannot_be_read(page, reason)
+    page.get_by_role("button", name=button, exact=True).click()
+
+    message(page, title)
+    snapshot_manager_shows(page, [SNAPSHOT])
+    assert page.locator("#snapshot-manager-dialog").is_visible()
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+@pytest.mark.parametrize("late", [pytest.param(None, id="the late read answers with the list of before"), *LIST_NOT_READ])
+def test_the_read_of_an_opening_that_was_closed_before_it_ended_is_not_shown_in_the_snapshot_manager_opened_again(page, late):
+    open_menu(page)
+    snapshots_listed(page, [SNAPSHOT])
+    page.evaluate(HOLD_THE_NEXT, LIST_ROUTE)
+    open_snapshot_manager(page)
+    page.wait_for_function("window.release !== undefined")
+    close_the_snapshot_manager(page)
+    snapshots_listed(page, [SNAPSHOT, LATER])
+    open_snapshot_manager(page)
+    snapshot_manager_shows(page, [SNAPSHOT, LATER])
+    if late:
+        snapshot_list_cannot_be_read(page, late)
+    else:
+        snapshots_listed(page, [SNAPSHOT])
+    page.evaluate("window.release()")
+    page.wait_for_timeout(200)
+
+    assert page.evaluate("errors") == []
+    assert page.locator(MESSAGE).count() == 0
+    assert page.locator("#snapshot-manager-dialog").is_visible()
+    assert page.evaluate(LISTED) == [SNAPSHOT, LATER]
+
+
+@pytest.mark.parametrize("told", [pytest.param([], id="a save"), pytest.param(["Snapshot not saved"], id="a save that is refused")])
+def test_the_snapshot_manager_opened_again_after_a_save_is_done_reads_its_list(page, told):
+    open_menu(page)
+    snapshots_listed(page, [SNAPSHOT])
+    open_snapshot_manager(page)
+    snapshot_manager_shows(page, [SNAPSHOT])
+    for title in told:
+        refused(page, SNAPSHOT_ROUTES["Save snapshot"])
+    page.get_by_role("button", name="Save snapshot", exact=True).click()
+    snapshot_manager_shows(page, [SNAPSHOT])
+    for title in told:
+        message(page, title).locator(".cm-message-footer button").click()
+    close_the_snapshot_manager(page)
+    snapshots_listed(page, [SNAPSHOT, LATER])
+    open_snapshot_manager(page)
+
+    snapshot_manager_shows(page, [SNAPSHOT, LATER])
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+def open_again_while_the_action_runs(page, button, list_held, is_refused=False):
+    click_and_hold(page, button, LIST_ROUTE if list_held else SNAPSHOT_ROUTES[button], is_refused)
+    close_the_snapshot_manager(page)
+    open_snapshot_manager(page)
+    page.locator("#snapshot-manager-dialog").wait_for()
+
+
+@pytest.mark.parametrize("button, is_refused, listed, said, told", [
+    pytest.param("Save snapshot", False, [SNAPSHOT, LATER], "Current snapshot saved.", [], id="a save"),
+    pytest.param("Save snapshot", True, [SNAPSHOT, LATER], "", ["Snapshot not saved"], id="a save that is refused"),
+    pytest.param("Remove", False, [LATER], "", [], id="a removal"),
+    pytest.param("Restore", False, [SNAPSHOT], "", ["Snapshot restore scheduled"], id="a restore")])
+@pytest.mark.parametrize("list_held", HELD)
+def test_the_snapshot_manager_opened_again_while_an_action_runs_has_its_buttons_off_until_the_action_shows_the_list_there(page, button, is_refused, listed, said, told, list_held):
+    open_again_while_the_action_runs(page, button, list_held, is_refused)
+    page.wait_for_timeout(200)
+
+    assert page.evaluate(LISTED) == [SNAPSHOT]
+    assert page.evaluate(BUTTONS_OFF) == [True, True, True]
+    snapshots_listed(page, listed)
+    page.evaluate("window.release()")
+    snapshot_manager_shows(page, listed)
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+    assert page.locator(MESSAGE + " h2").all_inner_texts() == told
+    assert page.locator("#snapshot-manager-dialog").is_visible()
+    assert page.evaluate(LISTED) == listed
+    assert page.locator("#custom-download-message").inner_text().strip() == said
+
+
+@pytest.mark.parametrize("button, is_refused, title, buttons", [
+    pytest.param("Restore", False, "Snapshot restore scheduled", ["Close", "Restart"], id="a restore that is scheduled"),
+    pytest.param("Restore", True, "Snapshot not restored", ["Close"], id="a restore that is refused"),
+    pytest.param("Remove", True, "Snapshot not removed", ["Close"], id="a removal that is refused"),
+    pytest.param("Save snapshot", True, "Snapshot not saved", ["Close"], id="a save that is refused")])
+@pytest.mark.parametrize("list_held", HELD)
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_an_action_that_ends_in_the_snapshot_manager_opened_again_keeps_its_own_message_and_the_page_when_the_list_cannot_be_read(page, button, is_refused, title, buttons, list_held, reason):
+    open_again_while_the_action_runs(page, button, list_held, is_refused)
+    snapshot_list_cannot_be_read(page, reason)
+    page.evaluate("window.release()")
+
+    message(page, title)
+    snapshot_manager_shows(page, [SNAPSHOT])
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+    assert [name.strip() for name in message(page, title).locator(".cm-message-footer button").all_inner_texts()] == buttons
+    assert page.locator("#snapshot-manager-dialog").is_visible()
+
+
+@pytest.mark.parametrize("button, title, rows", [("Save snapshot", "Snapshot saved", []), ("Remove", "Snapshot removed", [[SNAPSHOT]])])
+@pytest.mark.parametrize("list_held", HELD)
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_a_save_or_a_removal_that_ends_in_the_snapshot_manager_opened_again_says_that_it_was_done_and_closes_it_when_the_list_cannot_be_read(page, button, title, rows, list_held, reason):
+    open_again_while_the_action_runs(page, button, list_held)
+    snapshot_list_cannot_be_read(page, reason)
+    page.evaluate("window.release()")
+
+    box = message(page, title)
+    assert kind_of(box) == "warning"
+    assert box.locator(".cm-message-body p").all_inner_texts() == [LIST_CLOSED]
+    assert items_of(box) == rows
+    assert box.locator(".cm-message-detail pre").inner_text() == reason
+    assert not page.locator("#snapshot-manager-dialog").is_visible()
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+@pytest.mark.parametrize("button", ["Save snapshot", "Remove"])
+@pytest.mark.parametrize("list_held", HELD)
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_an_action_that_ends_after_the_snapshot_manager_was_closed_opens_nothing_and_says_nothing_about_the_list(page, button, list_held, reason):
+    click_and_hold(page, button, LIST_ROUTE if list_held else SNAPSHOT_ROUTES[button])
+    close_the_snapshot_manager(page)
+    snapshot_list_cannot_be_read(page, reason)
+    page.evaluate("window.release()")
+    page.wait_for_timeout(200)
+
+    assert page.evaluate("errors") == []
+    assert page.locator(MESSAGE).count() == 0
+    assert not page.locator("#snapshot-manager-dialog").is_visible()
+
+
+@pytest.mark.parametrize("list_held", HELD)
+def test_a_save_that_ends_while_the_snapshot_manager_is_closed_writes_nothing_under_the_list_of_before(page, list_held):
+    click_and_hold(page, "Save snapshot", LIST_ROUTE if list_held else SNAPSHOT_ROUTES["Save snapshot"])
+    close_the_snapshot_manager(page)
+    page.evaluate("window.release()")
+    page.wait_for_timeout(200)
+    page.evaluate("window.release = undefined")
+    page.evaluate(HOLD_THE_NEXT, LIST_ROUTE)
+    open_snapshot_manager(page)
+    page.wait_for_function("window.release !== undefined")
+
+    assert page.evaluate(LISTED) == [SNAPSHOT]
+    assert page.locator("#custom-download-message").inner_text().strip() == ""
+    snapshots_listed(page, [SNAPSHOT, LATER])
+    page.evaluate("window.release()")
+    snapshot_manager_shows(page, [SNAPSHOT, LATER])
+    page.wait_for_timeout(200)
+    assert page.evaluate("errors") == []
+
+
+@pytest.mark.parametrize("reason", [None, *LIST_NOT_READ])
+def test_a_restore_that_is_scheduled_asks_for_the_restart_in_its_message_and_keeps_the_list(page, reason):
+    open_menu(page)
+    if reason:
+        click_in_the_snapshot_manager_whose_list_cannot_be_read_again(page, "Restore", reason)
+    else:
+        in_snapshot_manager("Restore")(page)
+
+    box = message(page, "Snapshot restore scheduled")
+    assert kind_of(box) == "done"
+    assert items_of(box) == [[SNAPSHOT]]
+    assert box.locator(".cm-message-restart").inner_text() == "Restart ComfyUI to restore it."
+    assert [name.strip() for name in box.locator(".cm-message-footer button").all_inner_texts()] == ["Close", "Restart"]
+    assert page.locator("#snapshot-manager-dialog button").filter(has_text=re.compile("restart", re.IGNORECASE)).count() == 0
+    assert snapshot_manager_with_the_list_it_had(page)
+    restart_and_confirm(page, box)
+
+
+def test_restart_of_a_scheduled_restore_on_comfy_desktop_closes_the_message_and_the_menu(page):
+    open_menu(page, electron=True)
+    in_snapshot_manager("Restore")(page)
+
+    message(page, "Snapshot restore scheduled").get_by_role("button", name=re.compile("^restart$", re.IGNORECASE)).click()
+    page.wait_for_function("window.restarts == 1")
+    assert page.evaluate("errors") == []
+    assert page.locator(MESSAGE).count() == 0
+    page.locator("#cm-manager-dialog").wait_for(state="hidden")
+
+
+@pytest.mark.parametrize("button, route, title", [("Remove", "/v2/snapshot/remove", "Snapshot not removed"), ("Restore", "/v2/snapshot/restore", "Snapshot not restored")])
+@pytest.mark.parametrize("reason", LIST_NOT_READ)
+def test_an_action_that_failed_shows_its_own_reason_when_the_list_cannot_be_read_again(page, button, route, title, reason):
+    open_menu(page)
+    click_in_the_snapshot_manager_whose_list_cannot_be_read_again(page, button, reason, refused=route)
+
+    assert items_of(message(page, title)) == [[SNAPSHOT, "Permission denied"]]
+    assert snapshot_manager_with_the_list_it_had(page)
