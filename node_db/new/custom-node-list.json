@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "Vovala14",
+            "title": "Jopa",
+            "id": "jopa",
+            "reference": "https://github.com/Vovala14/Jopa",
+            "files": [
+                "https://github.com/Vovala14/Jopa"
+            ],
+            "install_type": "git-clone",
+            "description": "Form-based image and video studio served at /jopa/ next to the regular ComfyUI editor. Import a workflow exported in API format, choose which inputs to show, and queue it on your own server. Includes prompt batches, LoRA stacking, character tags and a browser-local collection. Adds a page only: no nodes, models or pip packages."
+        },
+        {
             "author": "flatkey-ai",
             "title": "ComfyUI-Flatkey",
             "id": "comfyui-flatkey",
