@@ -64017,6 +64017,16 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Imagera",
+            "title": "Imagera",
+            "reference": "https://github.com/alexadams6ix/comfyui-imagera",
+            "files": [
+                "https://github.com/alexadams6ix/comfyui-imagera"
+            ],
+            "install_type": "git-clone",
+            "description": "Nine nodes that run hosted picture, video, voice, music and 3D models through the Imagera API: Seedream, Seedance, HappyWan, Kling, FLUX, ElevenLabs and others. Each model shows its own settings, and every run has a price limit. Needs an API key; runs are paid."
         }
     ]
 }
