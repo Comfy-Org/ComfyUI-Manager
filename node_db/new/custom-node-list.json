@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "HotAPI",
+            "title": "HotAPI for ComfyUI (Seedance 2.6, Wan 3.0, Seedream 5.5)",
+            "reference": "https://github.com/Dikese411980/ComfyUI-HotAPI",
+            "files": [
+                "https://github.com/Dikese411980/ComfyUI-HotAPI"
+            ],
+            "install_type": "git-clone",
+            "description": "Pay-as-you-go API nodes for Seedance 2.6 T2V/I2V, Wan 3.0 Video, Wan 2.7 I2V, and Seedream 5.5 T2I/Edit with automatic image upload. Requires a HotAPI key."
+        },
+        {
             "author": "SparkRay",
             "title": "SparkRay Cloud Nodes (comfyui-sparkray)",
             "id": "comfyui-sparkray",

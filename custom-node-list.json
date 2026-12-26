@@ -63910,6 +63910,16 @@
             "description": "Run hosted Seedance, Kling, Wan, MiniMax H3, FLUX, Nano Banana, GPT Image, and Suno models inside ComfyUI without local GPUs. Zero extra pip dependencies; quotes exact USD cost before every paid run and enforces a per-run spending limit. Requires a SparkRay API key."
         },
         {
+            "author": "HotAPI",
+            "title": "HotAPI for ComfyUI (Seedance 2.6, Wan 3.0, Seedream 5.5)",
+            "reference": "https://github.com/Dikese411980/ComfyUI-HotAPI",
+            "files": [
+                "https://github.com/Dikese411980/ComfyUI-HotAPI"
+            ],
+            "install_type": "git-clone",
+            "description": "Pay-as-you-go API nodes for Seedance 2.6 T2V/I2V, Wan 3.0 Video, Wan 2.7 I2V, and Seedream 5.5 T2I/Edit with automatic image upload. Requires a HotAPI key."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -64127,16 +64137,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "HotAPI",
-            "title": "HotAPI for ComfyUI (Seedance 2.6, Wan 3.0, Seedream 5.5)",
-            "reference": "https://github.com/Dikese411980/ComfyUI-HotAPI",
-            "files": [
-                "https://github.com/Dikese411980/ComfyUI-HotAPI"
-            ],
-            "install_type": "git-clone",
-            "description": "Pay-as-you-go API nodes for Seedance 2.6 T2V/I2V, Wan 3.0 Video, Wan 2.7 I2V, and Seedream 5.5 T2I/Edit with automatic image upload. Requires a HotAPI key."
         }
     ]
 }
