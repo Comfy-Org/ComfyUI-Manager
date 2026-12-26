@@ -86705,6 +86705,7 @@
     ],
     "https://github.com/founden-bot/comfyui-genmagic": [
         [
+            "GenMagicBatch",
             "GenMagicImage",
             "GenMagicMusic",
             "GenMagicRemoveBackground",
