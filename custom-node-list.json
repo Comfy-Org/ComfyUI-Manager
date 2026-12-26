@@ -63800,6 +63800,17 @@
             "description": "Clips and pictures from Seedance, Kling, MiniMax H3, Wan, Grok, Seedream and Gemini through one Flatkey API key, billed per use without a subscription. Text, frames or reference pictures to video, pictures, chat. The last picture of a clip is an output, so the next clip can start from it."
         },
         {
+            "author": "Vovala14",
+            "title": "Jopa",
+            "id": "jopa",
+            "reference": "https://github.com/Vovala14/Jopa",
+            "files": [
+                "https://github.com/Vovala14/Jopa"
+            ],
+            "install_type": "git-clone",
+            "description": "Form-based image and video studio served at /jopa/ next to the regular ComfyUI editor. Import a workflow exported in API format, choose which inputs to show, and queue it on your own server. Includes prompt batches, LoRA stacking, character tags and a browser-local collection. Adds a page only: no nodes, models or pip packages."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
