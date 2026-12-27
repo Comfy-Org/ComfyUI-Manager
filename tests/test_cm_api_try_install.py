@@ -417,7 +417,7 @@ def test_the_wait_ends_when_no_report_reaches_the_page(page):
     page.clock.install()
     ask(page, answers(batch={**ENABLED, "silent": True}))
     confirm(page)
-    shown(page, "Enabling 'Other Pack'. ComfyUI restarts when it is done.")
+    shown(page, "Scheduling the enable of 'Other Pack'. ComfyUI restarts to carry it out.")
 
     page.clock.fast_forward(59000)
     assert "Nodepack not enabled" not in page.locator(MESSAGE).inner_text()
@@ -451,9 +451,9 @@ def test_comfyui_does_not_restart_while_other_work_is_queued_behind_the_pack(pag
     ask(page, answers(batch={**ENABLED, "remaining": 2}))
     confirm(page)
 
-    shown(page, "Nodepack enabled")
-    shown(page, "'Other Pack' was enabled. Other tasks are still running, so ComfyUI did not restart.")
-    shown(page, "Restart ComfyUI when they are done.")
+    shown(page, "Enable scheduled")
+    shown(page, "The enable of 'Other Pack' is scheduled. Other tasks are still running, so ComfyUI did not restart.")
+    shown(page, "Restart ComfyUI when they are done to carry it out.")
     page.wait_for_timeout(300)
     assert requested(page) == LOAD + ENABLE
     assert page.errors == []
@@ -462,7 +462,7 @@ def test_comfyui_does_not_restart_while_other_work_is_queued_behind_the_pack(pag
 def test_a_nodepack_that_was_enabled_while_other_work_was_queued_is_reported_once_comfyui_restarts(page):
     ask(page, answers(batch={**ENABLED, "remaining": 2}))
     confirm(page)
-    shown(page, "Restart ComfyUI when they are done.")
+    shown(page, "Restart ComfyUI when they are done to carry it out.")
     reconnect(page, restarted=False)
     page.wait_for_timeout(300)
     assert page.locator(MESSAGE).get_by_role("button", name="Reload").count() == 0

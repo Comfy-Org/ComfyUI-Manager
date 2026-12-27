@@ -1,25 +1,21 @@
 import asyncio
-import logging
 import os
 import re
 import stat
 import subprocess
 import sys
-import traceback
-from types import SimpleNamespace
 
 import pytest
 
 from _install_flags_testutil import GIT_LOCATION
 from test_check_update_server import ended
-from legacy_html_testutil import generated_models
-from test_glob_comfyui_fetch import handler
-from test_invalid_installation import core, custom_nodes  # noqa: F401 -- fixtures
+from test_invalid_installation import apply_reserved, core, custom_nodes, run_glob_worker  # noqa: F401 -- fixtures
+from test_reserved_actions import glob_task
 
 pytest.importorskip('pygit2')
 
 TESTS = os.path.dirname(__file__)
-FAILED = "An error occurred while updating 'zz-pack'."
+FAILED = 'error'
 GIVEN_BACK = {'file': 'VERSION = 1\nMINE = True\n', 'commit': 'version 1', 'stashes': ['On main: older work']}
 PULL_OF_THE_GLOB_CORE = '''
 import sys
@@ -113,15 +109,14 @@ def a_changed_clone_whose_update_fails(folder, tmp_path, fails):
 
 
 def update(core, monkeypatch, pack):  # noqa: F811
+    """The update that a page asks for: the queue schedules it, and the start carries it out. Returns the status of the start."""
     asyncio.run(core.unified_manager.reload('cache'))
     if core.__name__ == 'comfyui_manager.legacy.manager_core':
-        return ended(core, monkeypatch, ('update', ('row', pack.name, 'unknown')))['row'][0]
-    models = generated_models(monkeypatch)
-    do_update = handler('do_update', {
-        'logging': logging, 'traceback': traceback, 'os': os, 'core': core, 'manager_util': SimpleNamespace(clear_pip_cache=lambda: None),
-        'OperationResult': models.OperationResult, 'UpdatePackParams': models.UpdatePackParams,
-    })
-    return asyncio.run(do_update(models.UpdatePackParams(node_name=pack.name, node_ver='unknown')))['msg']
+        scheduled = ended(core, monkeypatch, ('update', ('row', pack.name, 'unknown')))['row'][0]
+    else:
+        (_, scheduled, _), = run_glob_worker(monkeypatch, core, glob_task(monkeypatch, 'update', {'node_name': pack.name, 'node_ver': 'unknown'}))
+    assert scheduled == 'success'
+    return apply_reserved(core, monkeypatch)[2][pack.name]['status']
 
 
 def pull_of_the_glob_core_with_pygit2(pack):

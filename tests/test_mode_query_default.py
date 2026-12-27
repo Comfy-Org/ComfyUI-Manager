@@ -17,10 +17,10 @@ ROUTES = [('glob', 'fetch_customnode_mappings'), ('legacy', 'fetch_customnode_ma
 def test_a_request_without_mode_is_answered_as_mode_cache(user, registry, server, name):  # noqa: F811
     configure(user, None, COMFY_ORG)
     write(user, f'{server} start')
-    handler = load_functions(PACKAGE / server / 'manager_server.py', {name}, {
+    handler = load_functions(PACKAGE / server / 'manager_server.py', {name, 'reservation_key'}, {
         'core': user.cores[server], 'web': web, 'routes': SimpleNamespace(get=route, post=route), 're': re,
         'nodes': SimpleNamespace(NODE_CLASS_MAPPINGS={}), 'populate_markdown': lambda row: None,
-        'check_model_installed': lambda listed: None})[name]
+        'check_model_installed': lambda listed: None, 'reserved_actions': SimpleNamespace(view=dict)})[name]
 
     def ask(**query):
         return json.loads(asyncio.run(handler(SimpleNamespace(rel_url=SimpleNamespace(query=query)))).text)

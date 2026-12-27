@@ -15,6 +15,13 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { browserName: 'chromium' },
+      testIgnore: '**/legacy-ui-install.spec.ts',
+    },
+    {
+      name: 'chromium-restart',
+      use: { browserName: 'chromium' },
+      testMatch: '**/legacy-ui-install.spec.ts',
+      dependencies: ['chromium'],
     },
   ],
 });
