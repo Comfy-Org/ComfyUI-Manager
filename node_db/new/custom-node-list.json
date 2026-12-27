@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "Cherry API",
+            "title": "Cherry API",
+            "id": "comfyui-cherry-api",
+            "reference": "https://github.com/baseco/comfyui-cherry-api",
+            "files": [
+                "https://github.com/baseco/comfyui-cherry-api"
+            ],
+            "install_type": "git-clone",
+            "description": "Run Zimage ($0.01/img up to 1536x1536), LTX text/image-to-video + video extension ($0.01/s SD, $0.02/s HD), Cherry Video V2 synced audio-video ($0.03/s SD, $0.06/s HD across 7 aspect ratios), and Qwen 3.8 prompt/chat nodes inside ComfyUI without local VRAM limits. Pure Python requests nodes with idempotent job retries and $0.00 billing on failed media runs."
+        },
+        {
             "author": "mskiller",
             "title": "Ziggart Nodes",
             "id": "ziggart-nodes",
