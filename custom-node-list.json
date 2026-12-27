@@ -63963,6 +63963,17 @@
             "description": "Shows what a batch of video clips (Wan 2.2, LTX 2.5), images (Z-Image Turbo) or LoRA training steps costs on each rented cloud GPU at today's prices, and how long it takes. Enter the time of your own last run to fit it to your workflow. No API key, no account, no pip dependencies."
         },
         {
+            "author": "mskiller",
+            "title": "Ziggart Nodes",
+            "id": "ziggart-nodes",
+            "reference": "https://github.com/mskiller/Ziggart-Nodes",
+            "files": [
+                "https://github.com/mskiller/Ziggart-Nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "78 custom nodes for ComfyUI: Local GGUF, Zero-Install Portable Magnitude SSD-Tiered MoE & OpenAI-Compatible VLMs (27 Krea2 templates, streaming Review & Free Chat Gate, Batch Folder Captioner), high-speed 700MB+ YAML/TXT Wildcards & Krea2 Prompt Director, Self-Healing Detailer, BEN/BEN2/BEN3 Background Removal, WeVisOne-VL Detector, Direct3D-V3 & 3D VRM Avatar/Mocap Studio, and Unlimited-SVG Vectorization."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
