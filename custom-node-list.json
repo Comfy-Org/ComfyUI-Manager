@@ -64213,6 +64213,16 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "SuCicada",
+            "title": "ComfyUI Character Consistency Prompts",
+            "reference": "https://github.com/SuCicada/comfyui-character-consistency",
+            "files": [
+                "https://github.com/SuCicada/comfyui-character-consistency"
+            ],
+            "install_type": "git-clone",
+            "description": "Trait-locked anime character prompt nodes: define a character once, keep hair/eyes/outfit/accessories stable across generations. Danbooru and natural-language modes, weighted identity tags plus anti-drift negatives, no extra model or LLM needed."
         }
     ]
 }
