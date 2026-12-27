@@ -63974,6 +63974,17 @@
             "description": "78 custom nodes for ComfyUI: Local GGUF, Zero-Install Portable Magnitude SSD-Tiered MoE & OpenAI-Compatible VLMs (27 Krea2 templates, streaming Review & Free Chat Gate, Batch Folder Captioner), high-speed 700MB+ YAML/TXT Wildcards & Krea2 Prompt Director, Self-Healing Detailer, BEN/BEN2/BEN3 Background Removal, WeVisOne-VL Detector, Direct3D-V3 & 3D VRM Avatar/Mocap Studio, and Unlimited-SVG Vectorization."
         },
         {
+            "author": "Cherry API",
+            "title": "Cherry API",
+            "id": "comfyui-cherry-api",
+            "reference": "https://github.com/baseco/comfyui-cherry-api",
+            "files": [
+                "https://github.com/baseco/comfyui-cherry-api"
+            ],
+            "install_type": "git-clone",
+            "description": "Run Zimage ($0.01/img up to 1536x1536), LTX text/image-to-video + video extension ($0.01/s SD, $0.02/s HD), Cherry Video V2 synced audio-video ($0.03/s SD, $0.06/s HD across 7 aspect ratios), and Qwen 3.8 prompt/chat nodes inside ComfyUI without local VRAM limits. Pure Python requests nodes with idempotent job retries and $0.00 billing on failed media runs."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
