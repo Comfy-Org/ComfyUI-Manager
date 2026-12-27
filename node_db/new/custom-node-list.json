@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "AthrunChen",
+            "title": "Ainestra Cloud Multimodal Nodes for ComfyUI",
+            "id": "comfyui-ainestra-nodes",
+            "reference": "https://github.com/AthrunChen/comfyui-ainestra-nodes",
+            "files": [
+                "https://github.com/AthrunChen/comfyui-ainestra-nodes"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI custom nodes for LLM prompt enhancement, OpenAI-compatible image generation (IMAGE tensor), pre-flight video cost estimation, async video rendering, and live public model pricing via Ainestra Cloud."
+        },
+        {
             "author": "Imagera",
             "title": "Imagera",
             "reference": "https://github.com/alexadams6ix/comfyui-imagera",
