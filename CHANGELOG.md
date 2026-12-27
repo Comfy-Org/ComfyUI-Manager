@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [4.8] - 2026-12-28
+
 ### Added
 
 - The Manager menu of the legacy UI has a `Dependency` setting. With `Ask
@@ -2109,6 +2111,7 @@ programmatic clients.
   perform the change from a trusted entry point. Read access via `GET` is
   unaffected.
 
+[4.8]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.7...v4.8
 [4.7]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.6...v4.7
 [4.6]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.5...v4.6
 [4.5]: https://github.com/Comfy-Org/ComfyUI-Manager/compare/v4.4.3...v4.5
