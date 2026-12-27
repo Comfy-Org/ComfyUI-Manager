@@ -63808,7 +63808,7 @@
                 "https://github.com/Vovala14/Jopa"
             ],
             "install_type": "git-clone",
-            "description": "Form-based image and video studio served at /jopa/ next to the regular ComfyUI editor. Import a workflow exported in API format, choose which inputs to show, and queue it on your own server. Includes prompt batches, LoRA stacking, character tags and a browser-local collection. Adds a page only: no nodes, models or pip packages."
+            "description": "Turn the ComfyUI workflow you just ran into a local GUI with one command. Jopa serves a form at /jopa/ with just the controls you choose and runs on your own ComfyUI server. Accepts saved workflows, API exports and ComfyUI PNGs. No model weights or pip packages included."
         },
         {
             "author": "lonecatone23",
