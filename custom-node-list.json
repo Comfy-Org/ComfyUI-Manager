@@ -8,7 +8,7 @@
                 "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard"
             ],
             "install_type": "git-clone",
-            "description": "H3 Opening Guard skips the opening grade on AIMixer MiniMax H3 Director continuations and flags suspected cuts near joins. Requires MiniMax H3 Director."
+            "description": "H3 Opening Guard Universal reduces local bright patches on decoded video continuations, including H3 Motion Context Trim outputs. Also includes an optional MiniMax H3 Director opening-grade bypass and seam check."
         },
         {
             "author": "Carasibana",
