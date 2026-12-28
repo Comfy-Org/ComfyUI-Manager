@@ -64223,6 +64223,61 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "SUSSYEATING",
+            "title": "ComfyUI GLM-Image",
+            "id": "comfyui-glm-image",
+            "reference": "https://github.com/SUSSYEATING/ComfyUI-GLM-Image",
+            "files": [
+                "https://github.com/SUSSYEATING/ComfyUI-GLM-Image"
+            ],
+            "install_type": "git-clone",
+            "description": "Native ComfyUI DynamicVRAM custom nodes for zai-org/GLM-Image and SUSSYEATING/GLM-Image-ConvRot (INT8, INT6, INT4 & BF16), supporting T2I, Image Edit, Multi-Subject/Style Transfer, and reusable AR Prior generation."
+        },
+        {
+            "author": "SUSSYEATING",
+            "title": "ComfyUI Cosmos3",
+            "id": "comfyui-cosmos3",
+            "reference": "https://github.com/SUSSYEATING/ComfyUI-Cosmos3",
+            "files": [
+                "https://github.com/SUSSYEATING/ComfyUI-Cosmos3"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for NVIDIA Cosmos3 (Edge, Nano, Super) with native single-file ConvRot (INT8, INT6, INT4) support via comfy-kitchen and pure-PyTorch Cosmos3-Edge VLM Reasoning (<think> & VQA)."
+        },
+        {
+            "author": "SUSSYEATING",
+            "title": "ComfyUI Show-o",
+            "id": "comfyui-show-o",
+            "reference": "https://github.com/SUSSYEATING/ComfyUI-Show-o",
+            "files": [
+                "https://github.com/SUSSYEATING/ComfyUI-Show-o"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for Show-o (512x512 T2I, Inpaint, Extrapolate, Understanding) and Show-o2 (1.5B / 1.5B-HQ T2I & Understanding) with BF16 and native ConvRot (INT8, INT6, INT4) support."
+        },
+        {
+            "author": "SUSSYEATING",
+            "title": "ComfyUI BAGEL ConvRot",
+            "id": "comfyui-bagel-convrot",
+            "reference": "https://github.com/SUSSYEATING/ComfyUI-BAGEL-ConvRot",
+            "files": [
+                "https://github.com/SUSSYEATING/ComfyUI-BAGEL-ConvRot"
+            ],
+            "install_type": "git-clone",
+            "description": "Native ComfyUI DynamicVRAM custom nodes for BAGEL-7B-MoT and BAGEL-7B-MoT-Turbo with ConvRot (INT8, INT6, INT4) and BF16 support across T2I, Image Edit, Multi-Ref, Understanding, and Interleaved modes."
+        },
+        {
+            "author": "SUSSYEATING",
+            "title": "ComfyUI Janus ConvRot",
+            "id": "comfyui-janus-convrot",
+            "reference": "https://github.com/SUSSYEATING/ComfyUI-Janus-ConvRot",
+            "files": [
+                "https://github.com/SUSSYEATING/ComfyUI-Janus-ConvRot"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for DeepSeek Janus-1.3B and Janus-Pro with native ConvRot (INT8, INT6, INT4) and BF16 support, transformers 5.x compatibility, 384x384 T2I, KV-cached Image Understanding / VQA, and EN/ZH chat."
         }
     ]
 }
