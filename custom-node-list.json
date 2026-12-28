@@ -64061,6 +64061,17 @@
             "description": "ComfyUI custom nodes for DeepSeek Janus-1.3B and Janus-Pro with native ConvRot (INT8, INT6, INT4) and BF16 support, transformers 5.x compatibility, 384x384 T2I, KV-cached Image Understanding / VQA, and EN/ZH chat."
         },
         {
+            "author": "API Canvas",
+            "title": "API Canvas (Cloud Multimodal Video, Image & Audio)",
+            "id": "comfyui-api-canvas",
+            "reference": "https://github.com/apicanvas-dev/comfyui-api-canvas",
+            "files": [
+                "https://github.com/apicanvas-dev/comfyui-api-canvas"
+            ],
+            "install_type": "git-clone",
+            "description": "Cloud multimodal AI nodes for 600+ text/image-to-video, 2K/4K video upscale, commercial image, and music/audio generation endpoints via API Canvas (https://apihuabu.cc/?lang=en). Features live route health discovery, direct ComfyUI IMAGE tensor upload, and instant 0-second auto-refund on failed or rejected jobs. Pay-as-you-go; requires an API Canvas key."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -64278,17 +64289,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "API Canvas",
-            "title": "API Canvas (Cloud Multimodal Video, Image & Audio)",
-            "id": "comfyui-api-canvas",
-            "reference": "https://github.com/apicanvas-dev/comfyui-api-canvas",
-            "files": [
-                "https://github.com/apicanvas-dev/comfyui-api-canvas"
-            ],
-            "install_type": "git-clone",
-            "description": "Cloud multimodal AI nodes for 600+ text/image-to-video, 2K/4K video upscale, commercial image, and music/audio generation endpoints via API Canvas (https://apihuabu.cc/?lang=en). Features live route health discovery, direct ComfyUI IMAGE tensor upload, and instant 0-second auto-refund on failed or rejected jobs. Pay-as-you-go; requires an API Canvas key."
         }
     ]
 }
