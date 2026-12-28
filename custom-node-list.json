@@ -64332,6 +64332,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "FencerNodes",
+            "title": "ComfyUI Wardrobe Studio",
+            "id": "comfyui-wardrobe-studio",
+            "reference": "https://github.com/FencerNodes/ComfyUI-Wardrobe-Studio",
+            "files": [
+                "https://github.com/FencerNodes/ComfyUI-Wardrobe-Studio"
+            ],
+            "install_type": "git-clone",
+            "description": "Interactive visual wardrobe & outfit prompt builder for ComfyUI with 344 pre-bundled WebP preview cards (Women, Men & macro fabric swatches), floating per-slot material/color popovers, presets & history, outfit fit check, multi-model 1-click preview generator, and TXT-driven random outfit nodes."
         }
     ]
 }
