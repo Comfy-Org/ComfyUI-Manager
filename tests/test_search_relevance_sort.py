@@ -61,17 +61,6 @@ def _open_grid_script():
     }
 
 
-@pytest.fixture(scope="module")
-def browser():
-    playwright = pytest.importorskip("playwright.sync_api")
-    with playwright.sync_playwright() as driver:
-        if not Path(driver.chromium.executable_path).exists():
-            pytest.skip("install Chromium with: playwright install chromium")
-        instance = driver.chromium.launch()
-        yield instance
-        instance.close()
-
-
 @pytest.fixture
 def open_grid(browser):
     page = browser.new_page()

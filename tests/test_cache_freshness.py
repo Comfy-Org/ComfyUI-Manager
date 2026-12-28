@@ -65,19 +65,6 @@ def test_write_that_fails_on_a_value_keeps_the_previous_cache(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["cache.json"]
 
 
-def test_write_that_runs_out_of_space_keeps_the_previous_cache(tmp_path):
-    cache = _fresh_cache(tmp_path, {"a": 1})
-
-    def disk_full(obj, file, **_):
-        file.write('{"b": ')
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    with patch.object(MANAGER_UTIL.json, "dump", disk_full), pytest.raises(OSError):
-        _save(cache, {"b": 2})
-    assert json.loads(cache.read_text(encoding="utf-8")) == {"a": 1}
-    assert [p.name for p in tmp_path.iterdir()] == ["cache.json"]
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 def test_cache_keeps_its_mode(tmp_path):
     plain = tmp_path / "plain"

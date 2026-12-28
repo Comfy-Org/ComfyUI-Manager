@@ -408,7 +408,7 @@
       "size": "2.80GB"
     },
     {
-      "name": "stabilityai/Stable Cascade: stage_b_lite.safetensors (UNET)",
+      "name": "stabilityai/Stable Cascade: stage_b_lite_bf16.safetensors (UNET)",
       "type": "diffusion_model",
       "base": "Stable Cascade",
       "save_path": "diffusion_models/Stable-Cascade",
@@ -452,7 +452,7 @@
       "size": "4.12GB"
     },
     {
-      "name": "stabilityai/Stable Cascade: stage_c_lite.safetensors (UNET)",
+      "name": "stabilityai/Stable Cascade: stage_c_lite_bf16.safetensors (UNET)",
       "type": "diffusion_model",
       "base": "Stable Cascade",
       "save_path": "diffusion_models/Stable-Cascade",
@@ -3016,7 +3016,7 @@
       "size": "1.8GB"
     },
     {
-      "name": "1k3d68.onnx",
+      "name": "antelopev2/1k3d68.onnx",
       "type": "insightface",
       "base": "inswapper",
       "save_path": "insightface/models/antelopev2",
@@ -3027,7 +3027,7 @@
       "size": "143.6MB"
     },
     {
-      "name": "2d106det.onnx",
+      "name": "antelopev2/2d106det.onnx",
       "type": "insightface",
       "base": "inswapper",
       "save_path": "insightface/models/antelopev2",
@@ -3038,7 +3038,7 @@
       "size": "5.03MB"
     },
     {
-      "name": "genderage.onnx",
+      "name": "antelopev2/genderage.onnx",
       "type": "insightface",
       "base": "inswapper",
       "save_path": "insightface/models/antelopev2",
@@ -3126,7 +3126,7 @@
       "size": "53.1KB"
     },
     {
-      "name": "1k3d68.onnx",
+      "name": "buffalo_l/1k3d68.onnx",
       "type": "insightface",
       "base": "inswapper",
       "save_path": "insightface/models/buffalo_l",
@@ -3137,7 +3137,7 @@
       "size": "143.6MB"
     },
     {
-      "name": "2d106det.onnx",
+      "name": "buffalo_l/2d106det.onnx",
       "type": "insightface",
       "base": "inswapper",
       "save_path": "insightface/models/buffalo_l",
@@ -3159,7 +3159,7 @@
       "size": "16.9MB"
     },
     {
-      "name": "genderage.onnx",
+      "name": "buffalo_l/genderage.onnx",
       "type": "insightface",
       "base": "inswapper",
       "save_path": "insightface/models/buffalo_l",
@@ -3357,7 +3357,7 @@
       "size": "4.48GB"
     },
     {
-      "name": "Zero123 3D object Model",
+      "name": "Zero123 3D object Model (xl)",
       "type": "zero123",
       "base": "zero123",
       "save_path": "checkpoints/zero123",
@@ -3368,18 +3368,7 @@
       "size": "15.5GB"
     },
     {
-      "name": "Zero123 3D object Model",
-      "type": "zero123",
-      "base": "zero123",
-      "save_path": "checkpoints/zero123",
-      "description": "Stable Zero123 is a model for view-conditioned image generation based on [a/Zero123](https://github.com/cvlab-columbia/zero123).",
-      "reference": "https://huggingface.co/stabilityai/stable-zero123",
-      "filename": "stable_zero123.ckpt",
-      "url": "https://huggingface.co/stabilityai/stable-zero123/resolve/main/stable_zero123.ckpt",
-      "size": "8.58GB"
-    },
-    {
-      "name": "Zero123 3D object Model",
+      "name": "Zero123 3D object Model (105000 steps)",
       "type": "zero123",
       "base": "zero123",
       "save_path": "checkpoints/zero123",
@@ -3390,7 +3379,7 @@
       "size": "15.5GB"
     },
     {
-      "name": "Zero123 3D object Model",
+      "name": "Zero123 3D object Model (165000 steps)",
       "type": "zero123",
       "base": "zero123",
       "save_path": "checkpoints/zero123",
@@ -3982,7 +3971,7 @@
       "size": "49.6MB"
     },
     {
-      "name": "kijai/DepthAnythingV2 (vitb/fp32)",
+      "name": "kijai/DepthAnythingV2 (vits/fp32)",
       "type": "depthanything",
       "base": "depthanything",
       "save_path": "depthanything",
@@ -4503,7 +4492,7 @@
       "size": "931MB"
     },
     {
-      "name": "ViT-L-14-TEXT-detail-improved-hiT-GmP-HF.safetensors [Long CLIP L]",
+      "name": "ViT-L-14-TEXT-detail-improved-hiT-GmP-TE-only-HF.safetensors [Long CLIP L]",
       "type": "clip",
       "base": "clip",
       "save_path": "text_encoders/long_clip",
@@ -4693,17 +4682,6 @@
       "filename": "MoGe_ViT_L_fp16.safetensors",
       "url": "https://huggingface.co/Kijai/MoGe_safetensors/resolve/main/MoGe_ViT_L_fp16.safetensors",
       "size": "628MB"
-    },
-    {
-      "name": "kijai/MoGe_ViT_L_fp16.safetensors",
-      "type": "MoGe",
-      "base": "MoGe",
-      "save_path": "MoGe",
-      "description": "Safetensors versions of [a/https://github.com/microsoft/MoGe](https://github.com/microsoft/MoGe)",
-      "reference": "https://huggingface.co/Kijai/MoGe_safetensors",
-      "filename": "MoGe_ViT_L_fp16.safetensors",
-      "url": "https://huggingface.co/Kijai/MoGe_safetensors/resolve/main/MoGe_ViT_L_fp16.safetensors",
-      "size": "1.26GB"
     },
     
     {

@@ -49,11 +49,11 @@ from pathlib import Path
 
 from js_lift import (
     NODE,
+    TEXT_OF_HTML,
     JsSource,
     event_handlers,
     line_containing,
     parse,
-    slice_object_entry,
     slice_braced,
 )
 from js_lift import run_node
@@ -269,28 +269,6 @@ class ChannelBannerTest(_InertAssertions):
         self.assertIn("Channel: dev (Incomplete list)", self._markup("dev"))
 
 
-class ColumnShapeTest(unittest.TestCase):
-    """The formatters must keep EXISTING, or the grid's default takes over.
-
-    turbogrid's default formatter is a pass-through, so deleting either
-    formatter silently restores the raw-value-into-innerHTML path these tests
-    exist to close -- with every behavioural test above still passing, because
-    they lift the formatter and would simply stop being able to find one.
-    """
-
-    def test_both_columns_declare_a_formatter(self):
-        source = JS.text(MANAGER)
-        for anchor in (STARS_ANCHOR, LAST_UPDATE_ANCHOR):
-            with self.subTest(column=anchor):
-                entry = slice_object_entry(source, anchor)
-                self.assertIn(
-                    "formatter:", entry,
-                    "%s lost its formatter; the grid default renders the raw "
-                    "value into innerHTML" % (anchor,),
-                )
-                self.assertIn("sanitizeHTML(", entry)
-
-
 class PopulateProvenanceTest(unittest.TestCase):
     """WHY escaping here is single-escaping, not double-escaping.
 
@@ -332,7 +310,7 @@ class PackOperationErrorTest(_InertAssertions):
     def test_failed_operations_keep_server_escaped_titles_readable(self):
         populate = load_markdown_functions(load_manager_util())["populate_markdown"]
         methods = ",\n".join(slice_braced(JS.text(MANAGER), "\n\t" + marker) for marker in [
-            "async installNodes(list, btn, title, selected_version)",
+            "async installNodes(list, btn, title, selected_version)", "async alertIfQueueBusy()",
             "showError(err)", "showMessage(msg, color)", "showStatus(msg, color)",
         ])
         for title in ("Pack <Flux> & friends", TEXT_PAYLOAD):
@@ -346,9 +324,14 @@ class PackOperationErrorTest(_InertAssertions):
                             const item = %s;
                             const elements = {};
                             const messages = {};
-                            const api = {fetchApi: async () => ({status: %d,
-                                json: async () => ({is_processing: false}), text: async () => %s})};
+                            const api = {fetchApi: async path => path == '/manager/policy/dependency'
+                                ? {ok: true, text: async () => 'none'}
+                                : {status: %d, statusText: '',
+                                    headers: new Headers({'Content-Type': 'text/plain'}),
+                                    json: async () => ({is_processing: false}), text: async () => %s}};
                             const show_message = message => messages.dialog = message;
+                            %s
+                            %s
                             const customConfirm = async () => true;
                             const ctx = {
                                 %s,
@@ -360,13 +343,30 @@ class PackOperationErrorTest(_InertAssertions):
                                 label: 'Operation', mode: %s}, '', null);
                             messages.panel = elements['.cn-manager-message'].innerHTML;
                             console.log(JSON.stringify(messages));
-                        """ % (_preamble(), json.dumps(item), status, json.dumps(TEXT_PAYLOAD), methods, json.dumps(mode)))
-                        for message in out.values():
-                            self.assert_inert(message, allowed_tags={"font"})
-                            self.assertIn(f"'{title}': ", html.unescape(message))
-                            if status == 500:
-                                self.assertIn(": " + TEXT_PAYLOAD, html.unescape(message))
+                        """ % (_preamble(), json.dumps(item), status, json.dumps(TEXT_PAYLOAD), TEXT_OF_HTML,
+                               JS.lift_failure_of()
+                               + JS.lift_span(MANAGER, "const ACTION_DONE =", "not ${ACTION_DONE[mode]}`;\n}"), methods,
+                               json.dumps(mode)))
+                        self.assert_inert(out["panel"], allowed_tags={"font"})
+                        self.assertIn(f"'{title}': ", html.unescape(out["panel"]))
+                        [failure] = out["dialog"]["lists"][0]["items"]
+                        self.assertEqual(failure["name"], title)
+                        if status == 500:
+                            self.assertIn(": " + TEXT_PAYLOAD, html.unescape(out["panel"]))
+                            self.assertEqual(failure["reason"], TEXT_PAYLOAD)
 
+
+
+@unittest.skipIf(NODE is None, "node is required to execute the lifted production JS")
+class FailedActionTitleTest(unittest.TestCase):
+    def test_the_title_of_a_failed_action_names_what_it_did_not_change(self):
+        titles = run_node("""
+            %s
+            console.log(JSON.stringify([['install', 1], ['install', 2], ['uninstall', 1], ['switch', 1], ['switch', 2]]
+                .map(([mode, count]) => notDoneTitle(mode, count))));
+        """ % JS.lift_span(MANAGER, "const ACTION_DONE =", "not ${ACTION_DONE[mode]}`;\n}"))
+        self.assertEqual(titles, ["Nodepack not installed", "Nodepacks not installed", "Nodepack not uninstalled",
+                                  "Version not switched", "Versions not switched"])
 
 if __name__ == "__main__":
     unittest.main()

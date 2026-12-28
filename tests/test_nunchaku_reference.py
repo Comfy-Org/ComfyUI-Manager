@@ -1,11 +1,10 @@
-"""The Nunchaku pack must point at its live repo, not a renamed org (#2970).
+"""The shipped Nunchaku records use a single canonical repository (#2970).
 
-The pack moved from nunchaku-tech to nunchaku-ai and then to nunchux-ai.
-The database still referenced the nunchaku-tech URL, so the Manager showed
-the pack under a dead org and could not pick up new releases (stuck at
-1.0.1 while 1.2.1 is current). The live repo is nunchux-ai/ComfyUI-nunchaku,
-verified against the GitHub API, which redirects the old URL there.
+The GitHub repository moved from nunchaku-tech to nunchaku-ai to nunchux-ai.
+Former URLs remain valid lookup aliases; the Comfy Registry version is independent
+of the repository URL.
 """
+
 import json
 import unittest
 from pathlib import Path
@@ -13,6 +12,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 OLD_URL = "https://github.com/nunchaku-tech/ComfyUI-nunchaku"
+INTERMEDIATE_URL = "https://github.com/nunchaku-ai/ComfyUI-nunchaku"
 NEW_URL = "https://github.com/nunchux-ai/ComfyUI-nunchaku"
 
 # Every shipped database file that names the pack by URL.
@@ -28,9 +28,8 @@ class TestNunchakuReference(unittest.TestCase):
         files = ["custom-node-list.json"] + FILES_WITH_URL_KEY
         for name in files:
             text = (REPO_ROOT / name).read_text(encoding="utf-8")
-            self.assertNotIn(
-                "nunchaku-tech", text, f"{name} still references the renamed org nunchaku-tech"
-            )
+            for url in (OLD_URL, INTERMEDIATE_URL):
+                self.assertNotIn(url, text, f"{name} still references the former repository {url}")
 
     def test_nunchaku_points_at_live_repo(self):
         with open(REPO_ROOT / "custom-node-list.json", encoding="utf-8") as f:

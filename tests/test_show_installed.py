@@ -13,7 +13,7 @@ def show(name, kind):
         node.decorator_list = []
     out = io.StringIO()
     scope = {'typer': typer, 'Annotated': Annotated, 'asyncio': asyncio, 'os': os,
-             'print': Console(file=out, width=1000, color_system=None).print, 'cmd_ctx': Mock(), 'unified_manager': manager}
+             'print': Console(file=out, width=1000, color_system=None).print, 'cmd_ctx': Mock(), 'core': core, 'unified_manager': manager}
     exec(compile(ast.Module(body=found, type_ignores=[]), 'cm-cli.py', 'exec'), scope)
     scope[name](kind, None, None, None)
     return [' '.join(line.split()) for line in out.getvalue().splitlines()]

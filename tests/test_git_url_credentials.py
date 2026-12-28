@@ -247,3 +247,30 @@ def test_settings_for_git_that_the_environment_has_are_kept(install_as_on, priva
     left = install_as_on(f'http://user:{SECRET}@{host}/zz-private.git', GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='clone.defaultRemoteName', GIT_CONFIG_VALUE_0='upstream')
 
     assert (left['installed'], left['remote']) == (True, ['upstream', f'http://{host}/zz-private.git'])
+
+
+def test_reason_of_a_git_error_is_the_line_where_git_says_why_without_the_credentials_of_an_address():
+    assert _run_child('''
+import git
+error = git.GitCommandError(['git', 'pull'], 1, stderr="From https://host.invalid/x\\nerror: cannot pull from 'https://user:t0ken@host.invalid/x.git/'\\nfatal: no more\\n")
+print(json.dumps(manager_core.failure_reason(error)))
+''') == "error: cannot pull from 'https://host.invalid/x.git/'"
+
+
+@pytest.mark.parametrize('said, reason', [
+    ("unable to access 'https://user:pa'ss@host.invalid/x.git/': error 403", "unable to access 'https://host.invalid/x.git/': error 403"),
+    ('unable to access "https://user:pa"ss@host.invalid/x.git/": error 403', 'unable to access "https://host.invalid/x.git/": error 403'),
+    ("unable to access 'https://user:p@ss@host.invalid/x.git/'", "unable to access 'https://host.invalid/x.git/'"),
+    ("unable to access 'https://user:pa:ss@host.invalid:8443/x.git/'", "unable to access 'https://host.invalid:8443/x.git/'"),
+    ("unable to access 'https://user:p#s?s@host.invalid/x.git/'", "unable to access 'https://host.invalid/x.git/'"),
+    ("repository 'HTTP://t0ken@host.invalid' not found", "repository 'HTTP://host.invalid' not found"),
+    ("https://user:a'b@one.invalid/x and https://user:c\"d@two.invalid/y", "https://one.invalid/x and https://two.invalid/y"),
+    ("unable to access 'https://host.invalid:8443/x.git/'", "unable to access 'https://host.invalid:8443/x.git/'"),
+    ("https://host.invalid/x.git/ asks someone@example.invalid", "https://host.invalid/x.git/ asks someone@example.invalid"),
+], ids=['quote', 'double-quote', 'at', 'colon', 'hash-and-question-mark', 'in-quotes-without-a-path', 'two-addresses', 'port-without-a-user', 'at-outside-an-address'])
+def test_reason_is_the_message_of_git_without_the_user_and_the_password_of_an_address_whatever_characters_they_have(said, reason):
+    assert _run_child(f'''
+import git
+error = git.GitCommandError(['git', 'clone'], 128, stderr={'fatal: ' + said!r})
+print(json.dumps(manager_core.failure_reason(error)))
+''') == 'fatal: ' + reason

@@ -3,7 +3,6 @@ import ast
 import pytest
 
 from manager_test_utils import GLOB_DIR
-from test_grid_highlight_escaping import browser  # noqa: F401 -- fixture
 from test_share_dialog_matrix_password import EXTENSION, page  # noqa: F401 -- fixture
 
 
@@ -33,7 +32,8 @@ def test_the_dialog_opens_with_the_stored_token(page, stored, shown):  # noqa: F
     open_dialog(page, stored)
 
     assert page.evaluate("dialog.apiTokenInput.value") == shown
-    assert page.evaluate("window.requested") == []
+    # the scripts read the start of ComfyUI when they are loaded; the dialog itself requests nothing
+    assert [request["path"] for request in page.evaluate("window.requested") if request["path"] != "/manager/boot_id"] == []
     assert page.errors == []
 
 

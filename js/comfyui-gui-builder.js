@@ -1,5 +1,5 @@
 import { $el } from "../../scripts/ui.js";
-import { loadCss } from "./common.js";
+import { loadCss } from "./css-loader.js";
 
 loadCss("./comfyui-gui-builder.css");
 
@@ -59,13 +59,8 @@ export function buildGuiFrame(dialogId, title, iconClass, content, owner) {
 						id: "frame-title-container",
 					},
 					[
-						$el("h2.px-4", [
-							$el(iconClass, {
-								style: {
-									"font-size": "1.25rem",
-									"margin-right": ".5rem"
-								}
-							}),
+						$el("h2.px-4", { id: `${dialogId}-title` }, [
+							$el(`${iconClass}.cm-ui-icon`, { ariaHidden: "true" }),
 							$el("span", { textContent: title })
 						])
 					]
@@ -76,7 +71,7 @@ export function buildGuiFrame(dialogId, title, iconClass, content, owner) {
 	);
 
 	const contentFrame = $el("div.cm-ui-content.min-h-0", {}, normalizeContent(content));
-	$el("div.cm-ui-dialog.global-dialog.flex.flex-col", {
+	const dialog = $el("div.cm-ui-dialog.global-dialog.flex.flex-col", {
 			id: dialogId,
 			parent: dialog_mask,
 			style: {
@@ -90,6 +85,7 @@ export function buildGuiFrame(dialogId, title, iconClass, content, owner) {
 		},
 		[ dialog_header, contentFrame ]
 	);
+	dialog.setAttribute("aria-labelledby", `${dialogId}-title`);
 	return dialog_mask;
 }
 

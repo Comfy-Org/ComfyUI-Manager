@@ -8,6 +8,7 @@ import nodes
 import os
 import sys
 import threading
+import uuid
 import re
 import shutil
 import git
@@ -39,7 +40,7 @@ SECURITY_MESSAGE_GENERAL = "ERROR: This installation is not allowed in this secu
 SECURITY_MESSAGE_NORMAL_MINUS_MODEL = "ERROR: Downloading models not in '.safetensors' format is only allowed for models registered in the 'default' channel at this security level. To download this model, set security_level to 'weak' - or to 'normal-' if ComfyUI is listening on a loopback address (--listen 127.0.0.1 or ::1). Both security_level and the listen address are read once at ComfyUI startup, so changing either needs a restart, done with the server down: stop ComfyUI, edit config.ini, then start it again."
 SECURITY_MESSAGE_FLAG_GIT_URL = "ERROR: This action requires BOTH: (1) 'allow_git_url_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1) - currently listening on {listen}. BOTH values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: STOP ComfyUI, change the setting, then start it again. Both are independent of security_level. Reference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
 SECURITY_MESSAGE_FLAG_PIP = "ERROR: This action requires BOTH: (1) 'allow_pip_install = true' in config.ini ([default] section), AND (2) ComfyUI launched with a loopback --listen (127.0.0.1 or ::1) - currently listening on {listen}. BOTH values are read once at ComfyUI startup, so changing either one needs a restart, done with the server down: STOP ComfyUI, change the setting, then start it again. Both are independent of security_level. Reference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
-SECURITY_MESSAGE_BLOCKED_RISK = "ERROR: This node pack is classified as blocked-risk and cannot be installed at any security_level. This is not a configuration problem - contact the administrator if you believe the classification is wrong.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
+SECURITY_MESSAGE_BLOCKED_RISK = "ERROR: This nodepack is classified as blocked-risk and cannot be installed at any security_level. This is not a configuration problem - contact the administrator if you believe the classification is wrong.\nReference: https://github.com/ltdrdata/ComfyUI-Manager#security-policy"
 
 routes = PromptServer.instance.routes
 
@@ -241,6 +242,7 @@ else:
 
 ALLOWED_COMPONENT_POLICIES = ('workflow', 'higher', 'mine')
 ALLOWED_UPDATE_POLICIES = ('stable-comfyui', 'nightly-comfyui')
+ALLOWED_DEPENDENCY_POLICIES = ('none', 'ask')
 ALLOWED_DB_MODES = ('cache', 'local', 'remote')
 
 
@@ -253,6 +255,11 @@ def set_update_policy(mode):
     if mode not in ALLOWED_UPDATE_POLICIES:
         raise ValueError(f"Invalid update_policy {mode!r}; must be one of {ALLOWED_UPDATE_POLICIES}")
     core.get_config()['update_policy'] = mode
+
+def set_dependency_policy(mode):
+    if mode not in ALLOWED_DEPENDENCY_POLICIES:
+        raise ValueError(f"Invalid dependency_policy {mode!r}; must be one of {ALLOWED_DEPENDENCY_POLICIES}")
+    core.get_config()['dependency_policy'] = mode
 
 def set_db_mode(mode):
     if mode not in ALLOWED_DB_MODES:
@@ -393,7 +400,7 @@ def get_model_dir(data, show_log=False):
                 base_model = resolve_custom_node(data['save_path'])
                 if base_model is None:
                     if show_log:
-                        logging.info(f"[ComfyUI-Manager] The target custom node for model download is not installed: {data['save_path']}")
+                        logging.info(f"[ComfyUI-Manager] The target nodepack for model download is not installed: {data['save_path']}")
                     return None
             else:
                 base_model = os.path.join(models_base, data['save_path'])
@@ -501,7 +508,7 @@ async def task_worker():
             if res.ver == 'unknown':
                 url = core.unified_manager.unknown_active_nodes.get(node_name, (None,))[0]
                 try:
-                    title = os.path.basename(url)
+                    title = core.unknown_node_id(url)
                 except Exception:
                     title = node_name
             else:
@@ -539,11 +546,8 @@ async def task_worker():
                 res, latest_tag = core.update_to_stable_comfyui(repo_path)
             else:
                 res = core.update_path(repo_path)
-                
-            if res == "fail":
-                logging.error("ComfyUI update failed")
-                return "fail"
-            elif res == "updated":
+
+            if res == "updated":
                 if is_stable:
                     logging.info("ComfyUI is updated to latest stable version.")
                     return "success-stable-"+latest_tag
@@ -554,10 +558,9 @@ async def task_worker():
                 logging.info("ComfyUI is up-to-date.")
                 return "skip"
 
-        except Exception:
+        except Exception as e:
             traceback.print_exc()
-
-        return "An error occurred while updating 'comfyui'."
+            return core.failure_reason(e)
 
     async def do_fix(item) -> str:
         ui_id, node_name, node_ver = item
@@ -612,8 +615,6 @@ async def task_worker():
         model_path = get_model_path(json_data)
         model_url = json_data['url']
 
-        res = False
-
         try:
             if model_path is not None:
                 logging.info(f"Install model '{json_data['name']}' from '{model_url}' into '{model_path}'")
@@ -632,27 +633,21 @@ async def task_worker():
                         model_url.startswith('https://github.com') or model_url.startswith('https://huggingface.co') or model_url.startswith('https://heibox.uni-heidelberg.de')):
                     model_dir = get_model_dir(json_data, True)
                     download_url(model_url, model_dir, filename=json_data['filename'])
-                    if model_path.endswith('.zip'):
-                        res = core.unzip(model_path)
-                    else:
-                        res = True
-
-                    if res:
-                        return 'success'
                 else:
-                    res = download_url_with_agent(model_url, model_path)
-                    if res and model_path.endswith('.zip'):
-                        res = core.unzip(model_path)
+                    download_url_with_agent(model_url, model_path)
+
+                if model_path.endswith('.zip'):
+                    core.unzip(model_path)
+
+                return 'success'
             else:
                 logging.error(f"[ComfyUI-Manager] Model installation error: invalid model type - {json_data['type']}")
-
-            if res:
-                return 'success'
+                return f"Invalid model type: {json_data['type']}"
 
         except Exception as e:
-            logging.error(f"[ComfyUI-Manager] ERROR: {e}")
-
-        return f"Model installation error: {model_url}"
+            traceback.print_exc()
+            logging.error(f"[ComfyUI-Manager] Model installation error: {model_url}")
+            return core.failure_reason(e, urls=(model_url, manager_downloader.HF_ENDPOINT))
 
     def installed_folders():
         try:
@@ -689,8 +684,8 @@ async def task_worker():
         if kind not in ('install-model', 'update-comfyui'):
             update_check_done.wait()
 
-        failure_shows_in_installed = kind in ('install', 'disable')
-        installed = installed_folders() if failure_shows_in_installed else None
+        change_shows_in_installed = kind in ('install', 'disable', 'update')
+        installed = installed_folders() if change_shows_in_installed else None
 
         try:
             if kind in ('install', 'reinstall'):
@@ -751,7 +746,7 @@ async def task_worker():
 @routes.get("/customnode/getmappings")
 async def fetch_customnode_mappings(request):
     """
-    provide unified (node -> node pack) mapping list
+    provide unified (node -> nodepack) mapping list
     """
     mode = request.rel_url.query.get("mode", "cache")
 
@@ -1263,7 +1258,10 @@ def get_safe_snapshot_path(target):
     """
     if '/' in target or '\\' in target or '..' in target or '\x00' in target:
         return None
-    return os.path.join(core.manager_snapshot_path, f"{target}.json")
+    path = os.path.join(core.manager_snapshot_path, f"{target}.json")
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(core.manager_snapshot_path):
+        return None
+    return path
 
 
 @routes.post("/snapshot/remove")
@@ -1289,8 +1287,11 @@ async def remove_snapshot(request):
             os.remove(path)
 
         return web.Response(status=200)
-    except:
-        return web.Response(status=400)
+    except (KeyError, TypeError, ValueError):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with a 'target' field")
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to remove the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 @routes.post("/snapshot/restore")
@@ -1323,9 +1324,12 @@ async def restore_snapshot(request):
             return web.Response(status=200)
 
         logging.error(f"Snapshot file not found: `{path}`")
-        return web.Response(status=400)
-    except:
-        return web.Response(status=400)
+        return web.Response(status=400, text="Snapshot file not found")
+    except (KeyError, TypeError, ValueError):
+        return web.Response(status=400, text="Invalid request body: expected JSON object with a 'target' field")
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to restore the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 @routes.get("/snapshot/get_current")
@@ -1344,8 +1348,9 @@ async def save_snapshot(request):
     try:
         await core.save_snapshot_with_postfix('snapshot')
         return web.Response(status=200)
-    except:
-        return web.Response(status=400)
+    except OSError as e:
+        logging.error(f"[ComfyUI-Manager] Failed to save the snapshot: {e}")
+        return web.Response(status=400, text=e.strerror)
 
 
 def unzip_install(files):
@@ -1541,20 +1546,14 @@ async def _queue_node_install(request, operation):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return security_403_response()
 
     json_data = await request.json()
 
-    # CNR version status is checked by the worker before installation.
-    risky_level = None
     cnr_id = json_data.get('id')
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
 
-    git_url = None
-    nightly_url = None
-
-    selected_version = json_data.get('selected_version')
-    if json_data['version'] != 'unknown' and selected_version != 'unknown':
+    if json_data['version'] != 'unknown' and json_data.get('selected_version') != 'unknown':
         if skip_post_install:
             if cnr_id in core.unified_manager.nightly_inactive_nodes or cnr_id in core.unified_manager.cnr_inactive_nodes:
                 res = core.unified_manager.unified_enable(cnr_id)
@@ -1584,7 +1583,28 @@ async def _queue_node_install(request, operation):
                      'restart_required': True,
                      'total_count': 1, 'done_count': 1})
                 return web.Response(status=200)
-        elif selected_version is None:
+
+    node_spec_str, nightly_url, refusal = await _install_target(json_data, skip_post_install)
+    if refusal is not None:
+        return refusal
+
+    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
+    task_queue.put((operation, install_item))
+
+    return web.Response(status=200)
+
+
+async def _install_target(json_data, skip_post_install):
+    # CNR version status is checked by the worker before installation.
+    risky_level = None
+    cnr_id = json_data.get('id')
+
+    git_url = None
+    nightly_url = None
+
+    selected_version = json_data.get('selected_version')
+    if json_data['version'] != 'unknown' and selected_version != 'unknown':
+        if selected_version is None and not skip_post_install:
             selected_version = 'latest'
 
         if selected_version != 'nightly':
@@ -1597,16 +1617,16 @@ async def _queue_node_install(request, operation):
                 git_url = [nightly_url]
             except core.InvalidChannel as e:
                 logging.warning(f"[ComfyUI-Manager] {e.reason}")
-                return web.Response(status=404, text=e.reason)
+                return None, None, web.Response(status=404, text=e.reason)
             except LookupError:
-                logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: {cnr_id}")
-                return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: {cnr_id}")
+                logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
+                return None, None, web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
-        return web.Response(status=400, text="Invalid installation request")
+        return None, None, web.Response(status=400, text="Invalid installation request")
     else:
         # unknown
-        unknown_name = os.path.basename(json_data['files'][0])
+        unknown_name = core.unknown_node_id(json_data['files'][0])
         node_spec_str = f"{unknown_name}@unknown"
         git_url = json_data.get('files')
 
@@ -1615,7 +1635,7 @@ async def _queue_node_install(request, operation):
         if git_url is not None:
             risky_level = await get_risky_level(git_url, json_data.get('pip', []))
         else:
-            return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
+            return None, None, web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: ${git_url}")
 
     if risky_level == 'high':
         # unknown-URL arm: governed by the dedicated flag predicate
@@ -1624,17 +1644,50 @@ async def _queue_node_install(request, operation):
         # no network-position term.
         if not is_dedicated_install_allowed(core.get_config()['allow_git_url_install'], args.listen):
             logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(listen=args.listen))
-            return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+            return None, None, web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
     elif not is_allowed_security_level(risky_level):
         # 'block' arm stays an unconditional deny (is_allowed_security_level
         # returns False for 'block'); 'middle'/'low' arms unchanged.
         logging.error(SECURITY_MESSAGE_BLOCKED_RISK)
-        return web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
+        return None, None, web.Response(status=404, text="A security error has occurred. Please check the terminal logs")
 
-    install_item = json_data.get('ui_id'), node_spec_str, json_data['channel'], json_data['mode'], skip_post_install, nightly_url
-    task_queue.put((operation, install_item))
+    return node_spec_str, nightly_url, None
 
-    return web.Response(status=200)
+
+@routes.post("/customnode/dependency_changes")
+async def dependency_changes(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    if not is_allowed_security_level('middle'):
+        logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
+        return security_403_response()
+
+    json_data = await request.json()
+
+    skip_post_install = json_data.get('skip_post_install')
+    node_spec_str, nightly_url, refusal = await _install_target(json_data, skip_post_install)
+    if refusal is not None:
+        return refusal
+
+    if skip_post_install:
+        # such an install runs no pip command
+        return web.json_response({'changes': [], 'not_checked': []})
+
+    node_spec = core.unified_manager.resolve_node_spec(node_spec_str)
+    if node_spec is None:
+        return web.Response(status=422, text=f"Cannot resolve install target: '{node_spec_str}'")
+
+    node_name, version_spec, _ = node_spec
+    try:
+        res = await core.unified_manager.dependency_changes(node_name, version_spec, json_data['channel'], json_data['mode'], repo_url=nightly_url)
+    except manager_util.FlaggedInstallNotAllowed as e:
+        return web.Response(status=400, text=str(e))
+    if not res.result:
+        return web.Response(status=422, text=res.msg)
+
+    return web.json_response({'changes': res.items, 'not_checked': res.not_checked})
 
 
 task_worker_thread:threading.Thread = None
@@ -1668,7 +1721,7 @@ async def fix_custom_node(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_GENERAL)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return security_403_response()
 
     json_data = await request.json()
 
@@ -1678,7 +1731,7 @@ async def fix_custom_node(request):
         node_name = node_id
     else:
         # unknown
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, json_data['version']
     task_queue.put(("fix", update_item))
@@ -1709,13 +1762,13 @@ async def install_custom_node_git_url(request):
 
     if res.action == 'skip':
         logging.info(f"\nAlready installed: '{res.target}'")
-        return web.Response(status=200)
+        return web.json_response({'changed': False})
     elif res.result:
         logging.info("\nAfter restarting ComfyUI, please refresh the browser.")
         return web.Response(status=200)
 
     logging.error(res.msg)
-    return web.Response(status=400)
+    return web.Response(status=400, text=res.reason)
 
 
 @routes.post("/customnode/install/pip")
@@ -1748,7 +1801,7 @@ async def uninstall_custom_node(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return security_403_response()
 
     json_data = await request.json()
 
@@ -1759,7 +1812,7 @@ async def uninstall_custom_node(request):
     else:
         # unknown
         is_unknown = True
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     uninstall_item = json_data.get('ui_id'), node_name, is_unknown
     task_queue.put(("uninstall", uninstall_item))
@@ -1775,7 +1828,7 @@ async def update_custom_node(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return security_403_response()
 
     json_data = await request.json()
 
@@ -1784,7 +1837,7 @@ async def update_custom_node(request):
         node_name = node_id
     else:
         # unknown
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, json_data['version']
     task_queue.put(("update", update_item))
@@ -1805,7 +1858,12 @@ async def update_comfyui(request):
 @routes.get("/comfyui_manager/comfyui_versions")
 async def comfyui_versions(request):
     try:
-        res, current, latest = core.get_comfyui_versions()
+        repo = git.Repo(core.comfy_path)
+        try:
+            repo.remote(core.get_remote_name(repo)).fetch()
+        except (ValueError, git.GitCommandError) as e:
+            logging.error(f"[ComfyUI-Manager] Failed to fetch ComfyUI: {core.failure_reason(e)}")
+        res, current, latest = core.get_comfyui_versions(repo)
         return web.json_response({'versions': res, 'current': current}, status=200, content_type='application/json')
     except Exception as e:
         logging.error(f"ComfyUI update fail: {e}")
@@ -1850,7 +1908,7 @@ async def disable_node(request):
     else:
         # unknown
         is_unknown = True
-        node_name = os.path.basename(json_data['files'][0])
+        node_name = core.unknown_node_id(json_data['files'][0])
 
     update_item = json_data.get('ui_id'), node_name, is_unknown
     task_queue.put(("disable", update_item))
@@ -1884,7 +1942,7 @@ async def install_model(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE_OR_BELOW)
-        return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+        return security_403_response()
 
     # validate request
     if not await check_whitelist_for_model(json_data):
@@ -1902,7 +1960,7 @@ async def install_model(request):
 
         if not is_belongs_to_whitelist:
             logging.error(SECURITY_MESSAGE_NORMAL_MINUS_MODEL)
-            return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
+            return security_403_response()
 
     install_item = json_data.get('ui_id'), json_data
     task_queue.put(("install-model", install_item))
@@ -1990,6 +2048,28 @@ async def set_update_policy_handler(request):
     json_data = await request.json()
     try:
         set_update_policy(json_data['value'])
+    except (KeyError, TypeError):
+        return web.Response(status=400, text='Invalid request')
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
+    core.write_config()
+    return web.Response(status=200)
+
+
+@routes.get("/manager/policy/dependency")
+async def get_dependency_policy(request):
+    return web.Response(text=core.get_config()['dependency_policy'], status=200)
+
+
+@routes.post("/manager/policy/dependency")
+async def set_dependency_policy_handler(request):
+    resp = _reject_non_json_content_type(request)
+    if resp is not None:
+        return resp
+
+    json_data = await request.json()
+    try:
+        set_dependency_policy(json_data['value'])
     except (KeyError, TypeError):
         return web.Response(status=400, text='Invalid request')
     except ValueError as e:
@@ -2113,6 +2193,14 @@ async def get_startup_alerts(request):
     return web.json_response(alerts)
 
 
+boot_id = uuid.uuid4().hex
+
+
+@routes.get("/manager/boot_id")
+async def get_boot_id(request):
+    return web.Response(text=boot_id, status=200)
+
+
 @routes.post("/manager/reboot")
 def restart(self):
     resp = _reject_non_json_content_type(self)
@@ -2208,21 +2296,25 @@ async def get_version(request):
 
 
 async def _confirm_try_install(sender, custom_node_url, msg):
-    json_obj = await core.get_data_by_mode('default', 'custom-node-list.json')
+    try:
+        json_obj = await core.get_data_by_mode('default', 'custom-node-list.json')
 
-    sender = manager_util.sanitize_tag(sender)
-    msg = manager_util.sanitize_tag(msg)
-    target = core.lookup_customnode_by_url(json_obj, custom_node_url)
+        sender = manager_util.sanitize_tag(sender)
+        msg = manager_util.sanitize_tag(msg)
+        target = core.lookup_customnode_by_url(json_obj, custom_node_url)
+    except Exception as e:
+        logging.error(f"[ComfyUI Manager API] Failed to try install '{custom_node_url}' - {type(e).__name__}: {e}")
+        return
 
     if target is not None:
         PromptServer.instance.send_sync("cm-api-try-install-customnode",
                                         {"sender": sender, "target": target, "msg": msg})
     else:
-        logging.error(f"[ComfyUI Manager API] Failed to try install - Unknown custom node url '{custom_node_url}'")
+        logging.error(f"[ComfyUI Manager API] Failed to try install - Unknown nodepack url '{custom_node_url}'")
 
 
 def confirm_try_install(sender, custom_node_url, msg):
-    asyncio.run(_confirm_try_install(sender, custom_node_url, msg))
+    asyncio.run_coroutine_threadsafe(_confirm_try_install(sender, custom_node_url, msg), PromptServer.instance.loop)
 
 
 cm_global.register_api('cm.try-install-custom-node', confirm_try_install)
@@ -2274,7 +2366,7 @@ async def default_cache_update():
     logging.info("[ComfyUI-Manager] All startup tasks have been completed.")
 
 
-COMFYUI_UPDATE_HANDLERS = {update_comfyui, queue_start, reset_queue, queue_count, get_version, get_notice, get_startup_alerts}
+COMFYUI_UPDATE_HANDLERS = {update_comfyui, queue_start, reset_queue, queue_count, get_version, get_notice, get_startup_alerts, get_boot_id}
 
 
 @web.middleware
@@ -2300,6 +2392,6 @@ cm_global.register_extension('ComfyUI-Manager',
                              {'version': core.version,
                                  'name': 'ComfyUI Manager',
                                  'nodes': {},
-                                 'description': 'This extension provides the ability to manage custom nodes in ComfyUI.', })
+                                 'description': 'This extension provides the ability to manage nodepacks in ComfyUI.', })
 
 

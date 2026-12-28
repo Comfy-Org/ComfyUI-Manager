@@ -8,9 +8,11 @@ import importlib.metadata
 import traceback
 import ipaddress
 import socket
+import stat
 
 import aiohttp
 import json
+import locale
 import math
 import threading
 import os
@@ -57,6 +59,10 @@ FLAGGED_NODEPACK_INSTALL_GUIDANCE = (
 )
 
 
+class FlaggedInstallNotAllowed(PermissionError):
+    pass
+
+
 def is_loopback_listener(listen_address: str) -> bool:
     """All addresses bound by --listen must resolve exclusively to loopback."""
     if not isinstance(listen_address, str) or not listen_address:
@@ -99,7 +105,7 @@ def get_pip_cmd(force_uv=False):
     Get the base pip command, with automatic fallback to uv if pip is unavailable.
 
     Args:
-        force_uv (bool): If True, use uv directly without trying pip
+        force_uv (bool): If True, try uv first and fall back to pip
 
     Returns:
         list: Base command for pip operations
@@ -131,6 +137,15 @@ def get_pip_cmd(force_uv=False):
     if shutil.which('uv'):
         logging.info("[ComfyUI-Manager] Using standalone `uv` for pip operations.")
         return ['uv', 'pip']
+
+    if force_uv:
+        pip_cmd = [sys.executable] + (['-s'] if embedded else []) + ['-m', 'pip']
+        try:
+            subprocess.check_output(pip_cmd + ['--version'], stderr=subprocess.DEVNULL, timeout=5)
+            logging.warning("[ComfyUI-Manager] `uv` not available. Falling back to `python -m pip`.")
+            return pip_cmd
+        except Exception:
+            pass
 
     # Nothing worked
     logging.error("[ComfyUI-Manager] Neither `python -m pip` nor `uv` are available. Cannot proceed with package operations.")
@@ -457,6 +472,23 @@ def sanitize_html_fragment(fragment):
         url_schemes=SAFE_URL_SCHEMES,
         set_tag_attribute_values={'a': {'target': '_blank'}},
     )
+
+
+def _clear_read_only(func, path, _):
+    if func not in (os.unlink, os.rmdir):
+        raise
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def force_rmtree(path):
+    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file."""
+    if platform.system() != "Windows":
+        shutil.rmtree(path)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_read_only)
+    else:
+        shutil.rmtree(path, onerror=_clear_read_only)
 
 
 def extract_package_as_zip(file_path, extract_path):
@@ -859,6 +891,28 @@ def pip_block_reason(spec, blacklist, downgrade_blacklist):
     return 'downgrade blacklisted' if blocked else None
 
 
+def is_requirement_installed(requirement, reinstall=False):
+    """Whether what is installed meets a requirement whose install was put off to the start of ComfyUI: the start does not run it.
+
+    A package that is installed is kept, unless the requirement asks for a newer version:
+    the start installs no older version. A direct reference is met by a distribution that
+    was installed from its URL, and by none when `reinstall` is set. A requirement with
+    extras, and a line that names no package (a path, an option), are left to pip.
+    """
+    name, extras, clauses = parse_pip_spec(requirement)
+    if extras:
+        return False
+
+    if clauses and clauses[0][0] == '@':
+        return not reinstall and installed_from(clauses[0][1], name) is not None
+
+    if name is None:
+        return False
+
+    installed = get_installed_packages().get(name)
+    return installed is not None and not requires_newer_version(clauses, installed)
+
+
 def installed_from(url, name=None):
     """The direct_url.json of the distribution that was installed from the URL of a direct reference, or None.
 
@@ -1027,22 +1081,32 @@ def pip_install_requirement(cmd):
 pip_map = None
 
 
-def get_installed_packages(renew=False):
+def renew_installed_packages():
+    """The pip packages that are installed now, as {name: version}: what get_installed_packages() returns from now on.
+
+    A listing that fails raises CalledProcessError.
+    """
     global pip_map
 
+    result = subprocess.check_output(make_pip_cmd(['list']), universal_newlines=True)
+
+    packages = {}
+    for line in result.split('\n'):
+        x = line.strip()
+        if x:
+            y = line.split()
+            if len(y) < 2 or y[0] == 'Package' or y[0].startswith('-'):
+                continue
+
+            packages[normalize_pip_name(y[0])] = y[1]
+    pip_map = packages
+    return packages
+
+
+def get_installed_packages(renew=False):
     if renew or pip_map is None:
         try:
-            result = subprocess.check_output(make_pip_cmd(['list']), universal_newlines=True)
-
-            pip_map = {}
-            for line in result.split('\n'):
-                x = line.strip()
-                if x:
-                    y = line.split()
-                    if y[0] == 'Package' or y[0].startswith('-'):
-                        continue
-
-                    pip_map[normalize_pip_name(y[0])] = y[1]
+            return renew_installed_packages()
         except subprocess.CalledProcessError:
             logging.error("[ComfyUI-Manager] Failed to retrieve the information of installed pip packages.")
             return {}
@@ -1055,44 +1119,168 @@ def clear_pip_cache():
     pip_map = None
 
 
+class NotChecked(Exception):
+    """A requirements line whose packages the installer does not tell. Its text is the reason."""
+
+
+def names_a_package_alone(install_args):
+    """Whether the arguments of a requirements line are one requirement that names a package, with its extras, versions and marker.
+
+    Such a line names nothing by a path or an address, and no index.
+    """
+    return len(install_args) == 1 and re.fullmatch(r'[A-Za-z0-9][^/\\@:]*', install_args[0]) is not None
+
+
+def has_uv_settings(folder):
+    """Whether uv reads settings from `folder` when it runs there: a `uv.toml`, or a `pyproject.toml` with a `[tool.uv]` table."""
+    if os.path.exists(os.path.join(folder, 'uv.toml')):
+        return True
+    import toml
+
+    try:
+        with open(os.path.join(folder, 'pyproject.toml'), encoding='utf-8') as pyproject:
+            tool = toml.load(pyproject).get('tool')
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        # what is not read here can be what uv reads
+        return True
+    return isinstance(tool, dict) and 'uv' in tool
+
+
+def names_a_file_of(install_args, folder):
+    """Whether an argument of a requirements line names a file in `folder`, or a folder in it, as an installer that runs in `folder` takes it.
+
+    A folder is named by a path, or by its name alone where it is the value of an option.
+    """
+    for position, arg in enumerate(install_args):
+        target = re.split(r'[\[;]', arg)[0].strip()
+        inside = os.path.normpath(target)
+        if os.path.isabs(inside) or inside.split(os.sep)[0] == os.pardir:
+            continue
+        path = os.path.join(folder, inside)
+        of_an_option = position > 0 and install_args[position - 1].startswith('-')
+        if os.path.isfile(path) or (os.path.isdir(path) and (of_an_option or re.search(r'^\.|[/\\]', target))):
+            return True
+    return False
+
+
+def dry_run_install(install_args, nodepack, installs_in):
+    """What the installer in use would install for the arguments together, as {name: version}. Nothing is installed.
+
+    `install_args` are those of a requirements line of the copy of a nodepack in the folder
+    `nodepack`, which an install puts into the folder `installs_in`.
+
+    The installer is asked to build no package, so that the answer is given before code
+    of a package runs. It reads what a package states of itself: a wheel, and with uv a source that a
+    line names by its address and that states what it needs. Where only a build tells the
+    packages, the line is not checked. uv has an option that keeps it from every build but
+    that of an editable, and is asked for every other line. pip has one for the packages of
+    its indexes alone, so pip is asked for a line that names a package and nothing else; it
+    still builds a dependency that a wheel of an index names by its address. A package of an
+    index is taken in the newest version that has a wheel, where an install would build a
+    newer one.
+
+    The installer gets nothing of the nodepack but the line. It runs in an empty folder of
+    its own, where an install runs in the folder of the nodepack: a line that names a file
+    or a folder of the nodepack is not checked, and neither is any line of a nodepack that
+    has settings for uv, which only the install would read. uv reads the settings of
+    `installs_in` and of the folders above it, as it does for the install. uv that no
+    Python of the environment runs looks for the environment from the folder that it runs
+    in, unless VIRTUAL_ENV names one: without it no line is checked, because the folder of
+    the check is neither that of the install nor that of the listing of the packages.
+
+    pip writes a report as JSON: a file is UTF-8 and has no colour codes, whatever the
+    stdout of pip is. uv has no report: it lists what it would install as
+    ` + name==version`, and a file or a URL as ` + name @ url`, whose version it does not
+    give: that version is None.
+
+    A line that is not checked raises NotChecked. For an installer that fails, the reason
+    is what it printed as its error, and for one that cannot be started with the line, as
+    with a NUL character or a line that is too long for an argument, the error of that.
+    """
+    cmd = make_pip_cmd(['install', '--dry-run'])
+    uv = 'uv' in cmd[:cmd.index('install')]
+    if cmd[0] == 'uv' and not os.environ.get('VIRTUAL_ENV'):
+        raise NotChecked('uv looks for the environment from the folder that it runs in, and the check does not run in the folder of the install. '
+                         'With an activated environment, or with uv as a module of the Python of ComfyUI, the line is checked.')
+    # the one option that pip_install_args() keeps at the start of a line, also where the line is one argument
+    if install_args[0].startswith('-'):
+        raise NotChecked('An editable is built before its packages are known, and the check asks for no build.')
+    if uv and has_uv_settings(nodepack):
+        raise NotChecked('The nodepack has settings for uv (`uv.toml`, or `[tool.uv]` in `pyproject.toml`), which the install reads and the check does not.')
+    if names_a_file_of(install_args, nodepack):
+        raise NotChecked('The line names a file or a folder of the nodepack, and the check gives the installer nothing of the nodepack but the line.')
+    if not uv and not names_a_package_alone(install_args):
+        raise NotChecked('With pip, a line is checked when it names a package with its versions and nothing else.')
+    with tempfile.TemporaryDirectory(prefix='cm-dry-run-') as empty:
+        report_path = os.path.join(empty, 'report.json')
+        # the colours that FORCE_COLOR asks for would be in the lines of uv and in the error of either
+        cmd += ['--no-build', '--color', 'never', '--project', installs_in] if uv else ['--only-binary', ':all:', '--quiet', '--no-color', '--report', report_path]
+        try:
+            done = subprocess.run(cmd + install_args, cwd=empty, capture_output=True, check=True, encoding=locale.getpreferredencoding(), errors='replace')
+        except subprocess.CalledProcessError as e:
+            # uv says which environment it uses before its error
+            error = re.sub(r'^Using Python [^\n]*\n', '', e.stderr, count=1, flags=re.MULTILINE).rstrip()
+            raise NotChecked(f'{error}\nThe installer was asked for wheels alone, without a build.') from e
+        except (OSError, ValueError) as e:
+            raise NotChecked(f'The installer cannot be started with this line: {e}') from e
+        if uv:
+            return {name: version or None for name, version in re.findall(r'^ \+ (\S+)(?:==(\S+)| @ \S+)$', done.stderr, re.MULTILINE)}
+        with open(report_path, encoding='utf-8') as report:
+            return {item['metadata']['name']: item['metadata']['version'] for item in json.load(report)['install']}
+
+
+def version_changes(would_install, installed):
+    """The packages of `would_install` that are installed in another version, as {'name', 'installed', 'version', 'downgrade'} sorted by name.
+
+    `would_install` is what `dry_run_install()` returns and `installed` what
+    `renew_installed_packages()` returns. A package that is not installed is left out. A
+    version that the installer does not tell is None, and is taken as another version.
+    `downgrade` is True for a version that is lower than the installed one. It is False
+    for a version that is not told, and where one of the two is not a version of PEP 440.
+    """
+    from packaging.version import InvalidVersion, Version
+
+    changes = []
+    for name, version in would_install.items():
+        current = installed.get(normalize_pip_name(name))
+        if current is not None and current != version:
+            try:
+                downgrade = version is not None and Version(version) < Version(current)
+            except InvalidVersion:
+                downgrade = False
+            changes.append({'name': name, 'installed': current, 'version': version, 'downgrade': downgrade})
+    return sorted(changes, key=lambda change: normalize_pip_name(change['name']))
+
+
+def join_continued_lines(lines):
+    pending = ''
+    for line in lines:
+        is_comment = line.lstrip().startswith('#')
+        if line.rstrip('\r\n').endswith('\\') and not is_comment:
+            pending += line.rstrip('\r\n').rstrip('\\')
+            continue
+        yield pending + (' ' + line if is_comment else line)
+        pending = ''
+    if pending:
+        yield pending
+
+
 def parse_requirement_line(line):
-    tokens = shlex.split(line)
-    if not tokens:
-        return None
+    from packaging.requirements import Requirement
 
-    package_spec = tokens[0]
+    line = re.sub(r'\s', ' ', _PIP_COMMENT_PATTERN.sub('', line)).strip()
+    options = []
+    if ' -' in line:
+        line, _, tail = line.partition(' -')
+        line, options = line.rstrip(), shlex.split('-' + tail)
 
-    pattern = re.compile(
-        r'^(?P<package>[A-Za-z0-9_.+-]+)'
-        r'(?P<operator>==|>=|<=|!=|~=|>|<)?'
-        r'(?P<version>[A-Za-z0-9_.+-]*)$'
-    )
-    m = pattern.match(package_spec)
-    if not m:
-        return None
+    if len(line) > 1 and line[0] in '"\'' and line[-1] == line[0]:
+        line = line[1:-1]
 
-    package = m.group('package')
-    operator = m.group('operator') or None
-    version = m.group('version') or None
-
-    index_url = None
-    if '--index-url' in tokens:
-        idx = tokens.index('--index-url')
-        if idx + 1 < len(tokens):
-            index_url = tokens[idx + 1]
-
-    res = {'package': package}
-
-    if operator is not None:
-        res['operator'] = operator
-
-    if version is not None:
-        res['version'] = version
-
-    if index_url is not None:
-        res['index_url'] = index_url
-
-    return res
+    text, _, marker = line.partition(';')
+    return Requirement(text), marker.strip(), options
 
 
 torch_torchvision_torchaudio_version_map = {
@@ -1579,36 +1767,42 @@ class PIPFixer:
 
         pip_auto_fix_path = os.path.join(self.manager_files_path, "pip_auto_fix.list")
         if os.path.exists(pip_auto_fix_path):
-            from packaging.specifiers import Specifier  # imported on use, as in parse_pip_spec()
+            from packaging.markers import Marker
 
-            with open(pip_auto_fix_path, 'r', encoding="UTF-8", errors="ignore") as f:
+            with open(pip_auto_fix_path, 'r', encoding="utf-8-sig", errors="ignore") as f:
                 fixed_list = []
 
-                for x in f.readlines():
+                for x in join_continued_lines(f.readlines()):
+                    if not x.strip() or x.strip().startswith('#'):
+                        continue
+
                     try:
-                        parsed = parse_requirement_line(x)
-                        need_to_reinstall = True
+                        requirement, marker, options = parse_requirement_line(x)
+                        if marker and not Marker(marker).evaluate():
+                            continue
 
-                        normalized_name = normalize_pip_name(parsed['package'])
-                        if normalized_name in new_pip_versions:
-                            if 'version' in parsed and 'operator' in parsed:
-                                specifier = Specifier(parsed['operator'] + parsed['version'])
-                                if specifier.contains(new_pip_versions[normalized_name], prereleases=True):
-                                    need_to_reinstall = False
+                        installed = new_pip_versions.get(normalize_pip_name(requirement.name))
+                        if installed is not None and (not requirement.specifier or requirement.specifier.contains(installed, prereleases=True)):
+                            continue
 
-                        if need_to_reinstall:
-                            cmd_args = ['install']
-                            if 'version' in parsed and 'operator' in parsed:
-                                cmd_args.append(parsed['package']+parsed['operator']+parsed['version'])
+                        if any(option.startswith('--hash') for option in options):
+                            raise ValueError("pip_auto_fix.list passes no hash to pip")
 
-                            if 'index_url' in parsed:
-                                cmd_args.append('--index-url')
-                                cmd_args.append(parsed['index_url'])
+                        cmd_args = ['install', requirement.name]
+                        if requirement.extras:
+                            cmd_args[-1] += '[' + ','.join(sorted(requirement.extras)) + ']'
+                        cmd_args[-1] += '@' + requirement.url if requirement.url else str(requirement.specifier)
 
-                            cmd = make_pip_cmd(cmd_args)
-                            subprocess.check_output(cmd, universal_newlines=True)
+                        if '--index-url' in options:
+                            if options[-1] == '--index-url':
+                                raise ValueError("--index-url has no address")
+                            cmd_args.append('--index-url')
+                            cmd_args.append(options[options.index('--index-url') + 1])
 
-                            fixed_list.append(parsed['package'])
+                        cmd = make_pip_cmd(cmd_args)
+                        subprocess.check_output(cmd, universal_newlines=True)
+
+                        fixed_list.append(requirement.name)
                     except Exception as e:
                         traceback.print_exc()
                         logging.error(f"[ComfyUI-Manager] Failed to restore '{x}'")

@@ -2,7 +2,7 @@ import { api } from "../../scripts/api.js";
 import { app } from "../../scripts/app.js";
 import { $el, ComfyDialog } from "../../scripts/ui.js";
 import { YouMLShareDialog } from "./comfyui-share-youml.js";
-import { customAlert } from "./common.js";
+import { customAlert, show_no_connection } from "./common.js";
 
 export const SUPPORTED_OUTPUT_NODE_TYPES = [
 	"PreviewImage",
@@ -678,25 +678,33 @@ export class ShareDialog extends ComfyDialog {
 			// Change the text of the share button to "Sharing..." to indicate that the share process has started
 			this.share_button.textContent = "Sharing...";
 
-			const response = await api.fetchApi(`/manager/share`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					matrix_auth: {
-						homeserver: this.matrix_homeserver_input.value,
-						username: this.matrix_username_input.value,
-						password: this.matrix_password_input.value,
-					},
-					share_destinations: destinations,
-					credits: this.credits_input.value,
-					title: this.title_input.value,
-					description: this.description_input.value,
-					prompt,
-					potential_outputs,
-					selected_output_index: this.selectedOutputIndex,
-					// potential_output_nodes
-				})
-			});
+			let response;
+			try {
+				response = await api.fetchApi(`/manager/share`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						matrix_auth: {
+							homeserver: this.matrix_homeserver_input.value,
+							username: this.matrix_username_input.value,
+							password: this.matrix_password_input.value,
+						},
+						share_destinations: destinations,
+						credits: this.credits_input.value,
+						title: this.title_input.value,
+						description: this.description_input.value,
+						prompt,
+						potential_outputs,
+						selected_output_index: this.selectedOutputIndex,
+						// potential_output_nodes
+					})
+				});
+			}
+			catch(exception) {
+				show_no_connection(exception);
+				this.close();
+				return;
+			}
 
 			if (response.status != 200) {
 				try {

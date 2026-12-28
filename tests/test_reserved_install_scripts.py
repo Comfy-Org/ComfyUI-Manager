@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 from test_install_flags_config import _CHILD_PREAMBLE, REPO_ROOT
 
@@ -21,8 +22,9 @@ def reserved():
 def run(tmp_path, body):
     # from a file: with this locale a command line cannot hold the name of the node pack
     (tmp_path / 'reserve.py').write_text(_CHILD_PREAMBLE.format(glob_path=str(REPO_ROOT / 'glob')) + BODY + body, encoding='utf-8')
-    child = subprocess.run([sys.executable, str(tmp_path / 'reserve.py')], capture_output=True, text=True, cwd=str(REPO_ROOT),
-                           env={**os.environ, 'LC_ALL': 'C', 'PYTHONUTF8': '0', 'PYTHONCOERCECLOCALE': '0'})
+    with tempfile.TemporaryDirectory() as tmp:
+        child = subprocess.run([sys.executable, str(tmp_path / 'reserve.py')], capture_output=True, text=True, cwd=str(REPO_ROOT),
+                               env={**os.environ, 'LC_ALL': 'C', 'PYTHONUTF8': '0', 'PYTHONCOERCECLOCALE': '0', 'TMPDIR': tmp})
     assert child.returncode == 0, child.stderr[-600:]
     return json.loads(child.stdout.strip().splitlines()[-1])
 

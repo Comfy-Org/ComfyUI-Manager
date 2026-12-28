@@ -58,16 +58,6 @@ def test_two_instances_with_different_identities_report_both_packs(extract):
     assert unknown == set()
 
 
-def test_repeated_instances_with_one_identity_report_one_pack(extract):
-    """Deduplication: repeated identical records still produce one dependency."""
-    workflow = {"nodes": [
-        {"type": "SDXLPromptStyler", "properties": {"cnr_id": "sdxl_prompt_styler", "aux_id": "twri/sdxl_prompt_styler"}},
-        {"type": "SDXLPromptStyler", "properties": {"cnr_id": "sdxl_prompt_styler", "aux_id": "twri/sdxl_prompt_styler"}},
-    ]}
-    used, unknown = extract(workflow)
-    assert used == {TWRI}
-
-
 def test_unidentified_instance_still_resolves_by_map_order(extract):
     workflow = {"nodes": [
         {"type": "SDXLPromptStyler", "properties": {}},

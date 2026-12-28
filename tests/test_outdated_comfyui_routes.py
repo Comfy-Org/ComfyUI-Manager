@@ -11,7 +11,7 @@ from manager_test_utils import GLOB_DIR
 SERVED = {
     ("POST", "/manager/queue/update_comfyui"), ("POST", "/manager/queue/start"), ("POST", "/manager/queue/reset"),
     ("GET", "/manager/queue/status"), ("GET", "/manager/version"), ("GET", "/manager/notice"),
-    ("GET", "/manager/startup_alerts"),
+    ("GET", "/manager/startup_alerts"), ("GET", "/manager/boot_id"),
 }
 OTHERS = [("GET", "/system_stats", "server"), ("POST", "/prompt", "server"), ("POST", "/a_pack/run", "a_pack.routes"),
           ("GET", "/manager/of_another_pack", "another_manager")]

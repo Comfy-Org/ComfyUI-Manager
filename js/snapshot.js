@@ -1,22 +1,13 @@
-import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js"
 import { ComfyDialog, $el } from "../../scripts/ui.js";
-import { manager_instance, rebootAPI, show_message, handle403Response, loadCss, sanitizeHTML } from  "./common.js";
+import { manager_instance, show_message, handle403Response, failureReason, loadCss, sanitizeHTML } from  "./common.js";
 import { buildGuiFrame } from "./comfyui-gui-builder.js";
 
 loadCss("./snapshot.css");
 
-// The server gives its reason as plain text, and most refusals carry none.
-// For those, and for the error page of a proxy, show the status line.
-async function failureReason(response) {
-	const plain = (response.headers.get('Content-Type') || '').startsWith('text/plain');
-	const text = plain ? await response.text() : '';
-	return sanitizeHTML(text || `HTTP ${response.status} ${response.statusText}`.trim());
-}
-
 async function restore_snapshot(target) {
 	if(SnapshotManager.instance) {
-		let success = false;
+		SnapshotManager.instance.startAction();
 		try {
 			const response = await api.fetchApi('/snapshot/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target }), cache: "no-store" });
 
@@ -26,29 +17,27 @@ async function restore_snapshot(target) {
 			}
 
 			if(!response.ok) {
-				show_message(`Restore snapshot failed: ${sanitizeHTML(String(target))} / ${await failureReason(response)}`);
+				show_message({ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: await failureReason(response) }] }] });
 				return false;
 			}
 
-			app.ui.dialog.close();
-			success = true;
+			show_message({ kind: "done", title: "Snapshot restore scheduled", text: "The snapshot is restored when ComfyUI starts again.", lists: [{ items: [target] }], restart: "Restart ComfyUI to restore it." });
 			return true;
 		}
 		catch(exception) {
-			show_message(`Restore snapshot failed: ${sanitizeHTML(String(target))} / ${sanitizeHTML(String(exception))}`);
+			show_message({ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: String(exception) }] }] });
 			return false;
 		}
 		finally {
-			await SnapshotManager.instance.invalidateControl();
-			if(success) {
-				SnapshotManager.instance.updateMessage("<BR>To apply the snapshot, please <button id='cm-reboot-button2' class='cm-ui-button'>RESTART</button> ComfyUI. And refresh browser.", 'cm-reboot-button2');
-			}
+			await SnapshotManager.instance.readAgain();
 		}
 	}
 }
 
 async function remove_snapshot(target) {
 	if(SnapshotManager.instance) {
+		SnapshotManager.instance.startAction();
+		let removed = false;
 		try {
 			const response = await api.fetchApi('/snapshot/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target }), cache: "no-store" });
 
@@ -58,43 +47,67 @@ async function remove_snapshot(target) {
 			}
 
 			if(!response.ok) {
-				show_message(`Remove snapshot failed: ${sanitizeHTML(String(target))} / ${await failureReason(response)}`);
+				show_message({ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: await failureReason(response) }] }] });
 				return false;
 			}
 
-			app.ui.dialog.close();
+			removed = true;
 			return true;
 		}
 		catch(exception) {
-			show_message(`Remove snapshot failed: ${sanitizeHTML(String(target))} / ${sanitizeHTML(String(exception))}`);
+			show_message({ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String(exception) }] }] });
 			return false;
 		}
 		finally {
-			await SnapshotManager.instance.invalidateControl();
+			const reason = await SnapshotManager.instance.readAgain();
+			if(reason && removed) {
+				SnapshotManager.instance.doneWithoutList("Snapshot removed", reason, [{ items: [target] }]);
+			}
 		}
 	}
 }
 
 async function save_current_snapshot() {
+	SnapshotManager.instance.startAction();
+	let reason = null;
 	try {
 		const response = await api.fetchApi('/snapshot/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
-		app.ui.dialog.close();
-		return true;
+		if(!response.ok) {
+			reason = await failureReason(response);
+		}
 	}
 	catch(exception) {
-		show_message(`Backup snapshot failed: ${exception}`);
-		return false;
+		reason = String(exception);
 	}
-	finally {
-		await SnapshotManager.instance.invalidateControl();
-		SnapshotManager.instance.updateMessage("<BR>Current snapshot saved.");
+
+	if(reason) {
+		show_message({ kind: "error", title: "Snapshot not saved", detail: reason });
+		SnapshotManager.instance.updateMessage("<BR>");
+		await SnapshotManager.instance.readAgain();
+	}
+	else {
+		const reason = await SnapshotManager.instance.readAgain();
+		if(reason) {
+			SnapshotManager.instance.doneWithoutList("Snapshot saved", reason);
+		}
+		else if(SnapshotManager.instance.opening) {
+			SnapshotManager.instance.updateMessage("<BR>Current snapshot saved.");
+		}
 	}
 }
 
+// The snapshots that the server lists, or the reason why the list cannot be read.
 async function getSnapshotList() {
-	const response = await api.fetchApi(`/snapshot/getlist`);
-	const data = await response.json();
-	return data;
+	try {
+		const response = await api.fetchApi(`/snapshot/getlist`);
+		if(!response.ok) {
+			return { reason: await failureReason(response) };
+		}
+		return await response.json();
+	}
+	catch(exception) {
+		return { reason: String(exception) };
+	}
 }
 
 export class SnapshotManager extends ComfyDialog {
@@ -103,6 +116,14 @@ export class SnapshotManager extends ComfyDialog {
 	restore_buttons = [];
 	message_box = null;
 	data = null;
+
+	// The opening that is on the page, or null while the page is closed. The read of the list at an opening is of that opening:
+	// after a close, what it finds is not shown.
+	opening = null;
+
+	// An action is of the page and not of an opening: it goes on over a close, from its click until the list is read again, and no
+	// other one starts before it is done.
+	acting = false;
 
 	content = $el("div.snapshot-manager");
 
@@ -155,9 +176,42 @@ export class SnapshotManager extends ComfyDialog {
 		}
 	}
 
+	// The page does one thing at a time: its buttons are off from a click until the list is shown again.
+	setBusy(busy) {
+		for(const button of this.content.querySelectorAll("button")) {
+			button.disabled = busy;
+		}
+	}
+
+	startAction() {
+		this.acting = true;
+		this.setBusy(true);
+	}
+
+	// The request of the action is answered, and the action may have changed the list. It ends with the list read again, and the reason
+	// is returned when it cannot be read.
+	async readAgain() {
+		const reason = await this.invalidateControl();
+		this.acting = false;
+		return reason;
+	}
+
+	// Reads the list as the server has it now, and shows it on the page that is open when it is answered.
 	async invalidateControl() {
+		const list = await getSnapshotList();
+		if(this.opening) {
+			return await this.showList(list);
+		}
+	}
+
+	// When the list could not be read, the page keeps what it shows, and the reason is returned.
+	async showList({ items, reason }) {
+		if(reason) {
+			this.setBusy(false);
+			return reason;
+		}
 		this.clear();
-		this.data = (await getSnapshotList()).items;
+		this.data = items;
 
 		while (this.content.children.length) {
 			this.content.removeChild(this.content.children[0]);
@@ -167,18 +221,8 @@ export class SnapshotManager extends ComfyDialog {
 		await this.createBottomControls();
 	}
 
-	updateMessage(msg, btn_id) {
+	updateMessage(msg) {
 		this.message_box.innerHTML = msg;
-		if(btn_id) {
-			const rebootButton = document.getElementById(btn_id);
-			const self = this;
-			rebootButton.onclick = async function() {
-				if(await rebootAPI()) {
-					self.close();
-					self.manager_dialog.close();
-				}
-			};
-		}
 	}
 
 	async createGrid(models_json) {
@@ -313,13 +357,33 @@ export class SnapshotManager extends ComfyDialog {
 	}
 
 	async show() {
-		try {
-			this.invalidateControl();
-			this.element.style.display = "flex";
-			this.element.style.zIndex = 1099;
+		this.element.style.display = "flex";
+		this.element.style.zIndex = 1099;
+		const opening = this.opening = {};
+		this.setBusy(true);
+		// An action that is not done reads the list when it is, and the buttons stay off until then.
+		if(this.acting) {
+			return;
 		}
-		catch(exception) {
-			app.ui.dialog.show(`Failed to get external model list. / ${exception}`);
+		const list = await getSnapshotList();
+		if(opening != this.opening) {
+			return;
 		}
+		const reason = await this.showList(list);
+		if(reason) {
+			this.close();
+			show_message({ kind: "error", title: "Snapshot list not loaded", detail: reason });
+		}
+	}
+
+	close() {
+		this.opening = null;
+		super.close();
+	}
+
+	// An action was done and the list cannot be read as the action left it. A list that is out of date does not stay open.
+	doneWithoutList(title, reason, lists) {
+		this.close();
+		show_message({ kind: "warning", title, text: "The list of snapshots could not be read again, so the Snapshot Manager was closed.", lists, detail: reason });
 	}
 }

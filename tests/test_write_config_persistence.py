@@ -42,11 +42,13 @@ imported (NEVER `manager_server`: module level starts a network thread at
 `:2093`), `manager_config_path` pointed at a tmp file, `cached_config` reset.
 """
 import json
-import subprocess
-import sys
+import os
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+import warm_python
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,6 +59,7 @@ _CALLER_KEYS = [
     ("db_mode", "local"),                 # manager_server.py:1779 -> :244
     ("component_policy", "higher"),       # manager_server.py:1793 -> :238
     ("update_policy", "nightly-comfyui"), # manager_server.py:1806 -> :241
+    ("dependency_policy", "ask"),
     ("channel_url", "https://example.invalid/ch"),  # manager_server.py:1833 -> :1832
     ("share_option", "none"),             # share_3rdparty.py:60 -> :59
 ]
@@ -104,13 +107,8 @@ _CHILD_PREAMBLE = textwrap.dedent(
 def _run_child(body):
     """Run a scenario body in the isolated child; return its JSON payload."""
     script = _CHILD_PREAMBLE.format(glob_path=str(REPO_ROOT / "glob")) + textwrap.dedent(body)
-    proc = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        cwd=str(REPO_ROOT),
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = warm_python.run(script, timeout=180, cwd=REPO_ROOT, env={**os.environ, "TMPDIR": tmp})
     if proc.returncode != 0:
         raise AssertionError(
             "write-config-harness child failed (rc=%d). stderr tail:\n%s"

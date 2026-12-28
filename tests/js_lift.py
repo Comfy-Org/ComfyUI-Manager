@@ -22,6 +22,10 @@ from pathlib import Path
 
 NODE = shutil.which("node")
 
+# textOfHTML of common.js reads HTML with DOMParser, which node has not; the HTML it gets is escaped text
+TEXT_OF_HTML = ("const textOfHTML = (html) => html.replace(/&lt;/g, '<').replace(/&gt;/g, '>')"
+                ".replace(/&quot;/g, '\"').replace(/&#039;/g, \"'\").replace(/&amp;/g, '&');")
+
 
 def _skip_literal(source: str, pos: int) -> int:
     """If a literal or comment starts at pos, return the index just past it.
@@ -106,6 +110,12 @@ class JsSource:
     def lift_declaration(self, filename: str, marker: str) -> str:
         """Lift an `export function`/`export const` declaration, minus `export`."""
         return slice_braced(self.text(filename), marker).replace("export ", "", 1)
+
+    def lift_failure_of(self) -> str:
+        """Lift failureOf and failureReason of common.js with the refusals they name."""
+        return "\n".join(self.lift_declaration("common.js", marker) for marker in (
+            "function flagRefusal(feature, flag)", "const REFUSED_BY = ",
+            "export async function failureOf(res)", "export async function failureReason(res)"))
 
     def lift_formatter(self, filename: str, anchor: str) -> str:
         """Lift the `formatter: ...` at `anchor` as a bare function expression."""

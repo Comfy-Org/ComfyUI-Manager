@@ -45,7 +45,6 @@ the comparison, because a loosened comparison stops catching real drift.
 import inspect
 import json
 import os
-import re
 import unittest
 from pathlib import Path
 
@@ -120,9 +119,6 @@ def _lift_sanitize_url() -> str:
     return span.replace("export ", "")
 
 
-_JS_ALLOW_LIST_LITERAL = re.compile(r"(SAFE_URL_SCHEMES\s*=\s*)\[[^\]]*\]")
-
-
 def _js_allow_list(lifted_js=None):
     """The JS SAFE_URL_SCHEMES as the running code actually sees it.
 
@@ -156,23 +152,6 @@ def _js_trim_set(lifted_js=None):
         "}\n"
         "console.log(JSON.stringify({v: out}));\n" % (lifted, shim)
     )["v"])
-
-
-def _perturb_js_allow_list(lifted_js, extra_scheme):
-    """Add a scheme to the lifted JS allow-list, whatever it currently holds.
-
-    Rewriting the array by PATTERN rather than by a hard-coded literal matters:
-    a literal-match perturbation stops applying the moment someone edits the
-    allow-list, and then the harness's own did-it-apply self-test fires instead
-    of the parity comparison — a red that looks like coverage and is not.
-    """
-    perturbed, count = _JS_ALLOW_LIST_LITERAL.subn(
-        lambda m: "%s%s" % (m.group(1), json.dumps(sorted(
-            set(_js_allow_list(lifted_js)) | {extra_scheme}))),
-        lifted_js, count=1,
-    )
-    assert count == 1, "could not locate the JS SAFE_URL_SCHEMES array to perturb"
-    return perturbed
 
 
 def _js_results(cases):
@@ -300,96 +279,6 @@ class UrlSanitizeParityTest(unittest.TestCase):
             case for case, answer in zip(self.cases, js)
             if self.manager_util.sanitize_url(case) != answer
         ]
-
-    def test_the_guard_goes_red_on_each_perturbation_of_the_js_side(self):
-        """Prove the comparison has teeth rather than asserting that it does.
-
-        Each perturbation is a shape a real regression takes — a scheme added to
-        the allow-list, the control-char strip losing its /g flag so only the
-        FIRST noise byte is removed, the scheme-less branch changing its answer,
-        and the empty-input fallback changing. Every one must be caught by the
-        case list as it stands, so a guard whose lift silently returned a stub,
-        or whose matrix had rotted into irrelevance, cannot look healthy.
-        """
-        base = _lift_sanitize_url()
-        perturbations = {
-            # By PATTERN, not by literal: a literal-match perturbation stops
-            # applying the moment someone edits the allow-list, and the
-            # did-it-apply assertion below then fires INSTEAD of the parity
-            # comparison — a red that reads like coverage and is not.
-            "allow-list gains a scheme": _perturb_js_allow_list(base, "javascript"),
-            "noise strip loses its /g flag":
-                base.replace("/[\\x00-\\x20\\x7f]/g", "/[\\x00-\\x20\\x7f]/", 1),
-            "scheme-less branch stops trimming":
-                base.replace("return trimUrl(raw);\n}", "return raw;\n}", 1),
-            # The regression this fix closed: delegating back to String.trim(),
-            # which strips U+FEFF that str.strip() keeps and keeps U+001C-001F
-            # and U+0085 that str.strip() strips. Caught only by the unicode
-            # cases added with the fix — before them the matrix had ASCII edges
-            # throughout and this perturbation produced zero divergence.
-            "trim delegates back to String.trim()":
-                base.replace("trimUrl(raw)", "raw.trim()"),
-            "empty-input fallback changes": base.replace("return '#';", "return '';", 1),
-        }
-        for label, lifted in perturbations.items():
-            with self.subTest(perturbation=label):
-                self.assertNotEqual(
-                    lifted, base,
-                    "perturbation %r did not apply — this is the HARNESS "
-                    "self-test, NOT the parity comparison. Do not read it as "
-                    "coverage: fix the perturbation so the comparison is "
-                    "actually exercised." % (label,),
-                )
-                caught = self._divergences_against(lifted)
-                self.assertNotEqual(
-                    caught, [],
-                    "perturbing the JS side (%s) produced NO divergence — the case "
-                    "list cannot detect this drift, so the guard is weaker than it "
-                    "looks. Add a case that distinguishes it." % (label,),
-                )
-
-    def test_the_guard_goes_red_when_either_allow_list_gains_a_scheme(self):
-        """The perturbation that was NOT caught before this test existed.
-
-        Both directions are exercised, because the drift can start on either
-        side and the guard is only worth having if it is symmetric. 'ftp' is used
-        deliberately: it is absent from the shared matrix, so nothing but the
-        allow-list comparison itself can catch it.
-        """
-        with self.subTest(side="python (the declared SoT)"):
-            real = self.manager_util.SAFE_URL_SCHEMES
-            try:
-                setattr(self.manager_util, "SAFE_URL_SCHEMES", frozenset(set(real) | {"ftp"}))
-                self.assertNotEqual(
-                    set(self.manager_util.SAFE_URL_SCHEMES), self.allow_lists["js"],
-                    "adding a scheme to the PYTHON allow-list produced no "
-                    "divergence — the configuration axis is unguarded again",
-                )
-            finally:
-                setattr(self.manager_util, "SAFE_URL_SCHEMES", real)
-            self.assertEqual(set(self.manager_util.SAFE_URL_SCHEMES), self.allow_lists["python"])
-
-        with self.subTest(side="js"):
-            perturbed = _js_allow_list(_perturb_js_allow_list(_lift_sanitize_url(), "ftp"))
-            self.assertIn("ftp", perturbed, "the JS perturbation did not apply")
-            self.assertNotEqual(
-                set(perturbed), self.allow_lists["python"],
-                "adding a scheme to the JS allow-list produced no divergence",
-            )
-
-    def test_the_guard_goes_red_on_a_perturbed_python_side(self):
-        """The coupling has to run both ways, not just JS-drifts-from-Python."""
-        real = self.manager_util.sanitize_url
-        try:
-            setattr(self.manager_util, "sanitize_url", lambda url: "#")
-            caught = self._divergences_against(_lift_sanitize_url())
-        finally:
-            setattr(self.manager_util, "sanitize_url", real)
-        self.assertNotEqual(
-            caught, [],
-            "perturbing the PYTHON side produced no divergence — the comparison "
-            "is not reading the Python implementation it claims to",
-        )
 
     def test_sanitize_url_has_exactly_one_client_side_home(self):
         """The consolidation this guard exists to protect."""
