@@ -23091,19 +23091,6 @@
             "title_aux": "PROJECT-MAD-NODES"
         }
     ],
-    "https://github.com/PSA-Team-source/comfyui-uberllm": [
-        [
-            "MartLLMPrice",
-            "MartLLMVideoToVideo",
-            "UberLLMImage",
-            "UberLLMImageEdit",
-            "UberLLMImageToVideo",
-            "UberLLMTextToVideo"
-        ],
-        {
-            "title_aux": "comfyui-uberllm"
-        }
-    ],
     "https://github.com/Pablerdo/ComfyUI-MultiCutAndDrag": [
         [
             "BatchImageToMask",
@@ -35431,6 +35418,19 @@
         ],
         {
             "title_aux": "comfyui-easy-llm-prompt"
+        }
+    ],
+    "https://github.com/al-global-tech/comfyui-uberllm": [
+        [
+            "MartLLMPrice",
+            "MartLLMVideoToVideo",
+            "UberLLMImage",
+            "UberLLMImageEdit",
+            "UberLLMImageToVideo",
+            "UberLLMTextToVideo"
+        ],
+        {
+            "title_aux": "comfyui-uberllm"
         }
     ],
     "https://github.com/al-swaiti/All-IN-ONE-style": [

@@ -8014,11 +8014,6 @@
         "last_update": "2026-04-01 15:00:33",
         "author_account_age_days": 3247
     },
-    "https://github.com/PSA-Team-source/comfyui-uberllm": {
-        "stars": 0,
-        "last_update": "2026-11-22 09:38:29",
-        "author_account_age_days": 1069
-    },
     "https://github.com/Pablerdo/ComfyUI-MultiCutAndDrag": {
         "stars": 4,
         "last_update": "2025-03-22 01:25:55",
@@ -12403,6 +12398,11 @@
         "stars": 1,
         "last_update": "2026-07-28 15:09:43",
         "author_account_age_days": 4917
+    },
+    "https://github.com/al-global-tech/comfyui-uberllm": {
+        "stars": 0,
+        "last_update": "2026-11-22 09:38:29",
+        "author_account_age_days": 1069
     },
     "https://github.com/al-swaiti/All-IN-ONE-style": {
         "stars": 7,
