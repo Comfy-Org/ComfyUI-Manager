@@ -64300,6 +64300,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "Matchy Labs",
+            "title": "Wan 2.2 Cloud Generate (Matchy Labs)",
+            "id": "comfyui-wan22-cloud",
+            "reference": "https://github.com/abcxz/comfyui-wan22-cloud",
+            "files": [
+                "https://github.com/abcxz/comfyui-wan22-cloud"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI node for cloud Wan 2.2 text-to-video (50 clips for $5, optional natural-camera LoRA, MATCHY_API_KEY env support) via https://studio.matchylabs.xyz, plus a local Wan 2.2 workflow."
         }
     ]
 }
