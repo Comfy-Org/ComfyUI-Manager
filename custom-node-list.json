@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "Penumbrill",
+            "title": "ComfyUI-H3-OpeningGuard",
+            "reference": "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard",
+            "files": [
+                "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard"
+            ],
+            "install_type": "git-clone",
+            "description": "H3 Opening Guard skips the opening grade on AIMixer MiniMax H3 Director continuations and flags suspected cuts near joins. Requires MiniMax H3 Director."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
