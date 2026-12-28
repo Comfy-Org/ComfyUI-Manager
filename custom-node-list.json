@@ -53005,6 +53005,16 @@
             "description": "Security scanner for ComfyUI workflows, custom nodes, and model files"
         },
         {
+            "author": "nytrek",
+            "title": "NodeSnitch",
+            "reference": "https://github.com/nytrek/nodesnitch",
+            "files": [
+                "https://github.com/nytrek/nodesnitch"
+            ],
+            "install_type": "git-clone",
+            "description": "A security tab for the sidebar. It shows what each extension does on your computer: the sites it contacts, the programs it runs, the files and passwords it opens, the packages it installs and the models that run code, with the line of code behind each thing. It only watches: it blocks nothing, makes no connections and has no dependencies."
+        },
+        {
             "author": "RiverSide71",
             "title": "comfyui-library-finder",
             "reference": "https://github.com/RiverSide71/comfyui-library-finder",
