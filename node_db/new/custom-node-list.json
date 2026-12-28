@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "nytrek",
+            "title": "NodeSnitch",
+            "reference": "https://github.com/nytrek/nodesnitch",
+            "files": [
+                "https://github.com/nytrek/nodesnitch"
+            ],
+            "install_type": "git-clone",
+            "description": "A security tab for the sidebar. It shows what each extension does on your computer: the sites it contacts, the programs it runs, the files and passwords it opens, the packages it installs and the models that run code, with the line of code behind each thing. It only watches: it blocks nothing, makes no connections and has no dependencies."
+        },
+        {
             "author": "Matchy Labs",
             "title": "Wan 2.2 Cloud Generate (Matchy Labs)",
             "id": "comfyui-wan22-cloud",
