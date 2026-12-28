@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "Matchy Labs",
+            "title": "Matchy Enhance (AI Video Realism)",
+            "id": "comfyui-matchy-enhance",
+            "reference": "https://github.com/abcxz/comfyui-matchy-enhance",
+            "files": [
+                "https://github.com/abcxz/comfyui-matchy-enhance"
+            ],
+            "install_type": "git-clone",
+            "description": "Remove the plastic AI look frame-for-frame on Wan 2.2, LTX-2.5, HunyuanVideo, and Kling outputs inside ComfyUI (VAEDecode IMAGE frames or VHS_VideoCombine/MP4 files). Uses MATCHY_ENHANCE_KEY env var, HTTPS-only downloads, and atomic output writes via https://studio.matchylabs.xyz/enhance."
+        },
+        {
             "author": "nytrek",
             "title": "NodeSnitch",
             "reference": "https://github.com/nytrek/nodesnitch",
