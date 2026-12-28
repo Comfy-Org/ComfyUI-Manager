@@ -62592,14 +62592,14 @@
             "description": "Text to speech in Thai, English and Mandarin Chinese from Paxa Labs: 50 voices that each speak all three, with direction tags. Speech to text with SRT or WebVTT subtitles as a research preview. Cloud API: needs your own Paxa API key and spends Paxa credits; no local model or GPU."
         },
         {
-            "author": "PSA-Team-source",
-            "title": "comfyui-uberllm",
-            "reference": "https://github.com/PSA-Team-source/comfyui-uberllm",
+            "author": "al-global-tech",
+            "title": "MartLLM: image and video models",
+            "reference": "https://github.com/al-global-tech/comfyui-uberllm",
             "files": [
-                "https://github.com/PSA-Team-source/comfyui-uberllm"
+                "https://github.com/al-global-tech/comfyui-uberllm"
             ],
             "install_type": "git-clone",
-            "description": "Nodes for text-to-video, image-to-video, image generation and image editing through the MartLLM API (Veo 3.1, Kling, Seedance, Wan, Hailuo, Flux, Seedream, Nano Banana and more). You need your own MartLLM API key and prepaid credit; MartLLM bills the calls. No extra dependencies."
+            "description": "Nodes for text-to-video, image-to-video, image generation and image editing through the MartLLM API (Veo 3.1, Kling, Seedance, Wan, Hailuo, Vidu, Flux, Seedream, Nano Banana and more), plus changing videos you give it (edit, extend, motion control, lip sync, upscale, reference video to video). The model list is read live and the price is shown before you run. You need your own MartLLM API key and prepaid credit; MartLLM bills the calls. No extra dependencies."
         },
         {
             "author": "E2GO",
