@@ -64072,6 +64072,17 @@
             "description": "Cloud multimodal AI nodes for 600+ text/image-to-video, 2K/4K video upscale, commercial image, and music/audio generation endpoints via API Canvas (https://apihuabu.cc/?lang=en). Features live route health discovery, direct ComfyUI IMAGE tensor upload, and instant 0-second auto-refund on failed or rejected jobs. Pay-as-you-go; requires an API Canvas key."
         },
         {
+            "author": "Suprsonic",
+            "title": "ComfyUI-Suprsonic (Video Download, Transcripts, Watch, Ad Breakdown & Scrape)",
+            "id": "comfyui-suprsonic",
+            "reference": "https://github.com/founden-bot/ComfyUI-Suprsonic",
+            "files": [
+                "https://github.com/founden-bot/ComfyUI-Suprsonic"
+            ],
+            "install_type": "git-clone",
+            "description": "Five zero-dependency custom nodes for downloading YouTube, TikTok, Instagram Reels, Facebook, and X videos straight to ComfyUI input/, extracting transcripts and SRT subtitles, watching video frames, breaking down ads, and scraping webpages on cloud GPU servers (RunPod, Modal, Vast.ai, AWS) without datacenter IP blocks. Requires a Suprsonic API key (25 free credits, no card)."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -64289,17 +64300,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "Suprsonic",
-            "title": "ComfyUI-Suprsonic (Video Download, Transcripts, Watch, Ad Breakdown & Scrape)",
-            "id": "comfyui-suprsonic",
-            "reference": "https://github.com/founden-bot/ComfyUI-Suprsonic",
-            "files": [
-                "https://github.com/founden-bot/ComfyUI-Suprsonic"
-            ],
-            "install_type": "git-clone",
-            "description": "Five zero-dependency custom nodes for downloading YouTube, TikTok, Instagram Reels, Facebook, and X videos straight to ComfyUI input/, extracting transcripts and SRT subtitles, watching video frames, breaking down ads, and scraping webpages on cloud GPU servers (RunPod, Modal, Vast.ai, AWS) without datacenter IP blocks. Requires a Suprsonic API key (25 free credits, no card)."
         }
     ]
 }
