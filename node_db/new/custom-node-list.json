@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "ModelTunnel",
+            "title": "ComfyUI-ModelTunnel",
+            "reference": "https://github.com/himodeltunnelai/ComfyUI-ModelTunnel",
+            "files": [
+                "https://github.com/himodeltunnelai/ComfyUI-ModelTunnel"
+            ],
+            "install_type": "git-clone",
+            "description": "Official ComfyUI nodes for Seedream 5.0 Flash/5.5, Seedance 2.0 Mini, Veo 3.1, and GPT-Image via one ModelTunnel API key (https://modeltunnel.ai)."
+        },
+        {
             "author": "Penumbrill",
             "title": "ComfyUI-H3-OpeningGuard",
             "reference": "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard",
