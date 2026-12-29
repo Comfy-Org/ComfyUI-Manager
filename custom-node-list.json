@@ -64332,6 +64332,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        }
+        },
+        {
+        "author": "lang-d",
+        "title": "ComfyUI_Dousha",
+        "id": "comfyui-dousha",
+        "reference": "https://github.com/lang-d/ComfyUI_Dousha",
+        "files": [
+                "https://github.com/lang-d/ComfyUI_Dousha"
+        ],
+        "install_type": "git-clone",
+        "description": "Minimal zero-dependency ComfyUI node for Dousha unified AI video API (Seedance 2.6/2.5/2.0, HappyWan, Pixverse V7, Muse2, Topaz Video Upscale). Pay-as-you-go with automatic refunds on failed tasks. Requires a Dousha API key (DOUSHA_API_KEY) from https://doushahelp.win."
+}
     ]
 }
