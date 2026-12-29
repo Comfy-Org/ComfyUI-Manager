@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "EnragedAntelope",
+            "title": "EA LLM",
+            "reference": "https://github.com/EnragedAntelope/comfyui-ea-llm",
+            "files": [
+                "https://github.com/EnragedAntelope/comfyui-ea-llm"
+            ],
+            "install_type": "git-clone",
+            "description": "Turn a short idea or an image into a full prompt with your own local LLM, then get the VRAM back before the sampler starts. Works with LM Studio, Ollama, llama.cpp, llama-swap, Strata, Basalt, Infernix and any OpenAI-compatible API."
+        },
+        {
             "author": "ModelTunnel",
             "title": "ComfyUI-ModelTunnel",
             "reference": "https://github.com/himodeltunnelai/ComfyUI-ModelTunnel",
