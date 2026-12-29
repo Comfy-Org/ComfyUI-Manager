@@ -64167,6 +64167,16 @@
             "description": "Official ComfyUI nodes for Seedream 5.0 Flash/5.5, Seedance 2.0 Mini, Veo 3.1, and GPT-Image via one ModelTunnel API key (https://modeltunnel.ai)."
         },
         {
+            "author": "CChusky",
+            "title": "ComfyUI-WildcardBridge (Pool Source)",
+            "reference": "https://github.com/CChusky/ComfyUI-WildcardBridge",
+            "files": [
+                "https://github.com/CChusky/ComfyUI-WildcardBridge"
+            ],
+            "install_type": "git-clone",
+            "description": "Pool Source node: register {A|B|C} or line-based pools in memory as __name__ placeholders for ComfyUI Dynamic Prompts, no wildcard files."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",

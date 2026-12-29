@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "CChusky",
+            "title": "ComfyUI-WildcardBridge (Pool Source)",
+            "reference": "https://github.com/CChusky/ComfyUI-WildcardBridge",
+            "files": [
+                "https://github.com/CChusky/ComfyUI-WildcardBridge"
+            ],
+            "install_type": "git-clone",
+            "description": "Pool Source node: register {A|B|C} or line-based pools in memory as __name__ placeholders for ComfyUI Dynamic Prompts, no wildcard files."
+        },
+        {
             "author": "EnragedAntelope",
             "title": "EA LLM",
             "reference": "https://github.com/EnragedAntelope/comfyui-ea-llm",
