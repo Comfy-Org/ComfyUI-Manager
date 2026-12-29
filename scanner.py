@@ -1356,6 +1356,14 @@ def update_custom_nodes(scan_only_mode=False, url_list_file=None):
         except FileNotFoundError:
             pass
 
+        # The Nunchaku repository moved nunchaku-tech -> nunchaku-ai -> nunchux-ai.
+        # Migrate a stats cache saved before the rename instead of writing the former URL back.
+        for former_url in ('https://github.com/nunchaku-tech/ComfyUI-nunchaku',
+                           'https://github.com/nunchaku-ai/ComfyUI-nunchaku'):
+            if former_url in github_stats:
+                github_stats.setdefault('https://github.com/nunchux-ai/ComfyUI-nunchaku',
+                                        github_stats.pop(former_url))
+
         def is_rate_limit_exceeded():
             return g.rate_limiting[0] <= 20
 

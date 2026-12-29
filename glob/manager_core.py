@@ -3536,7 +3536,8 @@ def map_to_unified_keys(json_obj):
         if cnr:
             res[cnr['id']] = v
         else:
-            res[k] = [v[0], dict(v[1], id=unknown_node_id(k))]
+            key = _canonical_repository_alias(k)
+            res[key] = [v[0], dict(v[1], id=unknown_node_id(key))]
 
     return res
 
@@ -3839,7 +3840,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             if isinstance(v.get('hash'), str):
                 v['hash'] = v['hash'].strip()
 
-            norm_k = git_utils.normalize_url(k)
+            norm_k = _canonical_repository_alias(git_utils.normalize_url(k))
 
             # a clone saved as disabled is left out: the restore then disables it, leaves it disabled or does not clone it.
             # A nodepack saved at a version of the registry has such a clone, which is restored when that version could not be
@@ -3865,7 +3866,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                 if v[0] == 'nightly' and cnr_repo_map.get(k):
                     repo_url = cnr_repo_map.get(k)
-                    normalized_url = git_utils.normalize_url(repo_url)
+                    normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
                     if normalized_url not in git_info:
                         todo_disable.append(k)
@@ -3880,7 +3881,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                 if cnr_repo_map.get(k):
                     repo_url = cnr_repo_map.get(k)
-                    normalized_url = git_utils.normalize_url(repo_url)
+                    normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
                     if normalized_url in git_info:
                         commit_hash = git_info[normalized_url]['hash']
@@ -3962,7 +3963,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         if repo_url is None:
             continue
 
-        normalized_url = git_utils.normalize_url(repo_url)
+        normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
         if normalized_url not in git_info:
             todo_disable.append(k2)
@@ -3977,7 +3978,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         if repo_url is None:
             continue
 
-        normalized_url = git_utils.normalize_url(repo_url)
+        normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
         if normalized_url in git_info:
             commit_hash = git_info[normalized_url]['hash']
