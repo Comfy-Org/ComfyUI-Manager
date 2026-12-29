@@ -62364,9 +62364,7 @@
             "author": "yourknife",
             "title": "ComfyUI_SaveJPEG",
             "reference": "https://github.com/yourknife/ComfyUI_SaveJPEG",
-            "files": [
-                "https://github.com/yourknife/ComfyUI_SaveJPEG"
-            ],
+            "files": ["https://github.com/yourknife/ComfyUI_SaveJPEG"],
             "install_type": "git-clone",
             "description": "Saves any input image as JPEG to the ComfyUI output directory (selectable .jpg/.jpeg extension, quality, background fill for transparent pixels, timestamp filename prefix)."
         },
@@ -62719,9 +62717,7 @@
             "title": "ComfyUI-StrideAR",
             "id": "comfyui-specar",
             "reference": "https://github.com/statite-ai/ComfyUI-StrideAR",
-            "files": [
-                "https://github.com/statite-ai/ComfyUI-StrideAR"
-            ],
+            "files": ["https://github.com/statite-ai/ComfyUI-StrideAR"],
             "install_type": "git-clone",
             "description": "StrideAR: Training-free 2.04x-2.81x speedup on Krea Realtime 14B + Self-Forcing 1.3B (up to 23.1 FPS real-time on B200, 2.67x on H100) with lazy target KV caching and low-VRAM offload."
         },
@@ -64130,6 +64126,17 @@
             "description": "Official TrueOpen nodes for cloud image-to-video (Wan 2.2, 480p and 720p) and text-to-image (Illustrious XL 2.0) through the TrueOpen API. Runs in the cloud with no local model or GPU needed; uses only libraries that ship with ComfyUI. Needs a TrueOpen API key; each video and image is billed."
         },
         {
+            "author": "Orvado",
+            "title": "ComfyUI-Orvado",
+            "id": "orvado",
+            "reference": "https://github.com/SwiftAdviser/ComfyUI-Orvado",
+            "files": [
+                "https://github.com/SwiftAdviser/ComfyUI-Orvado"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for Orvado AI Gateway — Kling 4.0, MAGI-2, Seedance 2.6, Runway Gen-4.5 video generation and GPT Image 2.6, Nano Banana 3 image generation."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -64347,17 +64354,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "Orvado",
-            "title": "ComfyUI-Orvado",
-            "id": "orvado",
-            "reference": "https://github.com/SwiftAdviser/ComfyUI-Orvado",
-            "files": [
-                "https://github.com/SwiftAdviser/ComfyUI-Orvado"
-            ],
-            "install_type": "git-clone",
-            "description": "ComfyUI custom nodes for Orvado AI Gateway — Kling 4.0, MAGI-2, Seedance 2.6, Runway Gen-4.5 video generation and GPT Image 2.6, Nano Banana 3 image generation."
         }
     ]
 }
