@@ -64332,6 +64332,18 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "babysor",
+            "title": "Universal Throat (0-VRAM Physical Voice, 8 Creature Species & Beatbox)",
+            "id": "universal-throat",
+            "reference": "https://github.com/babysor/UniversalThroat",
+            "files": [
+                "https://github.com/babysor/UniversalThroat"
+            ],
+            "install_type": "git-clone",
+            "pip": [],
+            "description": "0 MB VRAM pure-physics Rust vocal tract engine outputting native 48 kHz ComfyUI AUDIO: 8 living creature species calls & singing melodies (wolf, cat, songbird, elk, elephant, alligator, seal, frog), offline EN/ZH/JA speech with 6 ~400 B character profiles & 5 emotions, and vocal beatbox. Zero extra pip deps; bundles ~175 MB offline acoustic/G2P models in-repo (zero HuggingFace downloads) and fetches a SHA-256 verified v2.0.1 CLI binary on first run (or builds locally via cargo / offline CHIMERA_BIN)."
         }
     ]
 }
