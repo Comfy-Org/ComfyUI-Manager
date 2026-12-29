@@ -376,7 +376,7 @@
                 "https://github.com/flatkey-ai/ComfyUI-Flatkey"
             ],
             "install_type": "git-clone",
-            "description": "Clips and pictures from Seedance, Kling, MiniMax H3, Wan, Grok, Seedream and Gemini through one Flatkey API key, billed per use without a subscription. Text, frames or reference pictures to video, pictures, chat. The last picture of a clip is an output, so the next clip can start from it."
+            "description": "Pictures and clips with Nano Banana 3, GPT Image 2.6, Gemini, Seedream, Seedance, Kling, MiniMax H3, Wan and Grok through one API key of Flatkey, an AI infrastructure platform billed per use without a subscription. Makes and edits pictures, turns text, frames or reference pictures into video, and asks chat models. The last picture of a clip is an output, so the next clip can start from it."
         },
         {
             "author": "sinogate-hq",
