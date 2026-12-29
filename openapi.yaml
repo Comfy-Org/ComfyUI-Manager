@@ -1565,3 +1565,181 @@ paths:
                 properties:
                   is_legacy_manager_ui:
                     type: boolean
+  /v2/manager/auth/status:
+    get:
+      summary: Get the state of the Manager login
+      description: |
+        The routes below /v2/manager/auth exist only while `login_session` of config.ini turns the login on.
+        Every other route of the Manager is then answered with 401 `{"error": "login_required"}` without a session,
+        and with 403 `{"error": "login_requires_https"}` when ComfyUI does not serve HTTPS. With
+        `login_session = non-loopback` neither holds for a request that comes from the machine of the server.
+        When the value of `login_session` is not known, every request is answered with
+        403 `{"error": "login_session_invalid"}`.
+        The server announces the login with the feature flag `extension.manager.requires_login`.
+      responses:
+        '200':
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  login_session:
+                    type: string
+                    enum: [always, non-loopback, invalid]
+                    description: When a session is required
+                  https:
+                    type: boolean
+                  password_set:
+                    type: boolean
+                  reset_token_set:
+                    type: boolean
+                    description: Whether config.ini has a reset token that can be used now
+                  session_required:
+                    type: boolean
+                    description: Whether the Manager refuses this browser without a session
+                  logged_in:
+                    type: boolean
+                    description: Whether this browser has a session that counts
+                  on_this_machine:
+                    type: boolean
+                    description: Whether the browser runs on the machine of the server
+                  boot_id:
+                    type: [string, 'null']
+                    description: The start of ComfyUI, for a page of the legacy UI whose session has ended with the restart. The new UI has none
+                  server:
+                    type: object
+                    description: |
+                      The paths of the server and the lines to paste on it, only for a browser on its machine.
+                      `wrong_value` is there when `login_session` is invalid.
+                required: [login_session, https, password_set, reset_token_set, session_required, logged_in, on_this_machine, boot_id]
+  /v2/manager/auth/challenge:
+    post:
+      summary: Start a login
+      description: The first message of SCRAM-SHA-256. The answer names, besides the nonce, the salt and the rounds, the hash key of the first hash as `k`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_first_bare:
+                  type: string
+              required: [client_first_bare]
+      responses:
+        '200':
+          description: The first message of the server, in `server_first`
+        '400':
+          description: Content-Type is not application/json, or the body is not that of this request
+        '409':
+          description: No password is set
+        '429':
+          description: Too many wrong tries, `retry_after` has the seconds to wait
+  /v2/manager/auth/login:
+    post:
+      summary: Finish a login
+      description: The last message of SCRAM-SHA-256. The right proof is answered with the session cookie `cm_session`. A session ends when ComfyUI restarts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_final_no_proof:
+                  type: string
+                proof:
+                  type: string
+              required: [client_final_no_proof, proof]
+      responses:
+        '200':
+          description: Logged in, the last message of the server is in `server_final`
+        '400':
+          description: Content-Type is not application/json, or the body is not that of this request
+        '401':
+          description: Wrong password, with `retry_after` when the next try has to wait
+        '409':
+          description: The challenge was used already or is too old
+        '429':
+          description: Too many wrong tries, `retry_after` has the seconds to wait
+  /v2/manager/auth/logout:
+    post:
+      summary: Log out
+      description: Ends every session of the Manager when the request has one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {}
+      responses:
+        '200':
+          description: Logged out
+        '400':
+          description: Content-Type is not application/json, or the body is not a JSON object
+  /v2/manager/auth/setup/begin:
+    post:
+      summary: Start to set a password
+      description: Answers with a new hash key `k`, a new salt `s` and the rounds `i` for the record of the password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {}
+      responses:
+        '200':
+          description: The values to compute the record with
+        '400':
+          description: Content-Type is not application/json, or the body is not a JSON object
+        '409':
+          description: config.ini has no reset token that can be used
+        '429':
+          description: Too many wrong tries, `retry_after` has the seconds to wait
+  /v2/manager/auth/setup/finish:
+    post:
+      summary: Set a password
+      description: Stores the record that the browser computed. The request is signed with `login_reset_token` of config.ini, which is emptied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hash_key:
+                  type: string
+                stored_key:
+                  type: string
+                server_key:
+                  type: string
+                signature:
+                  type: string
+              required: [hash_key, stored_key, server_key, signature]
+      responses:
+        '200':
+          description: The password is set, every earlier session has ended and this browser is logged in
+        '400':
+          description: Content-Type is not application/json, or the body is not that of this request
+        '401':
+          description: Wrong reset token, with `retry_after` when the next try has to wait
+        '409':
+          description: config.ini has no reset token that can be used, or the setup was used already or is too old
+        '429':
+          description: Too many wrong tries, `retry_after` has the seconds to wait
+        '500':
+          description: config.ini cannot be written, so nothing was set
+  /v2/manager/auth/page:
+    get:
+      summary: The login page
+      description: Logs in to the Manager without a UI that knows the login.
+      responses:
+        '200':
+          description: The page
+          content:
+            text/html:
+              schema:
+                type: string

@@ -18,6 +18,31 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   snapshot restore clones still get the full history. A value that is not
   a number of commits is reported in the log, and `0` is used.
 
+- The Manager can ask for a login. With `login_session = always` in
+  `config.ini` every request to the Manager needs a session, and without one
+  is answered with status 401 and `{"error": "login_required"}`. With
+  `non-loopback` a browser on the machine that runs ComfyUI needs none.
+  `disable` is the default, and nothing changes with it. The rest of ComfyUI
+  is not covered. The login works only when ComfyUI runs with
+  `--tls-keyfile` and `--tls-certfile`: over HTTP the Manager is off for every
+  browser that needs a session, and says how to get it back. Any other value
+  of `login_session` turns the Manager off. The legacy UI asks for the login
+  when the Manager is opened, and what was waiting for it goes on. For the new
+  UI there is a page, `/api/v2/manager/auth/page`.
+
+  The password is set in the browser with `login_reset_token` of
+  `config.ini`, and the Manager then empties that line. The login is
+  SCRAM-SHA-256 with a first hash of the password in its place, so neither
+  the password nor the token is sent, logged or stored.
+
+  A session lasts 7 days at most, and ends for everybody when somebody logs
+  out, when a password is set and when ComfyUI restarts. An install or an
+  update takes effect with a restart, so the password is asked for again
+  after it.
+
+- `cm-cli reset-login` turns the login on with a new reset token, and
+  `cm-cli make-cert` makes a self-signed certificate for it.
+
 ### Changed
 
 - **Try fix** in the Custom Nodes Manager of the legacy UI asks before
@@ -26,6 +51,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   nodepacks depend on and break them. Cancel sends nothing. For several
   selected nodepacks it asks once, for all of them. Until now the click sent
   the fix to the queue with no question.
+
+- A setting that the Manager saves changes its own line of `config.ini`.
+  Comments, empty lines and the order of the lines stay as they are, where
+  the file was written anew before. A `config.ini` gets `login_session` and
+  `login_reset_token` as comments when ComfyUI starts.
 
 ### Fixed
 

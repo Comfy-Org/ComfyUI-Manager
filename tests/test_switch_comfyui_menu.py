@@ -23,6 +23,7 @@ def switch(version, status, versions_status=200):
             if(path == '/v2/comfyui_manager/comfyui_switch_version' && %s === null) throw new TypeError('Failed to fetch');
             return {status: path == '/v2/comfyui_manager/comfyui_switch_version' ? %s : 200};
         }};
+        const managerFetch = api.fetchApi;
         const switch_comfyui_button = {style: {}};
         const update_policy_combo = {value: 'unchanged'};
         let update_policy_chosen = false;

@@ -34,6 +34,7 @@ def saves(*answers):
             response.text = async () => answer.body;
             return response;
         }};
+        const managerFetch = api.fetchApi;
         const show_message = (message) => shown.push(message);
         const SnapshotManager = {instance: {
             opening: 'the opening',

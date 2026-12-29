@@ -426,8 +426,8 @@ def test_partial_write_leaves_file_intact(reader_core, point_config, tmp_path, m
     The failure has to be INJECTED because the window is invisible from
     outside: a write that completes closes it either way, so only interrupting
     one distinguishes "wrote elsewhere and renamed" from "truncated in place".
-    The injection point is ``ConfigParser.write`` mid-output, which is where a
-    real ENOSPC or SIGKILL would land.
+    The injection point is the ``fsync`` of the output, which is where a real
+    ENOSPC can land.
 
     Two legs. The file is unchanged — the previous settings survive the failed
     attempt in full. And nothing is left behind: writing to a temporary file is
@@ -444,11 +444,10 @@ def test_partial_write_leaves_file_intact(reader_core, point_config, tmp_path, m
     _boot(core)
     before = ini.read_bytes()
 
-    def _partial_then_fail(self, fp, *args, **kwargs):
-        fp.write("[default]\nsecurity_level = nor")
+    def _fail(fd):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(configparser.ConfigParser, "write", _partial_then_fail)
+    monkeypatch.setattr(os, "fsync", _fail)
 
     with pytest.raises(OSError):
         _settings_change(core, "db_mode", "local")

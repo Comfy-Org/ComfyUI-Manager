@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { $el } from "../../scripts/ui.js";
 import { 
 	manager_instance, rebootAPI, 
-	fetchData, md5, icons, show_message, show_no_connection, NO_CONNECTION, failureReason, customAlert, infoToast, showTerminal,
+	fetchData, managerFetch, md5, icons, show_message, show_no_connection, NO_CONNECTION, failureReason, customAlert, infoToast, showTerminal, stopQueue,
 	storeColumnWidth, restoreColumnWidth, loadCss, generateUUID,
 	sanitizeHTML, sanitizeUrl, getDialogTheme, textOfHTML, outcomeKind, refusedMessage
 } from  "./common.js";
@@ -172,10 +172,7 @@ export class ModelManager {
 			},
 
 			".cmm-manager-stop": {
-				click: () => {
-					api.fetchApi('/v2/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-					infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
-				}
+				click: () => stopQueue()
 			},
 
 			".cmm-manager-back": {
@@ -479,11 +476,11 @@ export class ModelManager {
 
 		let failed, reasons, answered;
 		try {
-			const res = await api.fetchApi(`/v2/manager/queue/batch`, {
+			const res = await managerFetch(`/v2/manager/queue/batch`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(batch)
-			});
+			}, "Install");
 			answered = true;
 			if (res.status != 200) throw new Error(await failureReason(res));
 			const data = await res.json();
@@ -746,7 +743,7 @@ export class ModelManager {
 
 		const mode = manager_instance.datasrc_combo.value;
 
-		const res = await fetchData(`/v2/externalmodel/getlist?mode=${mode}`);
+		const res = await fetchData(`/v2/externalmodel/getlist?mode=${mode}`, {}, "Model Manager");
 		if (res.error) {
 			this.showError("Failed to get external model list.");
 			this.hideLoading();

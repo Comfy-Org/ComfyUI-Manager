@@ -19,6 +19,9 @@ This directory contains the JavaScript frontend implementation for ComfyUI-Manag
 
 - **cm-api.js**: Client-side API wrapper for communication with the backend.
 - **common.js**: Shared utilities and helper functions used across the frontend.
+- **login-client.js**: The browser's side of the Manager login: the SCRAM calculation and the requests to `/v2/manager/auth/`.
+- **login-dialog.js**: The messages of the Manager login, for the legacy UI and for the login page of the server.
+- **login-page.html**, **login-page-el.js**: The login page, which the server serves when the login is on.
 - **node_fixer.js**: Utilities for fixing disconnected links and repairing malformed nodes by recreating them while preserving connections.
 - **popover-helper.js**: UI component for popup tooltips and contextual information.
 - **turbogrid.esm.js**: Grid component library - https://github.com/cenfun/turbogrid

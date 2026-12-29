@@ -28,6 +28,7 @@ def click(mode, answer, packs=1, title=None):
             const answer = path == '%(batch)s' ? {failed: []} : 'none';
             return {ok: true, status: 200, json: async () => answer, text: async () => answer};
         }};
+        const managerFetch = api.fetchApi;
         const customConfirm = async (question) => { questions.push(question); return %(answer)s; };
         const show_message = async () => true, show_no_connection = () => {}, showTerminal = () => {};
         const NO_CONNECTION = 'no connection';

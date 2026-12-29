@@ -114,5 +114,5 @@ def test_the_menu_saves_the_option_with_a_json_post():
     source = MENU.read_text(encoding="utf-8")
 
     assert "share_option?value=" not in source
-    assert re.search(r"fetchApi\(\s*'/v2/manager/share_option'\s*,\s*\{[^;]*?\bmethod:\s*'POST'[^;]*?\bbody:\s*JSON\.stringify\(\{\s*value\s*\}\)",
+    assert re.search(r"managerFetch\(\s*'/v2/manager/share_option'\s*,\s*\{[^;]*?\bmethod:\s*'POST'[^;]*?\bbody:\s*JSON\.stringify\(\{\s*value\s*\}\)",
                      source)

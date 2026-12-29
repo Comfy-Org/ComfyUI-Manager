@@ -37,7 +37,7 @@ from packaging import version
 import uuid
 
 from ..common import cm_global
-from ..common.config_writer import DirtyTrackingConfig, with_valid_values, write_config_merged
+from ..common.config_writer import DirtyTrackingConfig, with_valid_values, without_token, write_config_merged
 from ..common import cnr_utils
 from ..common import manager_util
 from ..common import manager_security
@@ -2088,7 +2088,7 @@ def read_config():
 
     except Exception as e:
         if os.path.exists(context.manager_config_path):
-            logging.warning(f"[ComfyUI-Manager] '{context.manager_config_path}' could not be read ({e!r}); the default settings are used.")
+            logging.warning(f"[ComfyUI-Manager] '{context.manager_config_path}' could not be read ({without_token(repr(e))}); the default settings are used.")
 
         manager_util.use_uv = False
         manager_util.bypass_ssl = False
