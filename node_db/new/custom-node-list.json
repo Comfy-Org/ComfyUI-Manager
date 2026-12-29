@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "Penumbrill",
+            "title": "ComfyUI-H3-OpeningGuard",
+            "reference": "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard",
+            "files": [
+                "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard"
+            ],
+            "install_type": "git-clone",
+            "description": "H3 Opening Guard Universal reduces local bright patches on decoded video continuations, including H3 Motion Context Trim outputs. Also includes an optional MiniMax H3 Director opening-grade bypass and seam check."
+        },
+        {
             "author": "Orvado",
             "title": "ComfyUI-Orvado",
             "id": "orvado",

@@ -1,16 +1,6 @@
 {
     "custom_nodes": [
         {
-            "author": "Penumbrill",
-            "title": "ComfyUI-H3-OpeningGuard",
-            "reference": "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard",
-            "files": [
-                "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard"
-            ],
-            "install_type": "git-clone",
-            "description": "H3 Opening Guard Universal reduces local bright patches on decoded video continuations, including H3 Motion Context Trim outputs. Also includes an optional MiniMax H3 Director opening-grade bypass and seam check."
-        },
-        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
@@ -64145,6 +64135,16 @@
             ],
             "install_type": "git-clone",
             "description": "ComfyUI custom nodes for Orvado AI Gateway — Kling 4.0, MAGI-2, Seedance 2.6, Runway Gen-4.5 video generation and GPT Image 2.6, Nano Banana 3 image generation."
+        },
+        {
+            "author": "Penumbrill",
+            "title": "ComfyUI-H3-OpeningGuard",
+            "reference": "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard",
+            "files": [
+                "https://github.com/Penumbrill/ComfyUI-H3-OpeningGuard"
+            ],
+            "install_type": "git-clone",
+            "description": "H3 Opening Guard Universal reduces local bright patches on decoded video continuations, including H3 Motion Context Trim outputs. Also includes an optional MiniMax H3 Director opening-grade bypass and seam check."
         },
         {
             "author": "ntdviet",
