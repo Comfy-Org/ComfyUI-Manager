@@ -2,6 +2,61 @@
   "models": [
 
     {
+      "name": "HiDream E1 Full (BF16)",
+      "type": "diffusion_model",
+      "base": "HiDream",
+      "save_path": "diffusion_models",
+      "description": "Image editing model for HiDream E1 Full.",
+      "reference": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI",
+      "filename": "hidream_e1_full_bf16.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI/resolve/main/split_files/diffusion_models/hidream_e1_full_bf16.safetensors",
+      "size": "34.21GB"
+    },
+    {
+      "name": "HiDream E1.1 (BF16)",
+      "type": "diffusion_model",
+      "base": "HiDream",
+      "save_path": "diffusion_models",
+      "description": "Image editing model for HiDream E1.1.",
+      "reference": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI",
+      "filename": "hidream_e1_1_bf16.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI/resolve/main/split_files/diffusion_models/hidream_e1_1_bf16.safetensors",
+      "size": "34.21GB"
+    },
+    {
+      "name": "HiDream CLIP-G",
+      "type": "clip",
+      "base": "HiDream",
+      "save_path": "text_encoders",
+      "description": "Text encoder shared by HiDream I1, E1 and E1.1.",
+      "reference": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI",
+      "filename": "clip_g_hidream.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI/resolve/main/split_files/text_encoders/clip_g_hidream.safetensors",
+      "size": "1.39GB"
+    },
+    {
+      "name": "HiDream CLIP-L",
+      "type": "clip",
+      "base": "HiDream",
+      "save_path": "text_encoders",
+      "description": "Text encoder shared by HiDream I1, E1 and E1.1.",
+      "reference": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI",
+      "filename": "clip_l_hidream.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI/resolve/main/split_files/text_encoders/clip_l_hidream.safetensors",
+      "size": "248MB"
+    },
+    {
+      "name": "HiDream Llama 3.1 8B Instruct (FP8 scaled)",
+      "type": "clip",
+      "base": "HiDream",
+      "save_path": "text_encoders",
+      "description": "Text encoder shared by HiDream I1, E1 and E1.1.",
+      "reference": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI",
+      "filename": "llama_3.1_8b_instruct_fp8_scaled.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/HiDream-I1_ComfyUI/resolve/main/split_files/text_encoders/llama_3.1_8b_instruct_fp8_scaled.safetensors",
+      "size": "9.08GB"
+    },
+    {
       "name": "sam3.1_multiplex_fp16.safetensors",
       "type": "sam3.1",
       "base": "SAM",
