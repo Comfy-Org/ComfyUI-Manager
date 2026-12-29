@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "TrueOpen",
+            "title": "TrueOpen",
+            "id": "trueopen",
+            "reference": "https://github.com/TrueOpen/ComfyUI-TrueOpen",
+            "files": [
+                "https://github.com/TrueOpen/ComfyUI-TrueOpen"
+            ],
+            "install_type": "git-clone",
+            "description": "Official TrueOpen nodes for cloud image-to-video (Wan 2.2, 480p and 720p) and text-to-image (Illustrious XL 2.0) through the TrueOpen API. Runs in the cloud with no local model or GPU needed; uses only libraries that ship with ComfyUI. Needs a TrueOpen API key; each video and image is billed."
+        },
+        {
             "author": "Matchy Labs",
             "title": "Matchy Enhance (AI Video Realism)",
             "id": "comfyui-matchy-enhance",
