@@ -13,6 +13,7 @@ import re
 import shutil
 import git
 import glob
+import html
 import json
 from datetime import datetime
 
@@ -266,9 +267,22 @@ def set_db_mode(mode):
         raise ValueError(f"Invalid db_mode {mode!r}; must be one of {ALLOWED_DB_MODES}")
     core.get_config()['db_mode'] = mode
 
+_comfyui_version_detection_retried = False
+
+
+def _comfyui_git_dir_hint(comfy_dir):
+    if comfy_dir and os.path.exists(os.path.join(comfy_dir, ".git")):
+        safedir_path = comfy_dir.replace("\\", "/")
+        return (f"ComfyUI is a Git repository, but Manager could not read its revision. "
+                f"If git refuses because of dubious ownership, add it with: "
+                f"git config --global --add safe.directory \"{safedir_path}\"")
+    return None
+
+
 def print_comfyui_version():
     global comfy_ui_hash
     global comfyui_tag
+    global _comfyui_version_detection_retried
 
     is_detached = False
     try:
@@ -316,11 +330,21 @@ def print_comfyui_version():
                 logging.info(f"### ComfyUI Version: {comfyui_tag} on '{current_branch}' | Released on '{core.comfy_ui_commit_datetime.date()}'")
             else:
                 logging.info(f"### ComfyUI Revision: {core.comfy_ui_revision} on '{current_branch}' [{comfy_ui_hash[:8]}] | Released on '{core.comfy_ui_commit_datetime.date()}'")
-    except:
+    except Exception as e:
+        if not _comfyui_version_detection_retried and 'detected dubious' in str(e):
+            try:
+                _comfyui_version_detection_retried = True
+                safedir_path = os.path.dirname(folder_paths.__file__).replace("\\", "/")
+                print(f"[ComfyUI-Manager] Try fixing 'dubious repository' error on '{safedir_path}' repository")
+                subprocess.run([git.Git.GIT_PYTHON_GIT_EXECUTABLE or 'git', 'config', '--global', '--add', 'safe.directory', safedir_path])
+                return print_comfyui_version()
+            except Exception:
+                pass
         if is_detached:
             logging.info(f"### ComfyUI Revision: {core.comfy_ui_revision} [{comfy_ui_hash[:8]}] *DETACHED | Released on '{core.comfy_ui_commit_datetime.date()}'")
         else:
-            logging.info("### ComfyUI Revision: UNKNOWN (The currently installed ComfyUI is not a Git repository)")
+            hint = _comfyui_git_dir_hint(os.path.dirname(folder_paths.__file__))
+            logging.info(f"### ComfyUI Revision: UNKNOWN ({hint})" if hint else "### ComfyUI Revision: UNKNOWN (The currently installed ComfyUI is not a Git repository)")
 
 
 core.setup_git_executable()
@@ -2143,7 +2167,9 @@ async def get_notice(request):
                         try:
                             if '__COMFYUI_DESKTOP_VERSION__' not in os.environ:
                                 if core.comfy_ui_commit_datetime == datetime(1900, 1, 1, 0, 0, 0):
-                                    markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI isn\'t git repo.</P>' + markdown_content
+                                    hint = _comfyui_git_dir_hint(core.comfy_path)
+                                    message = hint if hint else "Your ComfyUI isn't git repo."
+                                    markdown_content = f'<P style="text-align: center; color:red; background-color:white; font-weight:bold">{html.escape(message)}</P>' + markdown_content
                                 elif core.comfy_ui_required_commit_datetime.date() > core.comfy_ui_commit_datetime.date():
                                     markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI is too OUTDATED!!!</P>' + markdown_content
                         except:
