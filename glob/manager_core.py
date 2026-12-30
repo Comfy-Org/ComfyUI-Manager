@@ -3538,7 +3538,7 @@ def aux_id_of_repository_holder(cnr):
     return aux_id_of(cnr['repository']) if holder is not None and holder['id'] == cnr['id'] else None
 
 
-async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
+async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache', *, include_installed_at=True):
     await unified_manager.reload(regsitry_cache_mode)
 
     res = await unified_manager.get_custom_nodes(channel, mode)
@@ -3546,6 +3546,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
     installed_rows = []
 
     def queue_installed_at(row, node_id):
+        if not include_installed_at:
+            return
         folders = tuple(unified_manager.installed_folders_of(node_id))
         if folders:
             installed_rows.append((row, folders))

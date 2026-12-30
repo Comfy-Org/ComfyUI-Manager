@@ -1081,7 +1081,9 @@ async def check_update(request):
         channel = core.get_config()['channel_url']
 
     paths = {}
-    for k, v in (await core.get_unified_total_nodes(channel, mode, 'cache')).items():
+    # This route only checks Git paths. Do not yield for display-only dates
+    # after the listing snapshot, before reading its corresponding live maps.
+    for k, v in (await core.get_unified_total_nodes(channel, mode, 'cache', include_installed_at=False)).items():
         if v.get('active_version') == 'unknown':
             path = core.unified_manager.unknown_active_nodes[k][1]
         elif v.get('active_version') == 'nightly':
