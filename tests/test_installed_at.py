@@ -141,6 +141,8 @@ emit({'birth': birth, 'first': first, 'updated': updated, 'after_disable': after
 ''')
         self.assertTrue(data['disabled'])
         self.assertTrue(data['enabled'])
+        if data['birth'] is None:
+            self.skipTest('no folder birth time on this filesystem')
         if data['platform'] != 'win32':
             self.assertTrue(data['ctime_changed'])
         for field in ('first', 'updated', 'after_disable', 'after_enable'):
