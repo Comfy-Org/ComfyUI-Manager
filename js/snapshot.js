@@ -1,6 +1,6 @@
 import { api } from "../../scripts/api.js"
 import { ComfyDialog, $el } from "../../scripts/ui.js";
-import { manager_instance, show_message, handle403Response, failureReason, loadCss, sanitizeHTML } from  "./common.js";
+import { manager_instance, managerFetch, show_message, handle403Response, failureReason, exceptionReason, loadCss, sanitizeHTML } from  "./common.js";
 import { buildGuiFrame } from "./comfyui-gui-builder.js";
 
 loadCss("./snapshot.css");
@@ -9,7 +9,7 @@ async function restore_snapshot(target) {
 	if(SnapshotManager.instance) {
 		SnapshotManager.instance.startAction();
 		try {
-			const response = await api.fetchApi('/snapshot/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target }), cache: "no-store" });
+			const response = await managerFetch('/snapshot/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target }), cache: "no-store" }, "Snapshot Manager");
 
 			if(response.status == 403) {
 				await handle403Response(response);
@@ -25,7 +25,7 @@ async function restore_snapshot(target) {
 			return true;
 		}
 		catch(exception) {
-			show_message({ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: String(exception) }] }] });
+			show_message({ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: exceptionReason(exception) }] }] });
 			return false;
 		}
 		finally {
@@ -39,7 +39,7 @@ async function remove_snapshot(target) {
 		SnapshotManager.instance.startAction();
 		let removed = false;
 		try {
-			const response = await api.fetchApi('/snapshot/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target }), cache: "no-store" });
+			const response = await managerFetch('/snapshot/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target }), cache: "no-store" }, "Snapshot Manager");
 
 			if(response.status == 403) {
 				await handle403Response(response);
@@ -55,7 +55,7 @@ async function remove_snapshot(target) {
 			return true;
 		}
 		catch(exception) {
-			show_message({ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String(exception) }] }] });
+			show_message({ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: exceptionReason(exception) }] }] });
 			return false;
 		}
 		finally {
@@ -71,13 +71,13 @@ async function save_current_snapshot() {
 	SnapshotManager.instance.startAction();
 	let reason = null;
 	try {
-		const response = await api.fetchApi('/snapshot/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" });
+		const response = await managerFetch('/snapshot/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: "no-store" }, "Snapshot Manager");
 		if(!response.ok) {
 			reason = await failureReason(response);
 		}
 	}
 	catch(exception) {
-		reason = String(exception);
+		reason = exceptionReason(exception);
 	}
 
 	if(reason) {
@@ -97,16 +97,16 @@ async function save_current_snapshot() {
 }
 
 // The snapshots that the server lists, or the reason why the list cannot be read.
-async function getSnapshotList() {
+async function getSnapshotList(action_label) {
 	try {
-		const response = await api.fetchApi(`/snapshot/getlist`);
+		const response = await (action_label ? managerFetch(`/snapshot/getlist`, {}, action_label) : api.fetchApi(`/snapshot/getlist`));
 		if(!response.ok) {
 			return { reason: await failureReason(response) };
 		}
 		return await response.json();
 	}
 	catch(exception) {
-		return { reason: String(exception) };
+		return { reason: exceptionReason(exception) };
 	}
 }
 
@@ -365,7 +365,7 @@ export class SnapshotManager extends ComfyDialog {
 		if(this.acting) {
 			return;
 		}
-		const list = await getSnapshotList();
+		const list = await getSnapshotList("Snapshot Manager");
 		if(opening != this.opening) {
 			return;
 		}

@@ -47,6 +47,8 @@ def run(action, status, body="", content_type=None, status_text="", fails=False)
             response.json = async () => JSON.parse(%s);
             return response;
         }};
+        const managerFetch = api.fetchApi;
+        const exceptionReason = String;
         const show_message = (message) => calls.push(message);
         const handle403Response = async () => calls.push('refused');
         const SnapshotManager = {instance: {

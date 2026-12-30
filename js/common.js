@@ -2,7 +2,10 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { $el, ComfyDialog } from "../../scripts/ui.js";
 import { getBestPosition, getPositionStyle, getRect } from './popover-helper.js';
-import { buildGuiFrame } from "./comfyui-gui-builder.js";
+import { buildMessageFrame, messageDetail, messageHint, trapFocus } from "./comfyui-gui-builder.js";
+import { LoginClient } from "./login-client.js";
+import { LoginDialog, NO_ANSWER } from "./login-dialog.js";
+export { copyText } from "./comfyui-gui-builder.js";
 export { loadCss } from "./css-loader.js";
 
 
@@ -97,14 +100,6 @@ function internalCustomConfirm(message, confirmMessage, cancelMessage) {
 	});
 }
 
-const MESSAGE_ICONS = {
-	error: "mdi-alert-circle-outline",
-	warning: "mdi-alert-outline",
-	done: "mdi-check-circle-outline",
-	info: "mdi-information-outline",
-	progress: "mdi-loading",
-};
-
 let close_message = () => {};
 
 // With `confirm`, the message is a question: its buttons are Cancel and one named by `confirm`, and it
@@ -134,22 +129,10 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 		]));
 	}
 	if(detail) {
-		const lines = detail.trimEnd().split("\n");
-		const icon = $el("i.mdi.mdi-content-copy", { ariaHidden: "true" });
-		const copy = $el("button.cm-ui-button.cm-message-copy", { type: "button", title: "Copy", ariaLabel: "Copy" }, [icon]);
-		copy.onclick = async () => {
-			if(await copyText(detail)) {
-				icon.className = "mdi mdi-check";
-				setTimeout(() => icon.className = "mdi mdi-content-copy", 1500);
-			}
-		};
-		const block = $el("div.cm-message-from-end", [$el("pre", { textContent: lines.join("\n") })]);
-		body.push($el("div.cm-message-detail", lines.length > 1
-			? [$el("div.cm-message-detail-head", [$el("div.cm-message-last-line", { textContent: lines.at(-1).trim() }), copy]), block]
-			: [$el("div.cm-message-detail-line", [block, copy])]));
+		body.push(messageDetail(detail));
 	}
 	if(hint) {
-		body.push($el("p.cm-message-hint", [$el("i.mdi.mdi-information-outline", { ariaHidden: "true" }), $el("span", { textContent: hint })]));
+		body.push(messageHint(hint));
 	}
 
 	let answer = () => {};
@@ -192,45 +175,110 @@ export function show_message({ title, kind = "info", text, lists = [], detail, h
 		footer.push($el(kind == "progress" ? "button.cm-ui-button.cm-message-secondary" : "button.cm-ui-button.cm-message-primary", { type: "button", textContent: "Close", onclick: close }));
 	}
 
-	const frame = buildGuiFrame(
-		"cm-message-dialog",
-		title,
-		`i.mdi.${MESSAGE_ICONS[kind]}.cm-message-icon`,
-		[body.length ? $el("div.cm-message-body", body) : "", $el("div.cm-message-footer", footer)],
-		{ close }
-	);
-	frame.style.zIndex = 1100;
-	frame.firstChild.classList.add(`cm-message-${kind}`);
-	if(detail?.trimEnd().includes("\n")) {
-		frame.firstChild.classList.add("cm-message-wide");
-	}
+	const frame = buildMessageFrame({ title, kind, body, footer, wide: detail?.trimEnd().includes("\n"), close });
 	if(confirm) {
-		const box = frame.firstChild;
-		// A click on the text of the question leaves the focus in the question.
-		box.tabIndex = -1;
-		frame.addEventListener("keydown", (event) => {
-			if(event.key == "Escape") {
-				close();
-			}
-			else if(event.key == "Tab") {
-				const buttons = [...box.querySelectorAll("button")];
-				const [last, next] = event.shiftKey ? [buttons[0], buttons.at(-1)] : [buttons.at(-1), buttons[0]];
-				if(document.activeElement == last || event.shiftKey && document.activeElement == box) {
-					event.preventDefault();
-					next.focus();
-				}
-			}
-		});
+		trapFocus(frame, close);
 		footer[0].focus();
 	}
 	return answered;
 }
 
-export const NO_CONNECTION = "No connection to ComfyUI";
+const NO_CONNECTION = "No connection to ComfyUI";
 
-// For a request of a click that got no answer: ComfyUI is stopped, or this page cannot reach it.
+export class NotLoggedIn extends Error {
+	constructor() {
+		super("This browser is not logged in to the Manager.");
+	}
+}
+
 export function show_no_connection(exception) {
-	show_message({ kind: "error", title: NO_CONNECTION, text: "ComfyUI does not answer, so this cannot be done now.", hint: "Check that ComfyUI is running, then try again.", detail: exception.message });
+	if(exception instanceof NotLoggedIn) {
+		show_message({ kind: "warning", title: "Not logged in", text: exception.message });
+		return;
+	}
+	show_message({ kind: "error", title: NO_CONNECTION, text: NO_ANSWER, hint: "Check that ComfyUI is running, then try again.", detail: exception.message });
+}
+
+export function noAnswerReason(exception) {
+	return exception instanceof NotLoggedIn ? exception.message : NO_CONNECTION;
+}
+
+export function exceptionReason(exception) {
+	return exception instanceof NotLoggedIn ? exception.message : String(exception);
+}
+
+const REFUSED_BY_LOGIN = ["login_required", "login_requires_https", "login_requires_newer_comfyui", "login_session_invalid"];
+
+const login = new LoginDialog(new LoginClient((path, options) => api.fetchApi(`/manager/auth/${path}`, options)));
+let logging_in;
+let was_logged_in = false;
+let was_refused = false;
+
+// The legacy frontend and an older ComfyUI have no feature flags: there the first request that is refused tells it.
+export function isLoginOn() {
+	return was_refused || api.getServerFeature?.("extension.manager.requires_login") === true;
+}
+
+export function canLogOut() {
+	return isLoginOn() && login.status.session_required;
+}
+
+export async function ensureLogin(action_label) {
+	if(!isLoginOn()) {
+		return true;
+	}
+	const lead = action_label && was_logged_in ? `The session has ended. Log in again to go on: ${action_label}` : "";
+	logging_in ??= login.ask(lead)
+		.then((logged_in) => {
+			if(logged_in && !was_logged_in) {
+				was_logged_in = true;
+				api.dispatchEvent(new CustomEvent("cm-logged-in"));
+			}
+			return logged_in;
+		})
+		.finally(() => logging_in = undefined);
+	return logging_in;
+}
+
+export async function logOut() {
+	try {
+		await login.client.logOut();
+		was_logged_in = false;
+	}
+	catch(exception) {
+		show_no_connection(exception);
+	}
+}
+
+export async function isRefusedByLogin(res) {
+	const refused = [401, 403].includes(res.status) && REFUSED_BY_LOGIN.includes((await res.clone().json().catch(() => null))?.error);
+	was_refused ||= refused;
+	return refused;
+}
+
+export async function managerFetch(route, options, action_label) {
+	const res = await api.fetchApi(route, options);
+	if(!await isRefusedByLogin(res)) {
+		return res;
+	}
+	if(!await ensureLogin(action_label)) {
+		throw new NotLoggedIn();
+	}
+	return await api.fetchApi(route, options);
+}
+
+export async function stopQueue() {
+	const stopping = managerFetch('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Stop");
+	if(isLoginOn()) {
+		try {
+			await stopping;
+		}
+		catch(exception) {
+			show_no_connection(exception);
+			return;
+		}
+	}
+	infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
 }
 
 const REFUSED_BY = {
@@ -351,7 +399,7 @@ export async function rebootAPI() {
 	const isConfirmed = await customConfirm("Are you sure you'd like to reboot the server?");
 	if (isConfirmed) {
 		try {
-			const response = await api.fetchApi("/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			const response = await managerFetch("/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Restart");
 			if (response.status == 403) {
 				await handle403Response(response);
 				return false;
@@ -396,11 +444,11 @@ export async function install_pip(packages) {
 
 	let res;
 	try {
-		res = await api.fetchApi("/customnode/install/pip", {
+		res = await managerFetch("/customnode/install/pip", {
 			method: "POST",
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ packages: packages }),
-		});
+		}, "Install PIP packages");
 	}
 	catch(exception) {
 		show_no_connection(exception);
@@ -434,11 +482,11 @@ export async function install_via_git_url(url) {
 
 	let res;
 	try {
-		res = await api.fetchApi("/customnode/install/git_url", {
+		res = await managerFetch("/customnode/install/git_url", {
 			method: "POST",
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ url: url }),
-		});
+		}, "Install via Git URL");
 	}
 	catch(exception) {
 		show_no_connection(exception);
@@ -595,9 +643,9 @@ export function generateUUID() {
 	});
 }
 
-export async function fetchData(route, options) {
+export async function fetchData(route, options, action_label) {
 	let err;
-	const res = await api.fetchApi(route, options).catch(e => {
+	const res = await (action_label ? managerFetch(route, options, action_label) : api.fetchApi(route, options)).catch(e => {
 		err = e;
 	});
 
@@ -706,6 +754,8 @@ export function showTerminal() {
 	}
 }
 
+const isBootId = (id) => /^[0-9a-f]{32}$/.test(id);
+
 // The start of ComfyUI that answers, or nothing when it cannot be read.
 // A Manager from before this route answers 404: that is a start too, one that the start after an update differs from.
 async function bootId() {
@@ -715,11 +765,20 @@ async function bootId() {
 			return "";
 		}
 		const id = await response.text();
-		return /^[0-9a-f]{32}$/.test(id) ? id : undefined;
+		return isBootId(id) ? id : undefined;
 	}
 	catch(exception) {
 		return undefined;
 	}
+}
+
+async function bootIdAfterReconnect() {
+	const id = await bootId();
+	if(id !== undefined || !isLoginOn()) {
+		return id;
+	}
+	const status = await login.client.status().catch(() => ({}));
+	return isBootId(status.boot_id) ? status.boot_id : undefined;
 }
 
 let boot = bootId();
@@ -749,7 +808,7 @@ export function askAfterRestart(ask = askToRefresh) {
 // A connection that came back is not a restart: ComfyUI has restarted when another start of it answers.
 api.addEventListener("reconnected", () => {
 	boot = boot.then(async (before) => {
-		const now = await bootId();
+		const now = await bootIdAfterReconnect();
 		if(before != undefined && now != undefined && now != before) {
 			const ask = after_restart;
 			after_restart = undefined;
@@ -848,15 +907,6 @@ export function getDialogTheme(app) {
 	return light ? "light" : "dark";
 }
 
-export async function copyText(text) {
-	try {
-		await navigator.clipboard.writeText(text);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 function renderPopover($elem, target, options = {}) {
 	// async microtask
 	queueMicrotask(() => {
@@ -916,7 +966,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 
 	try {
 		// Check if queue is busy
-		let stats = await api.fetchApi('/manager/queue/status');
+		let stats = await managerFetch('/manager/queue/status', {}, "Uninstall");
 		stats = await stats.json();
 		if (stats.is_processing) {
 			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
@@ -933,7 +983,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 		let failure;
 		let target_items = [];
 
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		await managerFetch('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Uninstall");
 
 		for (const nodeItem of nodeList) {
 			target_items.push(nodeItem);
@@ -947,11 +997,11 @@ export async function uninstallNodes(nodeList, options = {}) {
 			data.mode = mode;
 			data.ui_id = nodeItem.hash || md5(nodeItem.name || nodeItem.title);
 
-			const res = await api.fetchApi(`/manager/queue/uninstall`, {
+			const res = await managerFetch(`/manager/queue/uninstall`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(data)
-			});
+			}, "Uninstall");
 
 			if (res.status != 200) {
 				const { kind, reason } = await failureOf(res);
@@ -970,7 +1020,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 			// worker, leaving every queued uninstall sitting untouched in the queue
 			// 200 = worker started, 201 = a worker was already running and will pick up
 			// the items just queued - both mean the uninstall is under way
-			const startRes = await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			const startRes = await managerFetch('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Uninstall");
 			if (startRes.status !== 200 && startRes.status !== 201) {
 				errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\n`;
 				onError(errorMsg);
@@ -984,9 +1034,10 @@ export async function uninstallNodes(nodeList, options = {}) {
 		}
 	}
 	catch(exception) {
-		onError(NO_CONNECTION);
+		const reason = noAnswerReason(exception);
+		onError(reason);
 		show_no_connection(exception);
-		return { success: false, error: NO_CONNECTION };
+		return { success: false, error: reason };
 	}
 }
 
@@ -995,7 +1046,7 @@ export async function uninstallNodes(nodeList, options = {}) {
 
 export async function getWorkflowNodeTypes() {
 	try {
-		const res = await fetchData('/customnode/get_node_types_in_workflows');
+		const res = await fetchData('/customnode/get_node_types_in_workflows', {}, "Node Usage Analyzer");
 		
 		if (res.status === 200) {
 			return { success: true, data: res.data };

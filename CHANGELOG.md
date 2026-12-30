@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### The Manager can ask for a login
+
+`login_session` in `config.ini` says who needs a login to use the Manager.
+`disable` is the default, and nothing changes with it. With `always` every
+browser needs one. With `non-loopback` a browser on the machine that runs
+ComfyUI needs none and every other browser does. Any other value turns the
+Manager off, and a dialog says which values there are.
+
+The Manager asks for the login when it is opened, and an action that was
+refused because the session had ended goes on after it. The menu has a **Log
+out** button. `/api/manager/auth/page` is a page of its own for the login, and
+for setting the password on the machine itself. The rest of ComfyUI, such as
+running a workflow, is not covered. A request without a session is answered
+with status 401 and `{"error": "login_required"}`, whatever route of the
+Manager it is for.
+
+The login works only when ComfyUI is started with `--tls-keyfile` and
+`--tls-certfile`. Over HTTP the Manager is off for every browser that needs a
+login, and on the machine itself a dialog shows the lines that make a
+certificate and start ComfyUI with it. It also needs ComfyUI v0.3.76 or later:
+an older one lets every browser read the files of the Manager.
+
+The password is set in the browser with `login_reset_token` of `config.ini`,
+and the Manager then empties that line and makes it a comment again. The login
+is SCRAM-SHA-256 with a first hash of the password in its place, so neither
+the password nor the token is sent, logged or stored. After the third wrong
+one in a row the next try has to wait. A mistake elsewhere in `config.ini` does
+not turn the login off, not even when the update from a ComfyUI before v0.3.76
+moves the file.
+
+A session lasts 7 days at most, and ends for everybody when somebody logs out,
+when a password is set and when ComfyUI restarts. An install or an update takes
+effect with a restart, so the Manager asks for the password again after it.
+
+`cm-cli.py reset-login` turns the login on with a new reset token, and
+`cm-cli.py make-cert` makes a self-signed certificate. It uses `cryptography`,
+which is a requirement of the Manager now.
+
+### Saving a setting keeps the comments of `config.ini`
+
+A setting that the Manager saves changes its own line of `config.ini`.
+Comments, empty lines and the order of the lines stay as they are, where the
+file was written anew before. A `config.ini` gets `login_session` and
+`login_reset_token` as comments when ComfyUI starts.
+
 ### The Snapshot Manager tells the outcome of an action when its list cannot be read again
 
 The Snapshot Manager reads the list of snapshots again after **Save snapshot**,

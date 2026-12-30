@@ -2,7 +2,7 @@ import { api } from "../../scripts/api.js";
 import { app } from "../../scripts/app.js";
 import { $el, ComfyDialog } from "../../scripts/ui.js";
 import { YouMLShareDialog } from "./comfyui-share-youml.js";
-import { customAlert, show_no_connection } from "./common.js";
+import { customAlert, managerFetch, show_no_connection } from "./common.js";
 
 export const SUPPORTED_OUTPUT_NODE_TYPES = [
 	"PreviewImage",
@@ -680,7 +680,7 @@ export class ShareDialog extends ComfyDialog {
 
 			let response;
 			try {
-				response = await api.fetchApi(`/manager/share`, {
+				response = await managerFetch(`/manager/share`, {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify({
@@ -698,7 +698,7 @@ export class ShareDialog extends ComfyDialog {
 						selected_output_index: this.selectedOutputIndex,
 						// potential_output_nodes
 					})
-				});
+				}, "Share");
 			}
 			catch(exception) {
 				show_no_connection(exception);

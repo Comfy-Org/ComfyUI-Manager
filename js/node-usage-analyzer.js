@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { $el } from "../../scripts/ui.js";
 import {
 	manager_instance,
-	fetchData, md5, show_message, customAlert, infoToast, showTerminal,
+	fetchData, managerFetch, md5, show_message, customAlert, infoToast, showTerminal, stopQueue,
 	storeColumnWidth, restoreColumnWidth, loadCss, uninstallNodes,
 	analyzeWorkflowUsage, sizeToBytes, createFlyover, createUIStateManager,
 	sanitizeHTML, safeHref, getDialogTheme, failureOf, outcomeKind, askAfterRestart
@@ -100,10 +100,7 @@ export class NodeUsageAnalyzer {
 			},
 
 			".nu-manager-stop": {
-				click: () => {
-					api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-					infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
-				}
+				click: () => stopQueue()
 			},
 
 			".nu-manager-back": {
@@ -326,7 +323,7 @@ export class NodeUsageAnalyzer {
 	// ===========================================================================================
 
 	async installModels(list, btn) {
-		let stats = await api.fetchApi('/manager/queue/status');
+		let stats = await managerFetch('/manager/queue/status', {}, "Install");
 
 		stats = await stats.json();
 		if (stats.is_processing) {
@@ -341,7 +338,7 @@ export class NodeUsageAnalyzer {
 		let errorMsg = "";
 		let failure;
 
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		await managerFetch('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Install");
 
 		let target_items = [];
 
@@ -356,11 +353,11 @@ export class NodeUsageAnalyzer {
 			const data = item.originalData;
 			data.ui_id = item.hash;
 
-			const res = await api.fetchApi(`/manager/queue/install_model`, {
+			const res = await managerFetch(`/manager/queue/install_model`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(data)
-			});
+			}, "Install");
 
 			if (res.status != 200) {
 				const { kind, reason } = await failureOf(res);
@@ -383,7 +380,7 @@ export class NodeUsageAnalyzer {
 			}
 		}
 		else {
-			await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			await managerFetch('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Install");
 			this.ui.showStop();
 			showTerminal();
 		}
@@ -584,7 +581,7 @@ export class NodeUsageAnalyzer {
 
 		const mode = manager_instance.datasrc_combo.value;
 
-		const nodeListRes = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
+		const nodeListRes = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`, {}, "Node Usage Analyzer");
 		if (nodeListRes.error) {
 			this.showError("Failed to get nodepack list.");
 			this.hideLoading();

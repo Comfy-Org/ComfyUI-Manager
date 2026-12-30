@@ -142,3 +142,75 @@ export function buildGuiFrameCustomHeader(dialogId, customHeader, content, owner
 	);
 	return dialog_mask;
 }
+
+const MESSAGE_ICONS = {
+	error: "mdi-alert-circle-outline",
+	warning: "mdi-alert-outline",
+	done: "mdi-check-circle-outline",
+	info: "mdi-information-outline",
+	progress: "mdi-loading",
+};
+
+export async function copyText(text) {
+	try {
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export function messageDetail(detail) {
+	const lines = detail.trimEnd().split("\n");
+	const icon = $el("i.mdi.mdi-content-copy", { ariaHidden: "true" });
+	const copy = $el("button.cm-ui-button.cm-message-copy", { type: "button", title: "Copy", ariaLabel: "Copy" }, [icon]);
+	copy.onclick = async () => {
+		if(await copyText(detail)) {
+			icon.className = "mdi mdi-check";
+			setTimeout(() => icon.className = "mdi mdi-content-copy", 1500);
+		}
+	};
+	const block = $el("div.cm-message-from-end", [$el("pre", { textContent: lines.join("\n") })]);
+	return $el("div.cm-message-detail", lines.length > 1
+		? [$el("div.cm-message-detail-head", [$el("div.cm-message-last-line", { textContent: lines.at(-1).trim() }), copy]), block]
+		: [$el("div.cm-message-detail-line", [block, copy])]);
+}
+
+export function messageHint(...content) {
+	return $el("p.cm-message-hint", [$el("i.mdi.mdi-information-outline", { ariaHidden: "true" }), $el("span", content)]);
+}
+
+export function buildMessageFrame({ title, kind, icon = MESSAGE_ICONS[kind], body, footer, wide, close }) {
+	const frame = buildGuiFrame(
+		"cm-message-dialog",
+		title,
+		`i.mdi.${icon}.cm-message-icon`,
+		[body.length ? $el("div.cm-message-body", body) : "", $el("div.cm-message-footer", footer)],
+		{ close }
+	);
+	frame.style.zIndex = 1100;
+	frame.firstChild.classList.add(`cm-message-${kind}`);
+	if(wide) {
+		frame.firstChild.classList.add("cm-message-wide");
+	}
+	return frame;
+}
+
+export function trapFocus(frame, close, focusable = "button") {
+	const box = frame.firstChild;
+	// A click on the text of the message leaves the focus in the message.
+	box.tabIndex = -1;
+	frame.addEventListener("keydown", (event) => {
+		if(event.key == "Escape") {
+			close();
+		}
+		else if(event.key == "Tab") {
+			const stops = [...box.querySelectorAll(focusable)];
+			const [last, next] = event.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
+			if(document.activeElement == last || event.shiftKey && document.activeElement == box) {
+				event.preventDefault();
+				next.focus();
+			}
+		}
+	});
+}

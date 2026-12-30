@@ -45,7 +45,7 @@ def _methods() -> str:
     return ",\n".join(
         slice_braced(JS.text(MANAGER), "\n\t" + marker) for marker in [
             "async installNodes(list, btn, title, selected_version)",
-            "async alertIfQueueBusy()",
+            "async alertIfQueueBusy(action_label)",
             "showError(err)",
             "showMessage(msg, color)",
             "showStatus(msg, color)",
@@ -68,6 +68,7 @@ def _run(mode, answer, busy_after_confirm=False):
                 }
                 return {is_processing: false};
             }, text: async () => 'none'}; }};
+        const managerFetch = api.fetchApi;
         const customConfirm = async msg => { confirms.push(msg); return %s; };
         const customAlert = () => {};
         const show_message = () => {};

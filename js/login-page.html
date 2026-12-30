@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ComfyUI Manager login</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/materialdesignicons.min.css">
+<style>
+/* What the message dialogs take from the page of the frontend: the colors of its dark theme and a few classes */
+:root {
+	--background: #171718;
+	--foreground: #fff;
+	--border: #494a50;
+	--ring: #8a8a8a;
+	--accent: #313235;
+	--input: #313235;
+	--primary: #0b8ce9;
+	--destructive: #b33a3a;
+	--warning: #fd9903;
+	--success: #00cd72;
+	--node: #262729;
+	--node-header: #202121;
+	--node-foreground: #a0a0a0;
+	color-scheme: dark;
+}
+body { background: var(--background); font-family: Inter, system-ui, sans-serif; }
+* { box-sizing: border-box; }
+.fixed { position: fixed; }
+.inset-0 { inset: 0; }
+.flex { display: flex; }
+.flex-col { flex-direction: column; }
+.items-center { align-items: center; }
+.justify-center { justify-content: center; }
+.justify-between { justify-content: space-between; }
+.gap-2 { gap: 0.5rem; }
+.min-h-0 { min-height: 0; }
+.cm-login-page .cm-ui-overlay { background: none; pointer-events: none; }
+</style>
+</head>
+<body class="cm-login-page">
+<script type="module">
+import { showLoginPage } from "./page/js/login-dialog.js";
+showLoginPage();
+</script>
+</body>
+</html>

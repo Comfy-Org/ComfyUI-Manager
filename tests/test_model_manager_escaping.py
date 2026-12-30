@@ -351,6 +351,7 @@ class ModelManagerMessageSinkTest(unittest.TestCase):
                             ? {json: async () => ({is_processing: false})}
                             : {status: %d, statusText: '', headers: new Headers({'Content-Type': 'text/plain'}),
                                json: async () => ({}), text: async () => %s}};
+                        const managerFetch = api.fetchApi;
                         const show_message = (message) => messages.dialog = message;
                         %s
                         %s

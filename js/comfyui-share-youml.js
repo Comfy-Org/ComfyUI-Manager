@@ -1,7 +1,6 @@
 import {app} from "../../scripts/app.js";
-import {api} from "../../scripts/api.js";
 import {ComfyDialog, $el} from "../../scripts/ui.js";
-import { customAlert, safeHref } from "./common.js";
+import { customAlert, managerFetch, safeHref } from "./common.js";
 
 const BASE_URL = "https://youml.com";
 //const BASE_URL = "http://localhost:3000";
@@ -367,7 +366,7 @@ export class YouMLShareDialog extends ComfyDialog {
     try {
       let snapshotData = null;
       try {
-        const snapshot = await api.fetchApi(`/snapshot/get_current`)
+        const snapshot = await managerFetch(`/snapshot/get_current`, {}, "Share")
         snapshotData = await snapshot.json()
       } catch (e) {
         console.error("Failed to get snapshot", e)

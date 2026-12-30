@@ -205,6 +205,7 @@ def install(queue_ends_before_the_start_is_answered):
             }
             return {status: 200};
         }};
+        const managerFetch = api.fetchApi;
         const show_message = () => {};
         %s
         %s

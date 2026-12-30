@@ -1,11 +1,11 @@
 import { api } from "../../scripts/api.js";
-import { sleep, handle403Response, show_message, md5, failureOf, askAfterRestart } from "./common.js";
+import { managerFetch, NotLoggedIn, show_no_connection, sleep, handle403Response, show_message, md5, failureOf, exceptionReason, askAfterRestart } from "./common.js";
 
 // Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
 // in the node list, put it in the queue, and wait until the queue has finished it.
 // Returns undefined when the pack was enabled, or the kind and the reason of the failure when it was not.
 async function enableNodePack(target) {
-	const list = await api.fetchApi(`/customnode/getlist?mode=cache&skip_update=true`);
+	const list = await managerFetch(`/customnode/getlist?mode=cache&skip_update=true`, {}, "Enable nodepack");
 	if(list.status != 200) {
 		const { kind, reason } = await failureOf(list);
 		return { kind, reason: `The nodepack list could not be read: ${reason}` };
@@ -22,7 +22,7 @@ async function enableNodePack(target) {
 
 	const ui_id = md5(key);  // the id of this pack's row in the Custom Nodes Manager
 
-	const status = await api.fetchApi('/manager/queue/status');
+	const status = await managerFetch('/manager/queue/status', {}, "Enable nodepack");
 	if((await status.json()).is_processing) {
 		return { kind: "error", reason: "Other tasks are running. Try again when they are done." };
 	}
@@ -48,9 +48,9 @@ async function enableNodePack(target) {
 	// A nodepack from the registry is enabled while the install request is handled, and reported then.
 	api.addEventListener("cm-queue-status", listener);
 	try {
-		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		await managerFetch('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Enable nodepack");
 
-		const response = await api.fetchApi(`/manager/queue/install`, {
+		const response = await managerFetch(`/manager/queue/install`, {
 									method: 'POST',
 									headers: { 'Content-Type': 'application/json' },
 									body: JSON.stringify({
@@ -60,14 +60,14 @@ async function enableNodePack(target) {
 										ui_id,
 										skip_post_install: true
 									})
-								});
+								}, "Enable nodepack");
 
 		if(response.status != 200) {
 			return await failureOf(response);
 		}
 
 		started = true;
-		await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+		await managerFetch('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Enable nodepack");
 
 		// A report that does not reach the page would leave the listener in place, and a later report
 		// for the same row, such as its Disable, would then restart ComfyUI unasked.
@@ -99,7 +99,7 @@ async function tryInstallCustomNode(event) {
 
 		show_message({ kind: "progress", title: "Enabling nodepack", text: `Enabling '${title}'. ComfyUI restarts when it is done.` });
 
-		const failure = await enableNodePack(target).catch((exception) => ({ kind: "error", reason: String(exception) }));
+		const failure = await enableNodePack(target).catch((exception) => ({ kind: "error", reason: exceptionReason(exception) }));
 		if(failure != undefined) {
 			show_message({ kind: failure.kind, title: "Nodepack not enabled", lists: [{ items: [{ name: title, reason: failure.reason }] }] });
 			return false;
@@ -116,9 +116,13 @@ async function tryInstallCustomNode(event) {
 
 		let response;
 		try {
-			response = await api.fetchApi("/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			response = await managerFetch("/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Restart");
 		}
 		catch(exception) {
+			if(exception instanceof NotLoggedIn) {
+				show_no_connection(exception);
+				return false;
+			}
 			// The server restarts without answering.
 		}
 
