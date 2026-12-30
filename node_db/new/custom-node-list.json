@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "mintdotgg",
+            "title": "Mint Free 3D Models",
+            "id": "comfyui-mint-3d-models",
+            "reference": "https://github.com/mintdotgg/ComfyUI-Mint-3D-Models",
+            "files": [
+                "https://github.com/mintdotgg/ComfyUI-Mint-3D-Models"
+            ],
+            "install_type": "git-clone",
+            "description": "One node that finds a free CC0 3D model by name and downloads it as GLB for the Preview 3D and Load 3D nodes, with a preview image. The library has more than 9,000 models: most were made with AI by Mint, others by Poly Haven, Kenney, Quaternius and the Smithsonian. No account, key or extra Python packages."
+        },
+        {
             "author": "1ouxilisi",
             "title": "ComfyUI-Storyboard",
             "reference": "https://github.com/1ouxilisi/comfyui-storyboard",
