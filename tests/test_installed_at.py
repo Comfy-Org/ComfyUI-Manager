@@ -227,6 +227,61 @@ emit({'native': native, 'expected': expected, 'unknown': unknown, 'unavailable':
         self.assertEqual(data['old_windows'], data['expected'])
         self.assertIsNone(data['new_windows_without_birth'])
 
+    def test_listing_probes_birthtimes_off_event_loop(self):
+        data = run('''
+import threading
+REGISTRY.clear()
+NODE_LIST.clear()
+for i in range(12):
+    node_id = f'comfyui-probe-{i}'
+    REGISTRY.append({'id': node_id, 'name': node_id, 'repository': f'https://github.com/example/{node_id}',
+        'publisher': {'name':'example'}, 'description':'', 'latest_version':{'version':'1.0.0'}})
+    pack(nodes / node_id, node_id, '1.0.0')
+expected = {node['id']: stamp(nodes / node['id']) for node in REGISTRY}
+async def check():
+    loop = asyncio.get_running_loop()
+    caller = threading.get_ident()
+    actual = core.installed_at_of
+    events = []
+    probes = []
+    heartbeat = threading.Event()
+    folder_threads = []
+    worker_threads = set()
+    actual_folders = manager.installed_folders_of
+    def tick():
+        events.append(len(probes))
+        heartbeat.set()
+    def tracked(path):
+        worker_threads.add(threading.get_ident())
+        if not probes:
+            loop.call_soon_threadsafe(tick)
+            # In a worker, wait for the real event-loop callback. On the
+            # broken inline path do not block artificially; assertions fail.
+            if threading.get_ident() != caller:
+                assert heartbeat.wait(2), 'event loop did not run during birth-time collection'
+        probes.append(path)
+        return actual(path)
+    def folders(node_id):
+        folder_threads.append(threading.get_ident())
+        result = actual_folders(node_id)
+        # The same underlying folder must not be probed twice in one listing.
+        return result + result
+    with mock.patch.object(core, 'installed_at_of', side_effect=tracked), \
+         mock.patch.object(manager, 'installed_folders_of', side_effect=folders):
+        rows = await core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache')
+    await asyncio.sleep(0)
+    emit({'probes': len(probes), 'unique': len(set(probes)), 'callback_after': events[0],
+          'off_loop': caller not in worker_threads, 'snapshots_on_loop': all(t == caller for t in folder_threads),
+          'stamps': {k: row.get('installed_at') for k, row in rows.items()}, 'expected': expected})
+asyncio.run(check())
+''')
+        self.assertEqual(data['stamps'], data['expected'])
+        self.assertEqual(data['probes'], 12)
+        self.assertEqual(data['unique'], 12)
+        self.assertTrue(data['snapshots_on_loop'])
+        self.assertTrue(data['off_loop'])
+        self.assertLess(data['callback_after'], data['probes'])
+
     def test_multiple_versions_use_earliest_known_folder_birth(self):
         data = run('''
 old = pack(nodes / '.disabled' / 'comfyui-foo@1_0_0', 'comfyui-foo', '1.0.0')

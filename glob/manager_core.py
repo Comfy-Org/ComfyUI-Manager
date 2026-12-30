@@ -1982,19 +1982,6 @@ def installed_at_of(fullpath):
     return stamp.isoformat(timespec='seconds')
 
 
-def add_installed_at(row, node_id, stamp_cache):
-    """The earliest known birth time among the pack's current folders."""
-    stamps = []
-    for folder in unified_manager.installed_folders_of(node_id):
-        if folder not in stamp_cache:
-            stamp_cache[folder] = installed_at_of(folder)
-        stamp = stamp_cache[folder]
-        if stamp is not None:
-            stamps.append(stamp)
-    if stamps:
-        row['installed_at'] = min(stamps, key=datetime.fromisoformat)
-
-
 def installed_pack_entry(fullpath, enabled):
     info = identify_node_pack_from_path(fullpath)
     if info is not None:
@@ -3555,8 +3542,13 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
     await unified_manager.reload(regsitry_cache_mode)
 
     res = await unified_manager.get_custom_nodes(channel, mode)
-    # Cache only within this listing, never across install/uninstall requests.
-    stamp_cache = {}
+    # Snapshot manager state on the event loop before collecting timestamps.
+    installed_rows = []
+
+    def queue_installed_at(row, node_id):
+        folders = tuple(unified_manager.installed_folders_of(node_id))
+        if folders:
+            installed_rows.append((row, folders))
 
     # collect pure cnr ids (i.e. not exists in custom-node-list.json)
     # populate state/updatable field to non-pure cnr nodes
@@ -3609,7 +3601,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, cnr_id)
 
-            add_installed_at(v, cnr_id, stamp_cache)
+            queue_installed_at(v, cnr_id)
 
             if 'version' not in v:
                 v['version'] = cnr['latest_version']['version']
@@ -3635,7 +3627,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, k)
 
-            add_installed_at(v, k, stamp_cache)
+            queue_installed_at(v, k)
 
     # add items for pure cnr nodes
     if normalize_channel(channel) == DEFAULT_CHANNEL:
@@ -3690,9 +3682,19 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(item, cnr_id)
 
-            add_installed_at(item, cnr_id, stamp_cache)
+            queue_installed_at(item, cnr_id)
 
             res[cnr_id] = item
+
+    if installed_rows:
+        # Probe each folder once in a worker. Linux birth-time fallback runs
+        # stat subprocesses, which must not block other server requests.
+        paths = tuple(dict.fromkeys(folder for _, folders in installed_rows for folder in folders))
+        stamp_cache = await asyncio.to_thread(lambda: {folder: installed_at_of(folder) for folder in paths})
+        for row, folders in installed_rows:
+            stamps = [stamp_cache[folder] for folder in folders if stamp_cache[folder] is not None]
+            if stamps:
+                row['installed_at'] = min(stamps, key=datetime.fromisoformat)
 
     return res
 
