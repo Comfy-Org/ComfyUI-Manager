@@ -3,10 +3,11 @@
 Issue #1788 asks for an installed date next to the existing updated date,
 and #842 asks for the same column so recently installed packs can be found
 and uninstalled. The date comes from the installed folder itself: its
-creation time on Windows, its metadata change time elsewhere.
+creation time when the filesystem exposes it, or no date otherwise.
 """
 import os
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from js_lift import NODE, TEXT_OF_HTML, JsSource, run_node
@@ -18,7 +19,9 @@ JS = JsSource(JS_DIR)
 CUSTOM_NODES_SRC = (JS_DIR / "custom-nodes-manager.js").read_text(encoding="utf-8")
 
 PRELUDE = '''
-import asyncio, pathlib
+import asyncio, pathlib, time, subprocess
+from unittest import mock
+from types import SimpleNamespace
 import cnr_utils
 core = manager_core
 nodes = pathlib.Path(tmp) / 'custom_nodes'
@@ -63,7 +66,20 @@ def pack(path, project_name, version):
     return path
 
 def stamp(path):
-    return core.datetime.fromtimestamp(os.stat(path).st_ctime, tz=core.timezone.utc).astimezone().isoformat(timespec='seconds')
+    info = os.stat(path)
+    birth = getattr(info, 'st_birthtime', None)
+    if birth is None and sys.platform == 'win32' and sys.version_info < (3, 12):
+        # Legacy Windows Python reports creation, not metadata change, as ctime.
+        birth = info.st_ctime
+    elif birth is None and sys.platform.startswith('linux'):
+        try:
+            # Independent coreutils birth-time probe; zero means unavailable.
+            birth = int(subprocess.check_output(['stat', '-Lc', '%W', '--', str(path)], text=True).strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            birth = None
+    if birth is None or birth <= 0:
+        return None
+    return core.datetime.fromtimestamp(birth, tz=core.timezone.utc).astimezone().isoformat(timespec='seconds')
 
 def emit(value):
     print()
@@ -99,8 +115,134 @@ emit({
         self.assertEqual(data['baz_at'], data['baz_stamp'])
         self.assertEqual(data['bar_state'], 'not-installed')
         self.assertIsNone(data['bar_at'])
-        self.assertIn('T', data['foo_at'])
-        self.assertTrue(data['foo_at'][-6] == '+' or data['foo_at'][-6] == '-', data['foo_at'])
+        if data['foo_at'] is not None:
+            self.assertIn('T', data['foo_at'])
+            self.assertIn(data['foo_at'][-6], '+-')
+
+    def test_installed_date_survives_file_change_and_disable_enable(self):
+        data = run('''
+foo = pack(nodes / 'ComfyUI-Foo', 'comfyui-foo', '1.0.1')
+(nodes / '.disabled').mkdir()
+asyncio.run(manager.reload('cache'))
+first = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))['ComfyUI-Foo'].get('installed_at')
+birth = stamp(foo)
+ctime = os.stat(foo).st_ctime_ns
+time.sleep(1.05)
+(foo / 'new.py').write_text('# created by update')
+changed_ctime = os.stat(foo).st_ctime_ns
+updated = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))['ComfyUI-Foo'].get('installed_at')
+disabled = manager.unified_disable('comfyui-foo', False).result
+after_disable = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))['ComfyUI-Foo'].get('installed_at')
+enabled = manager.unified_enable('comfyui-foo', '1.0.1').result
+after_enable = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))['ComfyUI-Foo'].get('installed_at')
+emit({'birth': birth, 'first': first, 'updated': updated, 'after_disable': after_disable,
+      'after_enable': after_enable, 'disabled': disabled, 'enabled': enabled, 'ctime_changed': changed_ctime != ctime,
+      'platform': sys.platform})
+''')
+        self.assertTrue(data['disabled'])
+        self.assertTrue(data['enabled'])
+        if data['platform'] != 'win32':
+            self.assertTrue(data['ctime_changed'])
+        for field in ('first', 'updated', 'after_disable', 'after_enable'):
+            self.assertEqual(data[field], data['birth'], field)
+
+    @unittest.skipIf(os.name == 'nt', 'uses the native non-Windows manager git-pull path')
+    def test_installed_date_survives_manager_git_update(self):
+        data = run('''
+source = pathlib.Path(tmp) / 'source'
+source.mkdir()
+repo = core.git.Repo.init(source)
+with repo.config_writer() as config:
+    config.set_value('user', 'name', 'Test')
+    config.set_value('user', 'email', 'test@example.invalid')
+(source / '__init__.py').write_text('NODE_CLASS_MAPPINGS = {}')
+repo.index.add(['__init__.py'])
+repo.index.commit('initial')
+folder = nodes / 'clone'
+cloned = core.git.Repo.clone_from(str(source), folder)
+cloned.close()
+first = core.installed_at_of(folder)
+birth = stamp(folder)
+ctime = os.stat(folder).st_ctime_ns
+time.sleep(1.05)
+(source / 'new.py').write_text('# created by update')
+repo.index.add(['new.py'])
+repo.index.commit('add file')
+repo.close()
+result = manager.repo_update(str(folder), return_postinstall=True, instant_execution=True)
+second = core.installed_at_of(folder)
+emit({'first': first, 'birth': birth, 'after_update': second, 'success': result.result,
+      'new_file': (folder / 'new.py').is_file(), 'ctime_changed': os.stat(folder).st_ctime_ns != ctime})
+''')
+        self.assertTrue(data['success'])
+        self.assertTrue(data['new_file'])
+        self.assertTrue(data['ctime_changed'])
+        self.assertEqual(data['first'], data['birth'])
+        self.assertEqual(data['after_update'], data['birth'])
+
+    def test_native_birth_time_and_unavailable_linux_birth(self):
+        data = run('''
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_birthtime=100, st_ctime=200)):
+    native = core.installed_at_of('pack')
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_ctime=200)), \
+     mock.patch.object(core.platform, 'system', return_value='Linux'), \
+     mock.patch.object(core.subprocess, 'check_output', return_value='0\\n'):
+    unknown = core.installed_at_of('pack')
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_ctime=200)), \
+     mock.patch.object(core.platform, 'system', return_value='Linux'), \
+     mock.patch.object(core.subprocess, 'check_output', side_effect=FileNotFoundError):
+    unavailable = core.installed_at_of('pack')
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_ctime=200)), \
+     mock.patch.object(core.platform, 'system', return_value='Linux'), \
+     mock.patch.object(core.subprocess, 'check_output', side_effect=subprocess.TimeoutExpired('stat', 1)):
+    timed_out = core.installed_at_of('pack')
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_ctime=200)), \
+     mock.patch.object(core.platform, 'system', return_value='Linux'), \
+     mock.patch.object(core.subprocess, 'check_output', return_value='100') as probe:
+    linux = core.installed_at_of('-pack')
+    safe_args = probe.call_args is not None and probe.call_args.args[0][-2:] == ['--', '-pack']
+    safe_timeout = probe.call_args is not None and probe.call_args.kwargs.get('timeout') == 1
+    shell = probe.call_args is not None and probe.call_args.kwargs.get('shell', False)
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_ctime=100)), \
+     mock.patch.object(core.platform, 'system', return_value='Windows'), \
+     mock.patch.object(core.sys, 'version_info', (3, 11)):
+    old_windows = core.installed_at_of('pack')
+with mock.patch.object(core.os, 'stat', return_value=SimpleNamespace(st_ctime=100)), \
+     mock.patch.object(core.platform, 'system', return_value='Windows'), \
+     mock.patch.object(core.sys, 'version_info', (3, 12)):
+    new_windows_without_birth = core.installed_at_of('pack')
+expected = core.datetime.fromtimestamp(100, tz=core.timezone.utc).astimezone().isoformat(timespec='seconds')
+emit({'native': native, 'expected': expected, 'unknown': unknown, 'unavailable': unavailable,
+      'timed_out': timed_out, 'linux': linux, 'safe_args': safe_args, 'safe_timeout': safe_timeout, 'shell': shell,
+      'old_windows': old_windows, 'new_windows_without_birth': new_windows_without_birth})
+''')
+        self.assertEqual(data['native'], data['expected'])
+        self.assertIsNone(data['unknown'])
+        self.assertIsNone(data['unavailable'])
+        self.assertIsNone(data['timed_out'])
+        self.assertEqual(data['linux'], data['expected'])
+        self.assertTrue(data['safe_args'])
+        self.assertTrue(data['safe_timeout'])
+        self.assertFalse(data['shell'])
+        self.assertEqual(data['old_windows'], data['expected'])
+        self.assertIsNone(data['new_windows_without_birth'])
+
+    def test_multiple_versions_use_earliest_known_folder_birth(self):
+        data = run('''
+old = pack(nodes / '.disabled' / 'comfyui-foo@1_0_0', 'comfyui-foo', '1.0.0')
+time.sleep(1.05)
+new = pack(nodes / 'ComfyUI-Foo', 'comfyui-foo', '1.0.1')
+asyncio.run(manager.reload('cache'))
+rows = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))
+emit({'old': stamp(old), 'new': stamp(new), 'actual': rows['ComfyUI-Foo'].get('installed_at'),
+      'folder_count': len(manager.installed_folders_of('comfyui-foo'))})
+''')
+        self.assertEqual(data['folder_count'], 2)
+        candidates = [s for s in (data['old'], data['new']) if s is not None]
+        if candidates:
+            self.assertEqual(data['actual'], min(candidates, key=datetime.fromisoformat))
+        else:
+            self.assertIsNone(data['actual'])
 
 
 def _lift_installed_formatter() -> str:

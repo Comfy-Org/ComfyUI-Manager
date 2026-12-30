@@ -1952,20 +1952,47 @@ def flag_invalid_installation(row, node_id):
 
 
 def installed_at_of(fullpath):
-    """The installed folder date as an offset-aware local ISO string, or None.
+    """Best available installed folder birth time, as local ISO with offset.
 
-    The folder creation time on Windows. Elsewhere there is no portable
-    creation time, so the metadata change time stands in for it: it moves
-    when the pack folder entries change, which is what an install does.
-    The offset keeps the instant intact when the browser showing the
-    list runs in a different time zone than this server.
+    This is filesystem creation time, not an install history for moved or
+    copied packs. Metadata change time is not a substitute: updating or
+    enabling/disabling a pack can change it. Return None if birth time is
+    unavailable rather than displaying a misleading install date.
     """
     try:
-        stamp = datetime.fromtimestamp(os.stat(fullpath).st_ctime, tz=timezone.utc).astimezone()
-    except OSError:
+        info = os.stat(fullpath)
+        birth = getattr(info, 'st_birthtime', None)
+        if birth is None:
+            if platform.system() == 'Windows' and sys.version_info < (3, 12):
+                # On legacy Windows Python only, st_ctime is creation time.
+                birth = info.st_ctime
+            elif platform.system() == 'Linux':
+                # Linux os.stat does not expose birth time on older Python.
+                # GNU stat reports zero when the filesystem cannot provide it.
+                birth = int(subprocess.check_output(
+                    ['stat', '-Lc', '%W', '--', os.fspath(fullpath)],
+                    stderr=subprocess.DEVNULL, text=True, timeout=1,
+                ).strip())
+        if birth is None or birth <= 0:
+            return None
+        stamp = datetime.fromtimestamp(birth, tz=timezone.utc).astimezone()
+    except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
         return None
 
     return stamp.isoformat(timespec='seconds')
+
+
+def add_installed_at(row, node_id, stamp_cache):
+    """The earliest known birth time among the pack's current folders."""
+    stamps = []
+    for folder in unified_manager.installed_folders_of(node_id):
+        if folder not in stamp_cache:
+            stamp_cache[folder] = installed_at_of(folder)
+        stamp = stamp_cache[folder]
+        if stamp is not None:
+            stamps.append(stamp)
+    if stamps:
+        row['installed_at'] = min(stamps, key=datetime.fromisoformat)
 
 
 def installed_pack_entry(fullpath, enabled):
@@ -3528,6 +3555,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
     await unified_manager.reload(regsitry_cache_mode)
 
     res = await unified_manager.get_custom_nodes(channel, mode)
+    # Cache only within this listing, never across install/uninstall requests.
+    stamp_cache = {}
 
     # collect pure cnr ids (i.e. not exists in custom-node-list.json)
     # populate state/updatable field to non-pure cnr nodes
@@ -3580,11 +3609,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, cnr_id)
 
-            installed_folders = unified_manager.installed_folders_of(cnr_id)
-            if installed_folders:
-                stamp = installed_at_of(installed_folders[0])
-                if stamp is not None:
-                    v['installed_at'] = stamp
+            add_installed_at(v, cnr_id, stamp_cache)
 
             if 'version' not in v:
                 v['version'] = cnr['latest_version']['version']
@@ -3610,11 +3635,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, k)
 
-            installed_folders = unified_manager.installed_folders_of(k)
-            if installed_folders:
-                stamp = installed_at_of(installed_folders[0])
-                if stamp is not None:
-                    v['installed_at'] = stamp
+            add_installed_at(v, k, stamp_cache)
 
     # add items for pure cnr nodes
     if normalize_channel(channel) == DEFAULT_CHANNEL:
@@ -3669,11 +3690,7 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(item, cnr_id)
 
-            installed_folders = unified_manager.installed_folders_of(cnr_id)
-            if installed_folders:
-                stamp = installed_at_of(installed_folders[0])
-                if stamp is not None:
-                    item['installed_at'] = stamp
+            add_installed_at(item, cnr_id, stamp_cache)
 
             res[cnr_id] = item
 
