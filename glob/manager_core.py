@@ -2507,9 +2507,10 @@ def execute_install_script(url, repo_path, lazy_mode=False, instant_execution=Fa
     install_script_path = os.path.join(repo_path, "install.py")
     requirements_path = os.path.join(repo_path, "requirements.txt")
 
+    res = True
     if lazy_mode:
         install_cmd = ["#LAZY-INSTALL-SCRIPT",  sys.executable]
-        try_install_script(url, repo_path, install_cmd)
+        res = try_install_script(url, repo_path, install_cmd) is not False
     else:
         if os.path.exists(requirements_path) and not no_deps:
             print("Install: pip packages")
@@ -2517,15 +2518,29 @@ def execute_install_script(url, repo_path, lazy_mode=False, instant_execution=Fa
             for line in manager_util.read_requirements_lines(requirements_path):
                 install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
                 if install_args:
-                    try_install_script(url, repo_path, manager_util.make_pip_cmd(["install", *install_args]), instant_execution=instant_execution)
+                    try:
+                        failed = try_install_script(url, repo_path, manager_util.make_pip_cmd(["install", *install_args]), instant_execution=instant_execution) is False
+                    except subprocess.CalledProcessError:
+                        # The base CLI runner uses check_call, so a nonzero exit raises
+                        # instead of returning a code like the server runner does. Record
+                        # it as this command failing and carry on with the rest of the batch.
+                        failed = True
+                    if failed:
+                        res = False
             pip_fixer.fix_broken()
 
         if os.path.exists(install_script_path):
             print("Install: install script")
             install_cmd = [sys.executable, "install.py"]
-            try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
+            try:
+                failed = try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution) is False
+            except subprocess.CalledProcessError:
+                # Same check_call runner as above: record the failure and finish the batch.
+                failed = True
+            if failed:
+                res = False
 
-    return True
+    return res
 
 
 def git_repo_update_check_with(path):
@@ -2744,7 +2759,8 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
                 repo.git.clear_cache()
                 repo.close()
 
-            execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps)
+            if not execute_install_script(url, repo_path, instant_execution=instant_execution, no_deps=no_deps):
+                return result.fail(f"Install script failed: {url}. The clone remains in '{repo_path}' and a rerun will skip it as installed, so remove that folder before retrying.")
             print("Installation was successful.")
             return result.with_target(repo_path)
 
@@ -3033,7 +3049,8 @@ def update_to_stable_comfyui(repo_path):
     else:
         logging.info(f"[ComfyUI-Manager] Updating ComfyUI: {current_tag} -> {latest_tag}")
         repo.git.checkout(tag_ref.name)
-        execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False)
+        if not execute_install_script("ComfyUI", repo_path, instant_execution=False, no_deps=False):
+            raise ValueError(f"Failed to execute ComfyUI post-install scripts: {repo_path}")
         return 'updated', latest_tag
 
 
@@ -3088,7 +3105,8 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
 
     if commit_hash != remote_commit_hash:
         git_pull(repo_path)
-        execute_install_script("ComfyUI", repo_path, instant_execution=instant_execution, no_deps=no_deps)
+        if not execute_install_script("ComfyUI", repo_path, instant_execution=instant_execution, no_deps=no_deps):
+            raise ValueError(f"Failed to execute ComfyUI post-install scripts: {repo_path}")
         return "updated"
     elif is_switched:
         return "updated"

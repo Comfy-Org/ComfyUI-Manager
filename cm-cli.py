@@ -230,6 +230,8 @@ def install_node(node_spec_str, is_all=False, cnt_msg='', **kwargs):
             print(f"\nAvailable version of '{node_name}'")
             show_versions(node_name)
             print("")
+            if exit_on_fail:
+                sys.exit(1)
         else:
             print(f"ERROR: An error occurred while installing '{node_name}'.\n{res.msg}", style="bold red")
             if exit_on_fail:
@@ -1005,6 +1007,35 @@ def cli_only_mode(
         exit(1)
 
 
+def missing_workflow_specs(custom_nodes):
+    specs = []
+    for url, info in custom_nodes.items():
+        if info.get('state') != 'not-installed':
+            continue
+        cnr = unified_manager.get_cnr_by_repo(url)
+        specs.append(cnr['id'] if cnr else url)
+    return sorted(specs)
+
+
+def install_missing_workflow_packs(custom_nodes):
+    specs = missing_workflow_specs(custom_nodes)
+    incomplete = []
+    for i, spec in enumerate(specs, 1):
+        if spec.split('?', 1)[0].split('#', 1)[0].rstrip('/').endswith('.py'):
+            print(f"SKIP single-file nodepack, install it manually: {spec}", style="bold yellow")
+            incomplete.append(spec)
+            continue
+        try:
+            install_node(spec, cnt_msg=f'[{i}/{len(specs)}]', exit_on_fail=True)
+        except SystemExit as e:
+            if e.code:
+                incomplete.append(spec)
+        except Exception as e:
+            print(f"ERROR: installing '{spec}' failed: {e}", style="bold red")
+            incomplete.append(spec)
+    return specs, incomplete
+
+
 @app.command(
     "deps-in-workflow", help="Generate dependencies file from workflow (.json/.png)"
 )
@@ -1029,7 +1060,15 @@ def deps_in_workflow(
         user_directory: str = typer.Option(
             None,
             help="user directory"
-        )
+        ),
+        install_missing: Annotated[
+            Optional[bool],
+            typer.Option(
+                "--install-missing",
+                show_default=False,
+                help="Install nodepacks that are not installed yet",
+            ),
+        ] = False,
 ):
     cmd_ctx.set_user_directory(user_directory)
     cmd_ctx.set_channel_mode(channel, mode)
@@ -1058,6 +1097,16 @@ def deps_in_workflow(
         json.dump(res, output_file, indent=4)
 
     print(f"Workflow dependencies are being saved into {output_path}.")
+
+    if install_missing:
+        pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), comfy_path, core.manager_files_path)
+        missing, incomplete = install_missing_workflow_packs(custom_nodes)
+        pip_fixer.fix_broken()
+        if incomplete:
+            print(f"ERROR: could not install {len(incomplete)} nodepack(s): {incomplete}", style="bold red")
+            exit(1)
+        if not missing:
+            print("No missing nodepacks to install.")
 
 
 @app.command("save-snapshot", help="Save a snapshot of the current ComfyUI environment. If output path isn't provided. Save to ComfyUI-Manager/snapshots path.")
