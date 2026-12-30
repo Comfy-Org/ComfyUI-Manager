@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, the update check of the legacy UI reads the output of the
+  helper process of a git nodepack also when it is not UTF-8, as it is when a
+  message of git names a folder with a letter outside ASCII and the helper
+  writes it in the code page of Windows. Such a nodepack was reported as
+  `Failed to check state of the git nodepack` and shown without an update. A
+  `Fetch error` report now also shows what the helper wrote to its error
+  stream, which is where the reason is when the helper could not start.
+
 ## [4.8] - 2026-12-28
 
 ### Added
