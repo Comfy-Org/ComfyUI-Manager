@@ -137,7 +137,7 @@ def fix_broken(monkeypatch, tmp_path, caplog, commands_sent_before_each_list, se
     def run(installed_before, left_by_the_nodepack, recorded_files=None, torch_requires=(), failing_commands=(),
             unresolved=(), tool=PIP, not_working=(), installed_by_the_restore=None, in_real_subprocesses=False,
             torch_at_construction=None, uv_version="0.13.9", check_time_limit=None, removed_files=(),
-            free_space=10 ** 12):
+            free_space=10 ** 12, explicit_install=None, explicit_install_before=None):
         before = {**FRONTEND_INSTALLED, **installed_before}
         after = {**FRONTEND_INSTALLED, **left_by_the_nodepack}
 
@@ -234,6 +234,8 @@ def fix_broken(monkeypatch, tmp_path, caplog, commands_sent_before_each_list, se
         fixer = MANAGER_UTIL.PIPFixer(before, str(tmp_path), None)
         if torch_at_construction is not None:
             sys.path.remove(str(site_at_construction))
+        if explicit_install is not None:
+            fixer.accept_explicit_pip_install(explicit_install, explicit_install_before)
         fixer.fix_broken()
 
         installs = [command for command in commands if not command.endswith(" --dry-run")]
@@ -311,6 +313,147 @@ def test_an_install_without_torchaudio_is_not_reported_as_without_pytorch(fix_br
 def test_a_nodepack_that_changed_only_torchaudio_starts_no_restore(fix_broken, caplog, before, after):
     assert fix_broken(before, after) == []
     assert problems(caplog) == []
+
+
+def test_pip_install_packages_reads_the_pip_dialog_command():
+    typed = [sys.executable, '-m', 'pip', 'install', '-U', '--pre', 'torch', 'torchvision', 'torchaudio',
+             '--index-url', 'https://download.pytorch.org/whl/nightly/cpu']
+    assert MANAGER_UTIL.pip_install_packages(typed) == {'torch', 'torchvision', 'torchaudio'}
+    assert MANAGER_UTIL.pip_install_packages(['python', 'install.py']) == set()
+    assert MANAGER_UTIL.pip_install_packages(
+        [*PIP, 'install', 'torch==2.14.0', '--extra-index-url', 'https://example.invalid/simple']) == {'torch'}
+    assert MANAGER_UTIL.pip_install_packages([*PIP, 'install', '-U', '--only-binary', 'torch', 'numpy']) == {'numpy'}
+    assert MANAGER_UTIL.pip_install_packages([*PIP, 'install', '-U', '--only-binary=torch', 'numpy']) == {'numpy'}
+    assert MANAGER_UTIL.pip_install_packages([*PIP, 'install', '-U', '--no-binary', 'torch', 'numpy']) == {'numpy'}
+    assert MANAGER_UTIL.pip_install_packages([*PIP, 'install', '-U', '--no-binary=torch', 'numpy']) == {'numpy'}
+    assert MANAGER_UTIL.pip_install_packages([*PIP, 'install', "torch;python_version<'0'"]) == set()
+    assert MANAGER_UTIL.pip_install_packages([*PIP, 'install', "torch;python_version>='0'"]) == {'torch'}
+
+
+def test_a_torch_install_the_user_asked_for_is_not_rolled_back(fix_broken, caplog):
+    nightly = {"torch": "2.15.0.dev20251230", "torchvision": "0.30.0.dev20251230",
+               "torchaudio": "2.12.0.dev20251230"}
+    typed = [sys.executable, '-m', 'pip', 'install', '-U', '--pre', 'torch', 'torchvision', 'torchaudio',
+             '--index-url', 'https://download.pytorch.org/whl/nightly/cpu']
+    assert fix_broken(NO_LABEL, nightly, explicit_install=typed) == []
+    assert ("[ComfyUI-Manager] keep the PyTorch packages from the pip installer: "
+            "torch 2.15.0.dev20251230, torchvision 0.30.0.dev20251230, torchaudio 2.12.0.dev20251230") in caplog.messages
+    assert problems(caplog) == []
+
+
+def test_a_torchvision_install_that_moves_torch_keeps_torch_with_it(fix_broken, caplog):
+    # pip upgrades torch to the build the named torchvision needs while the dialog command runs.
+    after = {"torch": "2.15.0", "torchvision": "0.30.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '-U', 'torchvision']
+    assert fix_broken(NO_LABEL, after, explicit_install=typed,
+                      explicit_install_before=dict(NO_LABEL)) == []
+    assert ("[ComfyUI-Manager] keep the PyTorch packages from the pip installer: "
+            "torch 2.15.0, torchvision 0.30.0") in caplog.messages
+    assert problems(caplog) == []
+
+
+def test_a_torch_change_already_there_before_the_dialog_is_still_restored(fix_broken, caplog):
+    # A nodepack moved torch before the dialog ran. Naming torchvision afterwards does not accept that torch.
+    after = {"torch": "2.15.0", "torchvision": "0.30.0"}
+    before_command = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '-U', 'torchvision']
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed,
+                          explicit_install_before=before_command)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert ("[ComfyUI-Manager] keep the PyTorch packages from the pip installer: "
+            "torchvision 0.30.0") in caplog.messages
+
+
+def test_a_dry_run_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog):
+    # --dry-run installs nothing, so a torch a nodepack already moved is not accepted as asked for.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '--dry-run', 'torch==2.16.0']
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+def test_a_false_marker_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog):
+    # pip skips a requirement whose environment marker is false, so it does not accept the installed torch.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '--no-index', "torch;python_version<'0'"]
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+def test_a_targeted_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog):
+    # A --target install lands outside this environment, so it does not accept the installed torch.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '--target', '/tmp/torch-test', 'torch']
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+def test_an_abbreviated_dry_run_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog):
+    # pip reads --dry-r as --dry-run, which installs nothing.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '--dry-r', 'torch==2.16.0']
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+@pytest.mark.parametrize("typed", [
+    [sys.executable, '-m', 'pip', 'install', '--targ', '/tmp/torch-test', 'torch'],
+    [sys.executable, '-m', 'pip', 'install', '--targ=/tmp/torch-test', 'torch'],
+], ids=["spaced", "equals"])
+def test_an_abbreviated_targeted_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog, typed):
+    # pip reads --targ as --target, which lands outside this environment.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+@pytest.mark.parametrize("typed", [
+    [sys.executable, '-m', 'pip', 'install', '--prefix', '/tmp/torch-test', 'torch'],
+    [sys.executable, '-m', 'pip', 'install', '--prefi', '/tmp/torch-test', 'torch'],
+], ids=["prefix", "abbreviated prefix"])
+def test_a_prefixed_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog, typed):
+    # A --prefix outside this environment installs there, not here.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+def test_a_rooted_dialog_command_does_not_accept_the_installed_torch(fix_broken, caplog):
+    # A --root outside this environment installs under that root, not here.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '--root', '/tmp/torch-test', 'torch']
+    commands = fix_broken(NO_LABEL, after, explicit_install=typed)
+    assert any(command.startswith("install torch===") for command in commands)
+    assert not any(message.startswith("[ComfyUI-Manager] keep the PyTorch packages")
+                   for message in caplog.messages)
+
+
+@pytest.mark.parametrize("option", [
+    ['--pre'],
+    ['--prefer-binary'],
+    ['--root-user-action', 'ignore'],
+    ['--prefix=' + sys.prefix],
+    ['--root', os.path.splitdrive(sys.prefix)[0] + os.sep],
+], ids=["pre", "prefer-binary", "root-user-action", "prefix here", "root here"])
+def test_a_dialog_command_for_this_environment_still_accepts_the_installed_torch(fix_broken, caplog, option):
+    # Options that install here, or do not redirect the install, still accept the asked-for torch.
+    after = {"torch": "2.15.0", "torchvision": "0.29.0"}
+    typed = [sys.executable, '-m', 'pip', 'install', '-U', *option, 'torch']
+    assert fix_broken(NO_LABEL, after, explicit_install=typed) == []
+    assert ("[ComfyUI-Manager] keep the PyTorch packages from the pip installer: "
+            "torch 2.15.0") in caplog.messages
 
 
 @pytest.mark.parametrize("before, index", [

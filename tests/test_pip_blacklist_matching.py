@@ -481,6 +481,50 @@ def test_reserved_pip_installs_are_checked_at_startup(set_lists, tmp_path):
     assert not script_list.exists()
 
 
+def test_a_successful_forced_pip_install_updates_the_torch_baseline(tmp_path, monkeypatch):
+    """A #FORCE install is the pip dialog command: on success the startup accepts it as the torch baseline."""
+    accepted = []
+    taken_before = []
+    listing = {'torch': '2.14.0', 'torchvision': '0.29.0'}
+    monkeypatch.setattr(MANAGER_UTIL, "get_installed_packages", lambda renew=False: dict(listing))
+
+    class FakeFixer:
+        def accept_explicit_pip_install(self, cmd, installed_before=None):
+            accepted.append(cmd)
+            taken_before.append(installed_before)
+
+    pack = str(tmp_path)
+    typed = ['python', '-m', 'pip', 'install', '-U', '--pre', 'torch',
+             '--index-url', 'https://example.invalid/nightly']
+    script_list = tmp_path / 'install-scripts.txt'
+
+    def startup_with(exit_code):
+        listing.update({'torch': '2.14.0', 'torchvision': '0.29.0'})
+        script_list.write_text(f'{[pack, "#FORCE", *typed]}\n', encoding='utf-8')
+        executed = []
+
+        def process_wrap(cmd, cwd=None, **kwargs):
+            executed.append(cmd)
+            if exit_code == 0:
+                listing['torch'] = '2.15.0'
+            return exit_code
+
+        startup = load_prestartup(
+            ast=ast, logging=logging, comfy_path=pack, script_list_path=str(script_list), script_executed=False,
+            pip_fixer=FakeFixer(),
+            process_wrap=process_wrap)
+        startup['execute_startup_script']()
+        return executed
+
+    assert startup_with(0) == [typed]
+    assert accepted == [typed]
+    assert taken_before == [{'torch': '2.14.0', 'torchvision': '0.29.0'}]
+
+    accepted.clear()
+    assert startup_with(1) == [typed]
+    assert accepted == []
+
+
 def test_pip_auto_fix_finds_the_package_however_its_name_is_written(fix_broken):  # noqa: F811
     """`pip list` prints ruamel.yaml; an entry may spell it with '-' or '_'."""
     assert fix_broken({'torch': '2.5.1', 'ruamel.yaml': '0.18.6'},
