@@ -14,7 +14,7 @@ import shutil
 import configparser
 import platform
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 
 import git
 from git.remote import RemoteProgress
@@ -1951,6 +1951,23 @@ def flag_invalid_installation(row, node_id):
         row['state'] = 'enabled' if any(x.enabled for x in invalid) else 'disabled'
 
 
+def installed_at_of(fullpath):
+    """The installed folder date as an offset-aware local ISO string, or None.
+
+    The folder creation time on Windows. Elsewhere there is no portable
+    creation time, so the metadata change time stands in for it: it moves
+    when the pack folder entries change, which is what an install does.
+    The offset keeps the instant intact when the browser showing the
+    list runs in a different time zone than this server.
+    """
+    try:
+        stamp = datetime.fromtimestamp(os.stat(fullpath).st_ctime, tz=timezone.utc).astimezone()
+    except OSError:
+        return None
+
+    return stamp.isoformat(timespec='seconds')
+
+
 def installed_pack_entry(fullpath, enabled):
     info = identify_node_pack_from_path(fullpath)
     if info is not None:
@@ -3563,6 +3580,12 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, cnr_id)
 
+            installed_folders = unified_manager.installed_folders_of(cnr_id)
+            if installed_folders:
+                stamp = installed_at_of(installed_folders[0])
+                if stamp is not None:
+                    v['installed_at'] = stamp
+
             if 'version' not in v:
                 v['version'] = cnr['latest_version']['version']
 
@@ -3586,6 +3609,12 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
                 v['state'] = 'not-installed'
 
             flag_invalid_installation(v, k)
+
+            installed_folders = unified_manager.installed_folders_of(k)
+            if installed_folders:
+                stamp = installed_at_of(installed_folders[0])
+                if stamp is not None:
+                    v['installed_at'] = stamp
 
     # add items for pure cnr nodes
     if normalize_channel(channel) == DEFAULT_CHANNEL:
@@ -3639,6 +3668,12 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
                 item['import-fail'] = True
 
             flag_invalid_installation(item, cnr_id)
+
+            installed_folders = unified_manager.installed_folders_of(cnr_id)
+            if installed_folders:
+                stamp = installed_at_of(installed_folders[0])
+                if stamp is not None:
+                    item['installed_at'] = stamp
 
             res[cnr_id] = item
 
