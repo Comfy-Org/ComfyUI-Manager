@@ -101,3 +101,30 @@ for list_url in ALIASES:
 emit(True)
 ''')
     assert result is True
+
+
+def test_a_registry_entry_with_a_former_address_in_another_form_uses_the_current_repository():
+    result = _run_child(PRELUDE + f'''
+ALIASES = {ALIASES!r}
+CURRENT = {CURRENT!r}
+CNR_ID = 'ComfyUI-nunchaku'
+
+def registered(repository):
+    return {{'id': CNR_ID, 'name': CNR_ID, 'repository': repository, 'publisher': {{'name': 'example'}},
+             'description': '', 'latest_version': {{'version': '1.0.1'}}}}
+
+def listed(repository):
+    return {{'title': CNR_ID, 'author': 'example', 'reference': repository, 'files': [repository],
+             'install_type': 'git-clone', 'description': ''}}
+
+former_forms = [ALIASES[0] + '.git', ALIASES[0] + '/', 'git@github.com:nunchaku-ai/ComfyUI-nunchaku.git',
+                'git@github.com:nunchaku-tech/ComfyUI-nunchaku']
+for registry_url in former_forms:
+    REGISTRY[:] = [registered(registry_url)]
+    NODE_LIST[:] = [listed(CURRENT)]
+    rows = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))
+    assert manager.cnr_map[CNR_ID]['repository'] == CURRENT, registry_url
+    assert asyncio.run(manager.get_git_install_url(CNR_ID, 'nightly', core.DEFAULT_CHANNEL, 'cache')) == CURRENT
+emit(True)
+''')
+    assert result is True

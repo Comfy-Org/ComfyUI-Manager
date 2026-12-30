@@ -828,8 +828,8 @@ class UnifiedManager:
 
             # The registry can still name Nunchaku by a former URL. Keep its
             # registry ID and version, but use the current repository on install.
-            cnrs = [dict(x, repository=_canonical_repository_alias(x['repository']))
-                    if x['id'].lower() == _NUNCHAKU_CNR_ID and x.get('repository') in _NUNCHAKU_REPOSITORIES
+            cnrs = [dict(x, repository=_canonical_repository_alias(git_utils.normalize_url(x['repository'])))
+                    if x['id'].lower() == _NUNCHAKU_CNR_ID and git_utils.normalize_url(x.get('repository') or '') in _NUNCHAKU_REPOSITORIES
                     else x for x in cnrs]
 
             for x in cnrs:

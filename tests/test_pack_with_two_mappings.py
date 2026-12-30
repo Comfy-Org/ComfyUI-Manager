@@ -42,8 +42,10 @@ class NodesFlyover(HTMLParser):
 
 
 def served(mappings):
+    wanted = {"_NUNCHAKU_REPOSITORIES", "_canonical_repository_alias", "map_to_unified_keys"}
     found = [n for n in ast.parse((GLOB_DIR / "manager_core.py").read_text(encoding="utf-8")).body
-             if isinstance(n, ast.FunctionDef) and n.name == "map_to_unified_keys"]
+             if (isinstance(n, ast.FunctionDef) and n.name in wanted)
+             or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in wanted for t in n.targets))]
     core = {"unified_manager": SimpleNamespace(get_cnr_by_repo=lambda url: None), "unknown_node_id": load_unknown_node_id()}
     exec(compile(ast.Module(body=found, type_ignores=[]), "manager_core.py", "exec"), core)
     return core["map_to_unified_keys"](mappings)
