@@ -91,8 +91,8 @@ def directories_given_by_the_server(has_system_user_api):
 
 
 def test_an_install_with_the_system_user_api_gives_the_data_directory():
-    assert directories_given_by_the_server(True) == ["the data directory", "the data directory"]
+    assert directories_given_by_the_server(True) == ["the data directory", "the data directory", "the data directory"]
 
 
 def test_an_install_on_an_older_comfyui_gives_no_data_directory():
-    assert directories_given_by_the_server(False) == [None, None]
+    assert directories_given_by_the_server(False) == [None, None, None]

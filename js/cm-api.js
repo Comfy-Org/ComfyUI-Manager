@@ -2,8 +2,8 @@ import { api } from "../../scripts/api.js";
 import { sleep, handle403Response, show_message, md5, failureOf, askAfterRestart } from "./common.js";
 
 // Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
-// in the node list, put it in the queue, and wait until the queue has finished it.
-// Returns undefined when the pack was enabled, or the kind and the reason of the failure when it was not.
+// in the node list, put it in the queue, and wait until the queue has reserved its enable for the restart.
+// Returns undefined when the enable was reserved, or the kind and the reason of the failure when it was not.
 async function enableNodePack(target) {
 	const list = await api.fetchApi(`/customnode/getlist?mode=cache&skip_update=true`);
 	if(list.status != 200) {
@@ -45,7 +45,6 @@ async function enableNodePack(target) {
 		};
 	});
 
-	// A nodepack from the registry is enabled while the install request is handled, and reported then.
 	api.addEventListener("cm-queue-status", listener);
 	try {
 		await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
@@ -97,7 +96,7 @@ async function tryInstallCustomNode(event) {
 	if(agreed) {
 		const title = String(target.title);
 
-		show_message({ kind: "progress", title: "Enabling nodepack", text: `Enabling '${title}'. ComfyUI restarts when it is done.` });
+		show_message({ kind: "progress", title: "Enabling nodepack", text: `Scheduling the enable of '${title}'. ComfyUI restarts to carry it out.` });
 
 		const failure = await enableNodePack(target).catch((exception) => ({ kind: "error", reason: String(exception) }));
 		if(failure != undefined) {
@@ -105,7 +104,7 @@ async function tryInstallCustomNode(event) {
 			return false;
 		}
 
-		// The nodepack is enabled and waits for a restart, whoever restarts ComfyUI. That restart is also the one
+		// The enable is scheduled and waits for a restart, whoever restarts ComfyUI. That restart is also the one
 		// that an earlier install or update waits for: the page is asked once, with this message.
 		// The restart is requested after the start was read: ComfyUI answers nothing once it restarts.
 		await askAfterRestart(async () => {
@@ -129,7 +128,7 @@ async function tryInstallCustomNode(event) {
 
 		await sleep(300);
 
-		show_message({ kind: "progress", title: "Restarting ComfyUI", text: "This page reconnects when ComfyUI is back." });
+		show_message({ kind: "progress", title: "Restarting ComfyUI", text: `ComfyUI enables '${title}' as it starts. This page reconnects when ComfyUI is back.` });
 	}
 }
 

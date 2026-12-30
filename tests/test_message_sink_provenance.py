@@ -92,7 +92,7 @@ def _call_sites():
 REGISTRY = {
     # --- custom-nodes-manager.js -------------------------------------------
     ("custom-nodes-manager.js", "showStatus",
-     "prevViewRowsLength === 1 ? \"1 nodepack\" : `${prevViewRowsLength.toLocaleString()} nodepacks`);"):
+     "count === 1 ? \"1 nodepack\" : `${count.toLocaleString()} nodepacks`);"):
         (NO_DATA, "a formatted row count"),
     ("custom-nodes-manager.js", "showStatus",
      "`Loading node mappings (${mode}) ...`);"):
@@ -110,7 +110,7 @@ REGISTRY = {
          "what the status line showed before the check of the dependencies, read back from it: "
          "one of the calls of this registry had set it"),
     ("custom-nodes-manager.js", "showStatus",
-     "`${label} ${Object.keys(result).length} nodepack(s) successfully`);"):
+     "scheduled.length == 1 ? \"1 action scheduled\" : `${scheduled.length} actions scheduled`);"):
         (NO_DATA, "a count of queue results"),
     ("custom-nodes-manager.js", "showStatus",
      "`Loading missing nodes (${mode}) ...`);"):
@@ -126,10 +126,6 @@ REGISTRY = {
     ("custom-nodes-manager.js", "showStatus",
      "`Checking updates (${sanitizeHTML(String(done_count))}/${sanitizeHTML(String(total_count))}) ...`);"):
         (RAW, "the counts come with the cm-check-update event, so this caller escapes them"),
-    ("custom-nodes-manager.js", "showMessage",
-     "`To apply the installed/updated/disabled/enabled nodepack, please restart "
-     "ComfyUI. And refresh browser.`, \"red\");"):
-        (NO_DATA, "hardcoded"),
     ("custom-nodes-manager.js", "showMessage", "\"\");"):
         (NO_DATA, "clears the banner"),
 
@@ -155,35 +151,19 @@ REGISTRY = {
 
     # --- node-usage-analyzer.js --------------------------------------------
     ("node-usage-analyzer.js", "showStatus",
-     "`${grid.viewRows.length.toLocaleString()} installed packages`);"):
+     "`${this.grid.viewRows.length.toLocaleString()} installed packages`);"):
         (NO_DATA, "a formatted row count"),
-    ("node-usage-analyzer.js", "showStatus",
-     "`Install ${sanitizeHTML(String(item.name))} ...`);"):
-        (RAW,
-         "item.name is packKey (loadData sets `name: packKey`) — a raw dict key no "
-         "server transform touches, so this caller escapes it. The ONLY raw-provenance "
-         "showStatus caller in the four files"),
     ("node-usage-analyzer.js", "showStatus", "msg);"):
         (SERVER_ESCAPED,
          "uninstallNodes preserves the escaped title or escapes the raw name fallback; "
          "test_node_usage_escaping executes that path through the panel sink"),
     ("node-usage-analyzer.js", "showStatus",
-     "`Uninstalled ${targets.length} nodepack(s) successfully`);"):
+     "targets.length == 1 ? \"Uninstall of 1 nodepack is queued\" : `Uninstall of ${targets.length} nodepacks is queued`);"):
         (NO_DATA, "a count of targets"),
     ("node-usage-analyzer.js", "showStatus",
-     "`Install ${Object.keys(result).length} models successfully`);"):
-        (NO_DATA, "a count of queue results"),
-    ("node-usage-analyzer.js", "showStatus",
-     "`Uninstall ${Object.keys(result).length} nodepack(s) successfully`);"):
+     "scheduled.length == 1 ? \"1 action scheduled\" : `${scheduled.length} actions scheduled`);"):
         (NO_DATA, "a count of queue results"),
     ("node-usage-analyzer.js", "showStatus", "`Analyzing node usage ...`);"):
-        (NO_DATA, "hardcoded"),
-    ("node-usage-analyzer.js", "showMessage",
-     "`To apply the uninstalled nodepacks, please restart ComfyUI and refresh "
-     "browser.`, \"red\");"):
-        (NO_DATA, "hardcoded"),
-    ("node-usage-analyzer.js", "showMessage",
-     "`To apply the installed model, please click the 'Refresh' button.`, \"red\");"):
         (NO_DATA, "hardcoded"),
     ("node-usage-analyzer.js", "showMessage", "\"No workflows were found for analysis.\");"):
         (NO_DATA, "hardcoded"),
@@ -221,8 +201,6 @@ class MessageSinkRegistryTest(unittest.TestCase):
                            if method in DISPLAY_READY_METHODS)
         duplicates = {
             ('custom-nodes-manager.js', 'showStatus', '`Loading workflow usage analysis ...`);'),
-            ('node-usage-analyzer.js', 'showMessage',
-             '`To apply the uninstalled nodepacks, please restart ComfyUI and refresh browser.`, "red");'),
         }
         expected = Counter({key: 1 + (key in duplicates) for key in REGISTRY})
         self.assertEqual(observed, expected, 'Changed message calls require a provenance review')
@@ -304,7 +282,7 @@ class HtmlByDesignSinkTest(unittest.TestCase):
                 'NO_CONNECTION);',
             },
             "model-manager.js": {'NO_CONNECTION);'},
-            "node-usage-analyzer.js": {'sanitizeHTML(String(result.error)));'},
+            "node-usage-analyzer.js": {'sanitizeHTML(String(result.error)));', 'sanitizeHTML(String(error)));'},
         }
         for name, lineno, _receiver, method, arg in self.sites:
             if method != "showError":
@@ -336,9 +314,7 @@ class HtmlByDesignSinkTest(unittest.TestCase):
             "model-manager.js": common | {
                 "errorMsg = `'${item.name}': ${sanitizeHTML(failure.reason)}\\n`;", queue_error,
             },
-            "node-usage-analyzer.js": common | {
-                "errorMsg = `'${sanitizeHTML(String(item.name))}': ${sanitizeHTML(failure.reason)}\\n`;", queue_error,
-            },
+            "node-usage-analyzer.js": common | {queue_error},
             "common.js": common | {"errorMsg = `'${displayTitle}': ${sanitizeHTML(failure.reason)}\\n`;",
                                    "errorMsg = `Couldn't start the uninstall queue (HTTP ${startRes.status}). Nothing was uninstalled.\\n`;"},
         }

@@ -366,7 +366,7 @@ sys.path.insert(0, str(site))
 cm_global.pip_blacklist, cm_global.pip_downgrade_blacklist, cm_global.pip_overrides = set(), [], {{}}
 executed = []
 manager_core.manager_funcs.run_script = lambda cmd, cwd='.': executed.append(cmd) or 0
-result = manager_core.try_install_script(None, '.', ['python', '-m', 'pip', 'install', 'git+{REPO}'], instant_execution=True)
+result = manager_core.try_install_script(None, '.', ['python', '-m', 'pip', 'install', 'git+{REPO}'])
 print(json.dumps([result, [cmd[-1] for cmd in executed]]))
 """)
 
@@ -547,6 +547,18 @@ def test_command_the_user_forced_is_run_as_it_is(installer, tmp_path):
     assert startup_runs(tmp_path, [[str(tmp_path), '#FORCE', *typed]]) == [typed]
 
 
+def test_the_pip_route_reserves_one_forced_line_with_what_the_user_typed():
+    data = _run_child("""
+import ast, pathlib
+manager_core.manager_util.get_pip_cmd = lambda force_uv=False: ['python', '-m', 'pip']
+manager_core.manager_startup_script_path = tmp
+manager_core.pip_install(['some-package', '--pre'])
+emit_lines = [ast.literal_eval(x) for x in pathlib.Path(tmp, 'install-scripts.txt').read_text().splitlines()]
+print(json.dumps(emit_lines))
+""")
+    assert data == [['..', '#FORCE', 'python', '-m', 'pip', 'install', '-U', 'some-package', '--pre']]
+
+
 def test_blacklisted_requirement_is_not_installed_by_a_reserved_forced_install(installer, set_lists, tmp_path):  # noqa: F811
     set_lists(blacklist={f'git+{REPO}'})
 
@@ -605,34 +617,24 @@ def ran(action):
     return list(executed)
 
 manager.processed_install = set()
-install = ran(lambda: manager.execute_install_script(None, str(pack), instant_execution=True))
-after_the_install = ran(lambda: manager.unified_fix('pack', 'unknown', instant_execution=True))
+install = ran(lambda: manager.execute_install_script(None, str(pack)))
+after_the_install = ran(lambda: manager.unified_fix('pack', 'unknown'))
 cm_global.pip_blacklist = {{'git+{REPO}'}}
-blacklisted = ran(lambda: manager.unified_fix('pack', 'unknown', instant_execution=True))
+blacklisted = ran(lambda: manager.unified_fix('pack', 'unknown'))
 cm_global.pip_blacklist = set()
-manager_core.get_config()['always_lazy_install'] = True
-nothing = ran(lambda: manager.unified_fix('pack', 'unknown'))
-
-def reserved():
-    with open(pathlib.Path(tmp) / 'install-scripts.txt', encoding='utf-8') as file:
-        return [ast.literal_eval(line)[4:] for line in file]
-
-by_the_fix = reserved()
 second = pathlib.Path(tmp) / 'second'
 second.mkdir()
 (second / 'requirements.txt').write_text('scipy\\ngit+{REPO}\\npillow\\n', encoding='utf-8')
 manager.unknown_active_nodes['second'] = ('https://example.invalid/second', str(second))
 manager.resolve_node_spec = lambda spec, guess_mode=None: (spec, 'unknown', False)
 {CM_CLI_FIX}
-fix(['pack', 'second'], None, None, None)
-by_the_command = reserved()[len(by_the_fix):]
+by_the_command = ran(lambda: fix(['pack', 'second'], None, None, None))
 third = pathlib.Path(tmp) / 'third'
 third.mkdir()
 (third / 'requirements.txt').write_text('pillow\\nnumpy\\n', encoding='utf-8')
-manager.execute_install_script(None, str(third))
-print(json.dumps({{'install': install, 'after the install': after_the_install, 'blacklisted': blacklisted, 'nothing': nothing,
-                  'reserved': by_the_fix, 'reserved by cm-cli': by_the_command,
-                  'reserved by an install after it': reserved()[len(by_the_fix) + len(by_the_command):]}}))
+after_the_command = ran(lambda: manager.execute_install_script(None, str(third)))
+print(json.dumps({{'install': install, 'after the install': after_the_install, 'blacklisted': blacklisted,
+                  'run by cm-cli': by_the_command, 'run by an install after it': after_the_command}}))
 """)
 
 
@@ -644,8 +646,6 @@ def test_fix_of_a_pack_installs_its_url_requirement_again(fixes):
     assert fixes['install'] == [plain, ['install', 'scipy']]
     assert fixes['after the install'] == [plain, forced, ['install', 'scipy']]
     assert fixes['blacklisted'] == [['install', 'scipy']]
-    assert fixes['nothing'] == []
-    assert fixes['reserved'] == [forced, ['install', 'scipy']]
 
 
 def test_fix_of_several_packs_by_one_command_runs_a_requirement_they_share_once(fixes):
@@ -653,10 +653,11 @@ def test_fix_of_several_packs_by_one_command_runs_a_requirement_they_share_once(
 
     An install after it leaves out what the fix has installed.
     """
-    forced = ['install', f'git+{REPO}', '--force-reinstall', '--no-deps', '--no-cache-dir']
+    plain = ['install', f'git+{REPO}']
+    forced = [*plain, '--force-reinstall', '--no-deps', '--no-cache-dir']
 
-    assert fixes['reserved by cm-cli'] == [forced, ['install', 'scipy'], ['install', 'pillow']]
-    assert fixes['reserved by an install after it'] == [['install', 'numpy']]
+    assert fixes['run by cm-cli'] == [plain, forced, ['install', 'scipy'], ['install', 'pillow']]
+    assert fixes['run by an install after it'] == [['install', 'numpy']]
 
 
 def test_cm_cli_says_each_command_before_the_command_writes():
@@ -672,7 +673,7 @@ manager_core.subprocess = SimpleNamespace(check_call=lambda cmd, **options: said
 console = sys.stdout
 sys.stdout = SimpleNamespace(write=written.append, flush=lambda: (out.extend(written), written.clear()))
 try:
-    result = manager_core.try_install_script(None, '.', manager_util.fix_cmd(['git+{REPO}']), instant_execution=True)
+    result = manager_core.try_install_script(None, '.', manager_util.fix_cmd(['git+{REPO}']))
 finally:
     sys.stdout = console
 print(json.dumps([result, [text.count('EXECUTE =>') for text in said]]))

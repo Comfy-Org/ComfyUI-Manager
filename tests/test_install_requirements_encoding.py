@@ -41,7 +41,7 @@ def load_execute_install_script(manager_util, calls):
         "open": ansi_open,
         "manager_util": manager_util,
         "cm_global": types.SimpleNamespace(pip_overrides={}),
-        "try_install_script": lambda url, repo_path, cmd, instant_execution=False: calls.append(cmd),
+        "try_install_script": lambda url, repo_path, cmd: calls.append(cmd),
         "comfy_path": "",
         "manager_files_path": "",
         "manager_migration": types.SimpleNamespace(has_system_user_api=lambda: False),

@@ -142,7 +142,7 @@ with open(said, 'w') as f:
     sys.stdout.flush()
     os.dup2(f.fileno(), 1)
     os.dup2(f.fileno(), 2)
-    result = asyncio.run(manager_core.gitclone_install({url!r}, instant_execution={instant_execution!r}))
+    result = asyncio.run(manager_core.gitclone_install({url!r}))
     sys.stdout.flush()
     sys.stderr.flush()
     os.dup2(outputs[0], 1)
@@ -162,10 +162,9 @@ print(json.dumps({{
 '''
 
 
-@pytest.fixture(params=[('Linux', True), ('Windows', False)], ids=['in the process', 'by the helper script'])
+@pytest.fixture(params=['Linux', 'Windows'])
 def install_as_on(request):
-    system, instant_execution = request.param
-    return lambda url, **environment: _run_child(INSTALL.format(url=url, system=system, instant_execution=instant_execution, secret=SECRET, environment=environment))
+    return lambda url, **environment: _run_child(INSTALL.format(url=url, system=request.param, secret=SECRET, environment=environment))
 
 
 def test_clone_of_a_url_with_a_user_and_a_password_is_made_with_them_and_keeps_neither(install_as_on, private_host, tmp_path):
@@ -200,7 +199,7 @@ def test_clone_at_a_commit_is_at_that_commit_and_its_submodule_at_what_the_commi
 def test_clone_that_a_failed_checkout_leaves_has_no_user_and_no_password(private_host, tmp_path):
     host, _ = private_host
 
-    left = _run_child(INSTALL.format(url=f'http://user:{SECRET}@{host}/zz-private.git@no-such-commit', system='Linux', instant_execution=True, secret=SECRET, environment={}))
+    left = _run_child(INSTALL.format(url=f'http://user:{SECRET}@{host}/zz-private.git@no-such-commit', system='Linux', secret=SECRET, environment={}))
 
     assert left == {'installed': False, 'folders': ['zz-private'], 'submodule': True, 'remote': ['origin', f'http://{host}/zz-private.git'],
                     'commits': [git(tmp_path / 'private' / name, 'rev-parse', 'HEAD') for name in ('zz-private.git', 'zz-sub.git')],

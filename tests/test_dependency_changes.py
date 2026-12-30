@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import zipfile
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 from aiohttp import web
@@ -170,7 +171,6 @@ import cm_global, manager_util
 os.environ.update(%(variables)r)
 manager_util.make_pip_cmd = lambda cmd: %(base)r + cmd
 cm_global.pip_blacklist, cm_global.pip_downgrade_blacklist, cm_global.pip_overrides = set(), [], {}
-config['always_lazy_install'] = False
 os.environ['DEMO_BUILT'] = str(pathlib.Path(tmp) / 'built')
 
 FOO = {'id': 'comfyui-foo', 'version': '1.0.1', 'selected_version': '1.0.1'}
@@ -231,18 +231,19 @@ def ask(body):
         get_risky_level=server_function('get_risky_level', core=core),
         SECURITY_MESSAGE_FLAG_GIT_URL='{listen}', SECURITY_MESSAGE_BLOCKED_RISK='')
     handler = server_function(
-        'dependency_changes', core=core, manager_util=manager_util, logging=logging, web=web, _install_target=install_target,
+        'dependency_changes', core=core, manager_util=manager_util, asyncio=asyncio, logging=logging, web=web, _install_target=install_target,
         _reject_non_json_content_type=lambda request: None, is_allowed_security_level=lambda level: True,
         SECURITY_MESSAGE_MIDDLE_OR_BELOW='')
     before = set(os.listdir(tempfile.gettempdir()))
     response = asyncio.run(handler(SimpleNamespace(json=read)))
     return {'status': response.status, 'type': response.content_type,
             'answer': json.loads(response.text) if response.status == 200 else response.text,
-            'left': {'in the temporary folder': sorted(set(os.listdir(tempfile.gettempdir())) - before), 'in custom_nodes': listing()}}
+            'left': {'in the temporary folder': sorted(set(os.listdir(tempfile.gettempdir())) - before), 'in custom_nodes': listing(),
+                     'scheduled': core.reserved_actions_view()}}
 '''
 FORCED_COLOURS = "os.environ.update(FORCE_COLOR='1', CLICOLOR_FORCE='1')\n"
 NO_INSTALLER = SimpleNamespace(base=['no-installer-is-run'], variables={})
-NOTHING_LEFT = {'in the temporary folder': [], 'in custom_nodes': []}
+NOTHING_LEFT = {'in the temporary folder': [], 'in custom_nodes': [], 'scheduled': {}}
 
 
 def run(installer, body):
@@ -496,63 +497,14 @@ def test_the_installer_is_run_where_no_file_of_the_nodepack_is(installer):
         changes(('demo-a', '2.0', '1.0', True)), False)
 
 
-PUT_OFF = {'always_lazy_install': "config['always_lazy_install'] = True\n",
-           'Windows': "core.platform = SimpleNamespace(system=lambda: 'Windows')\n",
-           'a switch from another registry version': "pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)\n"}
+def test_every_line_of_a_switch_from_another_registry_version_is_checked(installer):
+    """The start that carries an install out runs every line, also that of a package that is installed."""
+    assert check_of_foo(installer, 'demo-a<2\ndemo_e>1\n', before="pack('comfyui-foo', 'comfyui-foo', version='1.0.0', tracking=True)\n") == changes(
+        ('demo-a', '2.0', '1.0', True), ({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
 
 
-@pytest.mark.parametrize('put_off', PUT_OFF.values(), ids=PUT_OFF)
-@pytest.mark.parametrize('requirements, change', [
-    ('demo-a<2\n', []), ('demo-a==1.0\n', []), ('demo-a\n', []), ('demo-a>2\n', [('demo-a', '2.0', '3.0', False)]),
-    ('demo-c\n', [('demo-a', '2.0', '1.0', True)]),
-], ids=['an older version of an installed package', 'another version of an installed package', 'an installed package',
-        'a newer version of an installed package', 'a package that is not installed'])
-def test_an_install_that_puts_pip_off_to_the_next_start_is_checked_for_the_lines_that_the_start_runs(installer, put_off, requirements, change):
-    """The start leaves out the line of a package that is installed, unless the line asks for a newer version."""
-    assert check_of_foo(installer, requirements, before=put_off) == changes(*change)
-
-
-@pytest.mark.parametrize('asked, repository', [('NIGHTLY_OF_FOO', 'ComfyUI-Foo'), ('BAR', 'ComfyUI-Bar')], ids=['a nightly', 'an unknown nodepack'])
-def test_a_clone_whose_pip_is_put_off_to_the_next_start_is_checked_for_the_lines_that_the_start_runs(installer, asked, repository):
-    data = run(installer, f'''
-config['always_lazy_install'] = True
-origin({repository!r}, 'demo-a<2\\ndemo_e>1\\n')
-reload()
-emit(ask({asked}))
-''')
-
-    assert (data['status'], data['answer']) == changes(({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
-
-
-def test_what_the_next_start_leaves_out_is_told_from_the_packages_that_are_installed_now(pip_of_one_test):
-    assert check_of_foo(pip_of_one_test, 'demo-a>=2\n', before=INSTALLED_LATER % 'demo-a==1.0' + PUT_OFF['always_lazy_install']) == changes(
-        ('demo-a', '1.0', '3.0', False))
-
-
-def test_a_line_of_a_clone_that_names_a_file_of_it_is_left_out_when_the_session_ran_it_for_the_folder_of_the_clone(pip):
-    wheel = 'demo_a-1.0-py3-none-any.whl'
-    data = run(pip, f'''
-origin('ComfyUI-Foo', './{wheel}\\n')
-committed(origins / 'ComfyUI-Foo', {{{wheel!r}: pathlib.Path({str(pip.wheels / wheel)!r}).read_bytes()}})
-manager.processed_install.add(f"{{os.path.abspath(nodes / 'comfyui-foo')}}: ./{wheel}")
-reload()
-emit(ask(NIGHTLY_OF_FOO))
-''')
-
-    assert (data['status'], data['answer']) == changes()
-
-
-REMEMBERED = "manager.processed_install.add('demo_e>1')\n"
-
-
-@pytest.mark.parametrize('put_off', ['always_lazy_install', 'Windows'])
-def test_an_install_that_puts_pip_off_does_not_put_off_a_line_that_the_session_has_run(installer, put_off):
-    assert check_of_foo(installer, 'demo-a>2\ndemo_e>1\n', before=PUT_OFF[put_off] + REMEMBERED) == changes(('demo-a', '2.0', '3.0', False))
-
-
-def test_the_start_that_carries_out_a_switch_reads_the_requirements_itself_and_runs_a_line_that_the_session_has_run(installer):
-    assert check_of_foo(installer, 'demo-a>2\ndemo_e>1\n', before=PUT_OFF['a switch from another registry version'] + REMEMBERED) == changes(
-        ('demo-a', '2.0', '3.0', False), ({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
+def test_a_line_that_the_server_has_run_in_this_session_is_checked_as_the_start_runs_it_in_a_process_of_its_own(installer):
+    assert check_of_foo(installer, 'demo-a<2\n', before="manager.processed_install.add('demo-a<2')\n") == changes(('demo-a', '2.0', '1.0', True))
 
 
 def test_an_install_request_that_skips_the_post_install_runs_no_pip_and_nothing_is_fetched_to_check_it():
@@ -562,6 +514,32 @@ reload()
 answer = ask({**FOO, 'skip_post_install': True})
 emit([answer['status'], answer['answer'], core.manager_downloader.download_url.call_count])
 ''') == [200, {'changes': [], 'not_checked': []}, 0]
+
+
+DISABLED = "pack('.disabled/comfyui-foo@1_0_0', 'comfyui-foo', version='1.0.0', tracking=True)\n"
+NO_VERSION = "{'id': 'comfyui-foo', 'version': '1.0.1', 'skip_post_install': True}"
+SKIPS = {
+    'another version of a nodepack that is disabled, which the install route enables': (DISABLED, "{**FOO, 'skip_post_install': True}", [200, {'changes': [], 'not_checked': []}]),
+    'no version of a nodepack that is disabled, which the install route enables': (DISABLED, NO_VERSION, [200, {'changes': [], 'not_checked': []}]),
+    'no version of a nodepack that is not disabled, which the install route refuses': ('', NO_VERSION, [400, 'Specified inactive node not exists: comfyui-foo']),
+    'a version that the registry does not have, which the queue fails at once': ('', "{**FOO, 'skip_post_install': True}", [400, 'not available node: comfyui-foo@1.0.1']),
+    'a registry version that is selected as unknown, which the install route refuses': (
+        DISABLED, "{**FOO, 'selected_version': 'unknown', 'skip_post_install': True}", [400, 'Invalid installation request']),
+    'no version of a nodepack of a channel, which the install route queues as an install': (
+        '', "{**BAR, 'selected_version': None, 'skip_post_install': True}", [200, {'changes': [], 'not_checked': []}]),
+}
+
+
+@pytest.mark.parametrize('there, row, answer', SKIPS.values(), ids=SKIPS)
+def test_a_request_that_skips_the_post_install_is_answered_as_the_install_route_and_the_queue_take_it(there, row, answer):
+    """The registry has no such version: the install route asks it nothing for a nodepack that is disabled, and enables that."""
+    assert run(NO_INSTALLER, f'''
+{there}registry_api(download=archive_with('demo-a<2\\n'))
+cnr_utils.requests.get = Mock(return_value=SimpleNamespace(status_code=404))
+reload()
+answer = ask({row})
+emit([answer['status'], answer['answer']])
+''') == answer
 
 
 HERE = {'the version, disabled': ("pack('.disabled/comfyui-foo@1_0_1', 'comfyui-foo', tracking=True)\n", 'FOO'),
@@ -579,20 +557,6 @@ reload()
 answer = ask({asked})
 emit([answer['status'], answer['answer'], core.manager_downloader.download_url.call_count, core.git.Repo.clone_from.call_count])
 ''') == [200, {'changes': [], 'not_checked': []}, 0, 0]
-
-
-def test_a_line_that_an_install_of_this_session_has_run_is_not_run_again_and_is_not_checked(installer):
-    assert check_of_foo(installer, 'demo-a<2\ndemo_e>1\n', before="manager.processed_install.add('demo-a<2')\n") == changes(
-        ({'pip': 'Demo.E', 'uv': 'demo-e'}[installer.name], '1.0', '2.0', False))
-
-
-@pytest.mark.parametrize('folder, listed', [('comfyui-foo', False), ('comfyui-baz', True)], ids=['run for this nodepack', 'run for another nodepack'])
-def test_a_line_that_names_a_file_of_the_nodepack_is_left_out_when_the_session_ran_it_for_this_nodepack(installer, folder, listed):
-    wheel = 'demo_a-1.0-py3-none-any.whl'
-
-    assert lines_not_checked(check_of_foo(
-        installer, f'./wheels/{wheel}\n', files=[installer.wheels / wheel],
-        before=f"manager.processed_install.add(f\"{{nodes / {folder!r}}}: ./wheels/{wheel}\")\n")) == ([f'./wheels/{wheel}'] if listed else [], changes())
 
 
 def test_a_line_that_pip_overrides_replaces_is_checked_as_replaced(installer):
@@ -767,16 +731,10 @@ emit(ask(NIGHTLY_OF_FOO))
 FAILURES = {
     'a download that fails': ("registry_api(download=refused)\nreload()\nemit(ask(FOO))\n", 'Connection refused'),
     'an archive that is not a ZIP': ("registry_api(download=block_page)\nreload()\nemit(ask(FOO))\n", 'comfyui-foo@1.0.1'),
-    'a version that the registry does not have': (
-        "cnr_utils.requests.get = Mock(return_value=SimpleNamespace(status_code=404))\nreload()\nemit(ask(FOO))\n", 'comfyui-foo@1.0.1'),
     'a repository that cannot be cloned': ("reload()\nemit(ask(NIGHTLY_OF_FOO))\n", 'ComfyUI-Foo'),
     'a submodule that cannot be cloned': (
         "origin('ComfyUI-Foo', 'demo-a<2\\n', submodule='https://github.com/example/a-repository-that-is-gone')\nreload()\nemit(ask(NIGHTLY_OF_FOO))\n",
         'a-repository-that-is-gone'),
-    'a nodepack that the registry does not list': (
-        "reload()\nemit(ask({'id': 'comfyui-gone', 'version': '1.0.1', 'selected_version': 'latest'}))\n", 'comfyui-gone'),
-    'a repository that no channel lists, with the flag': (
-        "config['allow_git_url_install'] = True\nreload()\nemit(ask({**BAR, 'files': ['https://github.com/example/ComfyUI-Gone']}))\n", 'ComfyUI-Gone'),
     'an address that an install does not clone': (
         "origin('ComfyUI-Foo', 'demo-a<2\\n')\nREGISTRY[0]['repository'] = str(origins / 'ComfyUI-Foo')\n"
         "config['allow_git_url_install'] = True\nreload()\nemit(ask(NIGHTLY_OF_FOO))\n", 'Invalid git url'),
@@ -789,6 +747,47 @@ def test_a_check_that_cannot_be_made_is_answered_with_422_and_the_reason_as_text
     data = run(NO_INSTALLER, body)
 
     assert (data['status'], data['type']) == (422, 'text/plain')
+    assert reason in data['answer']
+
+
+def test_the_registry_is_asked_and_the_copy_is_fetched_outside_the_thread_that_serves_the_requests():
+    """Both wait for the network, and the server answers no other request while its thread waits."""
+    data = run(NO_INSTALLER, """
+import threading
+serving = threading.current_thread()
+outside = {}
+def told(what, function):
+    def call(*args, **kwargs):
+        outside[what] = threading.current_thread() is not serving
+        return function(*args, **kwargs)
+    return call
+registry_api(download=told('the copy', archive_with(None)))
+reload()
+cnr_utils.requests.get = told('the registry', cnr_utils.requests.get)
+emit([ask(FOO)['status'], outside])
+""")
+
+    assert data == [200, {'the registry': True, 'the copy': True}]
+
+
+FAILS_AT_ONCE = {
+    'a version that the registry does not have': (
+        "cnr_utils.requests.get = Mock(return_value=SimpleNamespace(status_code=404))\nreload()\nemit(ask(FOO))\n", 'comfyui-foo@1.0.1'),
+    'a nodepack that the registry does not list': (
+        "reload()\nemit(ask({'id': 'comfyui-gone', 'version': '1.0.1', 'selected_version': 'latest'}))\n", 'comfyui-gone'),
+    'a repository that no channel lists, with the flag': (
+        "config['allow_git_url_install'] = True\nreload()\nemit(ask({**BAR, 'files': ['https://github.com/example/ComfyUI-Gone']}))\n", 'ComfyUI-Gone'),
+    'a folder that is in the place of the install': (
+        "registry_api(download=refused)\n(nodes / 'comfyui-foo').mkdir()\nreload()\nemit(ask(FOO))\n", 'Install path already exists'),
+}
+
+
+@pytest.mark.parametrize('failure', FAILS_AT_ONCE)
+def test_a_request_that_the_install_fails_at_once_is_refused_with_the_reason_of_that_failure(failure):
+    body, reason = FAILS_AT_ONCE[failure]
+    data = run(NO_INSTALLER, body)
+
+    assert (data['status'], data['type']) == (400, 'text/plain')
     assert reason in data['answer']
 
 
@@ -820,8 +819,34 @@ except PermissionError as e:
     *SOURCES.values(), *(body for body, _ in FAILURES.values()),
     "registry_api(download=archive_with('demo-a>5\\n'))\nreload()\nemit(ask(FOO))\n",
 ], ids=[*SOURCES, *FAILURES, 'a line that cannot be resolved'])
-def test_nothing_is_left_in_the_temporary_folder_or_in_custom_nodes(pip, body):
+def test_nothing_is_left_in_the_temporary_folder_or_in_custom_nodes_and_nothing_is_scheduled(pip, body):
     assert run(pip, body)['left'] == NOTHING_LEFT
+
+
+ONLY_ASKS = {
+    'a request that would replace the action': ('1.0.0', [('demo-a', '2.0', '1.0', True)]),
+    'a request that would cancel the action and take the deletion of the folder back': ('1.0.1', []),
+}
+
+
+@pytest.mark.parametrize('installed, change', ONLY_ASKS.values(), ids=ONLY_ASKS)
+def test_a_check_leaves_what_is_scheduled_for_the_nodepack(pip, installed, change):
+    """An uninstall is scheduled and the deletion of the folder is put off. The queue would change both for the request; the check only asks."""
+    before, answer, after = run(pip, f"""
+pack('comfyui-foo', 'comfyui-foo', version={installed!r}, tracking=True)
+registry_api(download=archive_with('demo-a<2\\n'))
+reload()
+core.request_reserved_action('comfyui-foo', manager.check_uninstall('comfyui-foo', False))
+core.reserve_script('comfyui-foo', ['#LAZY-DELETE-NODEPACK', str(nodes / 'comfyui-foo')])
+def scheduled():
+    return [core.reserved_actions_view(), len(core.put_off_deletions())]
+before = scheduled()
+emit([before, ask(FOO), scheduled()])
+""")
+
+    assert before == [{'comfyui-foo': {'kind': 'uninstall', 'version': None}}, 1]
+    assert (answer['status'], answer['answer']) == changes(*change)
+    assert after == before
 
 
 SECURITY_ERROR = 'A security error has occurred. Please check the terminal logs'
@@ -838,11 +863,18 @@ class CheckAskedFor(Exception):
     pass
 
 
+class Plan(NamedTuple):
+    """What check_install answers for a request that it does not refuse, as the route reads it."""
+    kind: str
+    params: dict
+    result = True
+
+
 def post(route, body, content_type='application/json', security_level='normal', listen='127.0.0.1',
          allow_git_url_install=False, has_system_user_api=True, nightly=None):
     source = (GLOB_DIR / 'manager_server.py').read_text(encoding='utf-8')
     wanted = {'is_loopback', 'is_dedicated_install_allowed', 'is_allowed_security_level', 'security_403_response',
-              '_reject_non_json_content_type', 'get_risky_level', '_install_target', '_queue_node_install', 'dependency_changes'}
+              '_reject_non_json_content_type', 'get_risky_level', 'reservation_key', 'asks_for_an_enable', '_install_target', '_queue_node_install', 'dependency_changes'}
     nodes = [node for node in ast.parse(source).body
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in wanted
              or isinstance(node, ast.Assign) and ast.unparse(node.targets[0]).startswith('SECURITY_MESSAGE_')]
@@ -861,7 +893,10 @@ def post(route, body, content_type='application/json', security_level='normal', 
             raise LookupError(f"Node '{node_id}@{version_spec}' not found in [{channel}, {mode}]")
         return nightly
 
-    async def dependency_changes(*args, **kwargs):
+    async def check_install(*args):
+        return Plan('install', {})
+
+    async def dependency_changes(plan):
         raise CheckAskedFor
 
     async def read():
@@ -873,10 +908,10 @@ def post(route, body, content_type='application/json', security_level='normal', 
         'task_queue': SimpleNamespace(put=queued.append),
         'core': SimpleNamespace(
             get_config=lambda: {'security_level': security_level, 'allow_git_url_install': allow_git_url_install},
-            get_data_by_mode=get_data_by_mode, DEFAULT_CHANNEL='default', InvalidChannel=InvalidChannel, unknown_node_id=load_unknown_node_id(),
+            get_data_by_mode=get_data_by_mode, DEFAULT_CHANNEL='default', InvalidChannel=InvalidChannel, unknown_node_id=load_unknown_node_id(), Plan=Plan,
             unified_manager=SimpleNamespace(
                 nightly_inactive_nodes={}, cnr_inactive_nodes={}, get_git_install_url=get_git_install_url,
-                resolve_node_spec=lambda spec: (*spec.split('@'), True), dependency_changes=dependency_changes)),
+                resolve_node_spec=lambda spec: (*spec.split('@'), True), check_install=check_install, dependency_changes=dependency_changes)),
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(GLOB_DIR / 'manager_server.py'), 'exec'), namespace)
     namespace['is_local_mode'] = namespace['is_loopback'](listen)
