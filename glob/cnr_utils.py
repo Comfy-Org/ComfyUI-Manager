@@ -97,6 +97,7 @@ async def _get_cnr_data(cache_mode=True, dont_wait=True):
 
         if dont_wait:
             if cache_state == 'not-cached':
+                print("[ComfyUI-Manager] The ComfyRegistry cache has not been downloaded yet, so no registry nodes are available in cache mode. Run once with `--mode remote` to download it.")
                 return {}
             else:
                 print("[ComfyUI-Manager] The ComfyRegistry cache update is still in progress, so an outdated cache is being used.")
