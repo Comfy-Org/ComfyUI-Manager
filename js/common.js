@@ -248,7 +248,11 @@ export async function failureOf(res) {
 			return REFUSED_BY[refusal];
 		}
 	}
-	const text = type.startsWith('text/plain') ? await res.text().catch(() => '') : '';
+	const text = type.startsWith('text/plain') ? await res.text().catch(() => null) : '';
+	if(res.status == 403 && type.startsWith('text/plain') && text !== null && !text.trim()) {
+		return { kind: "error",
+			reason: "ComfyUI refused this request without giving a reason (HTTP 403). This refusal did not come from the Manager security level, which always names itself. ComfyUI itself answers an empty 403 when the Host and Origin headers do not match, which a reverse proxy that does not forward the Host header causes on POST, PUT and PATCH. Forward the Host header in the proxy, then try again." };
+	}
 	return { kind: "error", reason: text || `HTTP ${res.status} ${res.statusText}`.trim() };
 }
 
