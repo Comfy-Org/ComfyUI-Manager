@@ -2459,8 +2459,11 @@ def __win_check_git_update(path):
 
     new_env = get_script_env()
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=get_default_custom_nodes_path(), env=new_env)
-    output, _ = process.communicate()
-    output = output.decode('utf-8').strip()
+    output, error_output = process.communicate()
+    output = output.decode('utf-8', errors='replace').strip()
+    error_output = error_output.decode('utf-8', errors='replace').strip()
+    if error_output:
+        output = f"{output}\n{error_output}" if output else error_output
 
     if 'detected dubious' in output:
         # fix and try again
@@ -2468,11 +2471,14 @@ def __win_check_git_update(path):
         try:
             print(f"[ComfyUI-Manager] Try fixing 'dubious repository' error on '{safedir_path}' repo")
             process = subprocess.Popen(['git', 'config', '--global', '--add', 'safe.directory', safedir_path], env=new_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            output, _ = process.communicate()
+            config_output, _ = process.communicate()
 
             process = subprocess.Popen(command, env=new_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            output, _ = process.communicate()
-            output = output.decode('utf-8').strip()
+            output, error_output = process.communicate()
+            output = output.decode('utf-8', errors='replace').strip()
+            error_output = error_output.decode('utf-8', errors='replace').strip()
+            if error_output:
+                output = f"{output}\n{error_output}" if output else error_output
         except Exception:
             print('[ComfyUI-Manager] failed to fixing')
 
