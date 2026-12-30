@@ -64198,6 +64198,17 @@
             "description": "One node that finds a free CC0 3D model by name and downloads it as GLB for the Preview 3D and Load 3D nodes, with a preview image. The library has more than 9,000 models: most were made with AI by Mint, others by Poly Haven, Kenney, Quaternius and the Smithsonian. No account, key or extra Python packages."
         },
         {
+            "author": "victorjones2027",
+            "title": "ComfyUI-Renderzy (MiniMax H3, HappyWan & Wan 3.0 Cloud Video)",
+            "id": "comfyui-renderzy",
+            "reference": "https://github.com/victorjones2027/ComfyUI-Renderzy",
+            "files": [
+                "https://github.com/victorjones2027/ComfyUI-Renderzy"
+            ],
+            "install_type": "git-clone",
+            "description": "Cloud AI video and image nodes for MiniMax H3, HappyWan (48kHz native audio), Wan 3.0 (US/EU), Qwen Image, and Seedream 5.5 via pay-per-clip API (T2V & First-Frame I2V for 8-16GB VRAM setups)."
+        },
+        {
             "author": "ntdviet",
             "title": "ntdviet/comfyui-ext",
             "reference": "https://github.com/ntdviet/comfyui-ext",
@@ -64415,17 +64426,6 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
-        },
-        {
-            "author": "victorjones2027",
-            "title": "ComfyUI-Renderzy (MiniMax H3, HappyWan & Wan 3.0 Cloud Video)",
-            "id": "comfyui-renderzy",
-            "reference": "https://github.com/victorjones2027/ComfyUI-Renderzy",
-            "files": [
-                "https://github.com/victorjones2027/ComfyUI-Renderzy"
-            ],
-            "install_type": "git-clone",
-            "description": "Cloud AI video and image nodes for MiniMax H3, HappyWan (48kHz native audio), Wan 3.0 (US/EU), Qwen Image, and Seedream 5.5 via pay-per-clip API (T2V & First-Frame I2V for 8-16GB VRAM setups)."
         }
     ]
 }
