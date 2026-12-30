@@ -454,3 +454,211 @@ manager_core.write_config()
 print(json.dumps([loaded, fresh_read()['allow_flagged_nodepack_install']]))
 ''')
     assert data == [expected, not expected]
+
+
+def test_flagged_latest_cannot_be_bypassed_via_nightly():
+    data = run('''
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+stable = asyncio.run(manager.install_by_id('fixture', '2.0.0'))
+nightly = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({
+    'stable_blocked': not stable.result,
+    'nightly_blocked': not nightly.result,
+    'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count,
+}))
+''')
+    assert data == {
+        'stable_blocked': True,
+        'nightly_blocked': True,
+        'git_install_calls': 0,
+        'registry_checks': 2,
+    }, data
+
+
+def test_active_latest_can_still_be_installed_as_nightly():
+    data = run('''
+status = 'NodeVersionStatusActive'
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/fixture',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result, 'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': True, 'git_install_calls': 1, 'registry_checks': 1}
+
+
+def test_forked_channel_nightly_is_not_blocked_by_registry_flag():
+    data = run('''
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={
+    'fixture': {'repository': 'https://github.com/example/fork', 'files': ['https://github.com/example/fork']},
+})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly', channel='forked'))
+print(json.dumps({'ok': result.result, 'git_install_calls': manager._install_git.call_count,
+    'git_url': manager._install_git.call_args.args[2], 'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': True, 'git_install_calls': 1,
+                    'git_url': 'https://github.com/example/fork', 'registry_checks': 0}
+
+
+def test_disabled_nightly_copy_reactivates_without_registry_lookup():
+    data = run('''
+installed = nodes / '.disabled/fixture@nightly'
+installed.mkdir(parents=True)
+(installed / '__init__.py').write_text('already installed')
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.nightly_inactive_nodes['fixture'] = str(installed)
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result, 'action': result.action,
+    'old_path': installed.exists(), 'content': (nodes / 'fixture/__init__.py').read_text(),
+    'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': True, 'action': 'enable', 'old_path': False,
+                    'content': 'already installed', 'git_install_calls': 0,
+                    'registry_checks': 0}, data
+
+
+def test_flagged_nightly_alias_url_is_still_blocked():
+    data = run('''
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id(
+    'fixture', 'nightly', repo_url='https://github.com/example/flagged-pack.git'))
+print(json.dumps({'ok': result.result, 'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': False, 'git_install_calls': 0, 'registry_checks': 1}, data
+
+
+def test_nightly_guard_rejects_failed_registry_lookup_for_released_version():
+    data = run('''
+http = 503
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result, 'msg': result.msg,
+    'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': False, 'msg': 'not available node: fixture@2.0.0',
+                    'git_install_calls': 0, 'registry_checks': 1}, data
+
+
+def test_nightly_without_cnr_release_still_installs_after_failed_lookup():
+    data = run('''
+http = 503
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': 'nightly'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result, 'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': True, 'git_install_calls': 1, 'registry_checks': 1}, data
+
+
+def test_flagged_nightly_reinstall_is_blocked_before_folders_move():
+    data = run('''
+installed = nodes / 'fixture'
+installed.mkdir()
+(installed / 'original.txt').write_text('original')
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.active_nodes['fixture'] = ('nightly', str(installed))
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.reinstall_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result,
+    'original': (installed / 'original.txt').exists(),
+    'installed': installed.is_dir(),
+    'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': False, 'original': True, 'installed': True,
+                    'git_install_calls': 0, 'registry_checks': 1}, data
+
+
+def test_flagged_nightly_dependency_preview_raises_before_clone():
+    data = run('''
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+core.git.Repo.clone_from = Mock()
+outcome = 'no-raise'
+try:
+    asyncio.run(manager.dependency_changes('fixture', 'nightly'))
+except core.manager_util.FlaggedInstallNotAllowed:
+    outcome = 'flagged'
+print(json.dumps({'outcome': outcome,
+    'clone_calls': core.git.Repo.clone_from.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'outcome': 'flagged', 'clone_calls': 0, 'registry_checks': 1}, data
+
+
+def test_synthetic_nightly_survives_registry_connection_failure():
+    data = run('''
+get.side_effect = ConnectionError('registry unreachable')
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': 'nightly'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result, 'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': True, 'git_install_calls': 1, 'registry_checks': 1}, data
+
+
+def test_released_nightly_fails_closed_on_registry_connection_failure():
+    data = run('''
+get.side_effect = ConnectionError('registry unreachable')
+manager.cnr_map['fixture'] = {
+    'id': 'fixture', 'repository': 'https://github.com/example/flagged-pack',
+    'latest_version': {'version': '2.0.0'},
+}
+manager.get_custom_nodes = AsyncMock(return_value={})
+manager._install_git = Mock(return_value=core.ManagedResult('install-git'))
+result = asyncio.run(manager.install_by_id('fixture', 'nightly'))
+print(json.dumps({'ok': result.result, 'msg': result.msg,
+    'git_install_calls': manager._install_git.call_count,
+    'registry_checks': get.call_count}))
+''')
+    assert data == {'ok': False, 'msg': 'not available node: fixture@2.0.0',
+                    'git_install_calls': 0, 'registry_checks': 1}, data
