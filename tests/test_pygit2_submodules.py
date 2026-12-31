@@ -548,6 +548,16 @@ def test_pygit2_fetches_the_submodules_through_the_proxy(tmp_path, git_host_behi
     assert head(clone / 'origin/library') == latest
 
 
+def test_pygit2_clones_as_many_commits_as_the_depth_through_the_proxy(tmp_path, git_host_behind_a_proxy):
+    commits = repository(tmp_path / 'fixture')
+    clone = tmp_path / 'clone'
+
+    child = run_with_pygit2(tmp_path, f'git_compat.clone_repo({git_host_behind_a_proxy.url + "fixture"!r}, {str(clone)!r}, depth=1)')
+
+    assert child.returncode == 0, child.stderr
+    assert subprocess.run(['git', 'rev-list', 'HEAD'], cwd=clone, check=True, capture_output=True, text=True).stdout.split() == commits[1:]
+
+
 def test_pygit2_fetches_a_submodule_with_an_ssh_url_over_https(tmp_path, git_host_behind_a_proxy):
     library, _ = repository_with_a_submodule(tmp_path)
     origin, clone = tmp_path / 'origin', tmp_path / 'clone'

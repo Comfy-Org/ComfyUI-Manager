@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+
+- `git_clone_depth` in `config.ini` limits how far back the install of a
+  git nodepack fetches the history: that many commits, counted from the
+  latest one. With `git_clone_depth = 1` the latest commit is downloaded
+  without the history behind it, which takes less time and less disk space
+  than the full history. `0`, the default, clones the full history as
+  before. An install at a commit (`<url>@<commit>`) and a nodepack that a
+  snapshot restore clones still get the full history. A value that is not
+  a number of commits is reported in the log, and `0` is used.
+
 ### Changed
 
 - **Try fix** in the Custom Nodes Manager of the legacy UI asks before
@@ -18,6 +29,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- Restoring a snapshot fetches the commit of a git nodepack when the
+  installed clone does not have it, as a clone made with `git_clone_depth`
+  and a clone older than the snapshot do not. Such a nodepack was reported
+  as failed and stayed at the commit it was at.
 - On Windows, the update check of the legacy UI reads the output of the
   helper process of a git nodepack also when it is not UTF-8, as it is when a
   message of git names a folder with a letter outside ASCII and the helper
