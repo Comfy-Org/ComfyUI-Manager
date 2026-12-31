@@ -364,6 +364,10 @@ class NormalizedKeyDict:
             return key.strip().lower()
         return key
 
+    def canonical_key(self, key):
+        """The stored key matching `key` case-insensitively, or `key` itself when absent."""
+        return self._key_map.get(self._normalize_key(key), key)
+
     def __setitem__(self, key, value):
         norm_key = self._normalize_key(key)
         self._key_map[norm_key] = key
@@ -526,6 +530,32 @@ class UnifiedManager:
         """
 
         spec = node_name.split('@')
+        # @unknown and @nightly address the installed folder as typed. A bare
+        # name, and a @latest name with a guess mode, also keep the typed form when
+        # it already keys an installed pack: the installed-state dicts can be
+        # case-sensitive plain dicts keyed by folder name (reload replaces
+        # active_nodes with a plain dict), so the registered CNR case would
+        # miss them. CNR operations canonicalize to the registered case instead.
+        if len(spec) == 2 and spec[1] in ('unknown', 'nightly'):
+            pass
+        elif len(spec) == 1 and (
+            spec[0] in self.unknown_active_nodes
+            or spec[0] in self.unknown_inactive_nodes
+            or spec[0] in self.nightly_inactive_nodes
+            or (isinstance(self.active_nodes, dict) and spec[0] in self.active_nodes)
+        ):
+            pass
+        elif guess_mode in ('active', 'inactive') and (
+            len(spec) == 1 or (len(spec) == 2 and spec[1] == 'latest')
+        ) and (
+            spec[0] in self.unknown_active_nodes
+            or spec[0] in self.unknown_inactive_nodes
+            or spec[0] in self.nightly_inactive_nodes
+            or (isinstance(self.active_nodes, dict) and spec[0] in self.active_nodes)
+        ):
+            pass
+        else:
+            spec[0] = self.cnr_map.canonical_key(spec[0])
 
         # 'latest' names no installed version: with a guess mode the installed one is guessed, as for a bare name
         if len(spec) == 2 and (spec[1] != 'latest' or guess_mode is None):
@@ -1550,6 +1580,21 @@ class UnifiedManager:
 
         remark: latest version_spec is not allowed. Must be resolved before call.
         """
+        # @unknown and @nightly installs, and a bare install of an already
+        # installed unknown pack, keep the typed folder name: the unknown
+        # dicts are plain case-sensitive dicts keyed by folder name, so the
+        # registered CNR case would miss the enabled/disabled checks below.
+        # Every other path installs from CNR, which wants the registered case.
+        if version_spec not in ('unknown', 'nightly') and not (
+            version_spec is None
+            and (
+                node_id in self.unknown_active_nodes
+                or node_id in self.unknown_inactive_nodes
+                or node_id in self.active_nodes
+                or node_id in self.nightly_inactive_nodes
+            )
+        ):
+            node_id = self.cnr_map.canonical_key(node_id)
 
         if 'comfyui-manager' in node_id.lower():
             return ManagedResult('skip').fail(f"ignored: installing '{node_id}'")
@@ -1605,9 +1650,19 @@ class UnifiedManager:
         if self.is_enabled(node_id, "cnr"):
             return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
 
-        if self.is_enabled(node_id, 'nightly'):
+        # A nightly pack installed under its typed folder name keys a
+        # plain active dict by that folder after reload, so the nightly
+        # replacement check needs the stored key, not the canonical id.
+        installed_id = node_id
+        if isinstance(self.active_nodes, dict):
+            for key, ver_path in self.active_nodes.items():
+                if key.lower() == node_id.lower() and ver_path and ver_path[0] == 'nightly':
+                    installed_id = key
+                    break
+
+        if self.is_enabled(installed_id, 'nightly'):
             # disable nightly nodes
-            res = self.disable_for_replacement(node_id, os.path.join(get_default_custom_nodes_path(), node_id))
+            res = self.disable_for_replacement(installed_id, os.path.join(get_default_custom_nodes_path(), installed_id))
             if not res.result:
                 return res
 
