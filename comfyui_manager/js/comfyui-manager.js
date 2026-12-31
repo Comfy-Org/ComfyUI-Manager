@@ -13,7 +13,7 @@ import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, show_no_connection, customAlert, customPrompt,
 	infoToast, showTerminal, generateUUID, outcomeKind, handle403Response, failureOf,
-	failureReason, managerFetch, isLoginOn, canLogOut, ensureLogin, logOut, stopQueue
+	failureReason, managerFetch, isLoginOn, canLogOut, ensureLogin, logOut, followComfyUser, stopQueue
 } from "./common.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
 import { ModelManager } from "./model-manager.js";
@@ -1470,6 +1470,14 @@ app.registerExtension({
 		},
 	}
 	],
+
+	onAuthUserResolved(user) {
+		followComfyUser(user);
+	},
+
+	onAuthUserLogout() {
+		followComfyUser();
+	},
 
 	init() {
 		$el("style", {

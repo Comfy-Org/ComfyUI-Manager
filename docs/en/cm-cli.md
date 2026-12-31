@@ -182,6 +182,7 @@ In the GUI, installations, updates, or snapshot restorations are scheduled to ex
 * Asks for a new reset token twice, without showing it, and writes `login_reset_token` to `config.ini`. The password itself is then set in the browser.
 * Turns the login on with `login_session = always`. A `login_session` that is `always` or `non-loopback` already stays as it is.
 * `--user-directory` is the folder of `config.ini`, for a ComfyUI that was started with `--user-directory` or `--base-directory`.
+* Writes nothing while `allowed_comfy_accounts.list` exists beside `config.ini`, because the password is not used then.
 
 `make-cert --out <folder>`
 

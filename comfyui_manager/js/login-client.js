@@ -38,8 +38,9 @@ export async function scramProof({ clientKey, storedKey, serverKey }, authMessag
 }
 
 export class LoginClient {
-	constructor(fetchAuth) {
+	constructor(fetchAuth, comfyAccount) {
 		this.fetchAuth = fetchAuth;
+		this.comfyAccount = comfyAccount;
 	}
 
 	async status() {
@@ -71,6 +72,30 @@ export class LoginClient {
 			return { error: "unknown_server" };
 		}
 		return answer;
+	}
+
+	async proveComfyAccount() {
+		const { nonce, ...refused } = await this.post("comfy/nonce", {});
+		return refused.error ? refused : await this.comfyAccount.requestInstanceToken(nonce);
+	}
+
+	async logInWithComfyAccount() {
+		if(!this.comfyAccount.canRequestInstanceToken()) {
+			return { error: "frontend_too_old" };
+		}
+
+		let proof = await this.proveComfyAccount();
+		if(proof.status == "sign_in_required") {
+			await this.comfyAccount.openSignInDialog();
+			proof = await this.proveComfyAccount();
+		}
+		if(proof.status == "ok") {
+			return await this.post("comfy/login", { token: proof.token });
+		}
+		if(proof.status == "sign_in_required") {
+			return { error: this.comfyAccount.isLoggedIn() ? "signed_in_with_api_key" : "not_signed_in" };
+		}
+		return { error: proof.status, ...proof };
 	}
 
 	async setPassword(resetToken, typed) {

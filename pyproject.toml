@@ -38,7 +38,8 @@ dependencies = [
     "chardet",
     "packaging",
     "nh3>=0.3.7",
-    "cryptography"
+    "cryptography",
+    "PyJWT>=2.10.1"
 ]
 
 [project.optional-dependencies]

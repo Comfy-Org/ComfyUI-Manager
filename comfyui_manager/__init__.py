@@ -76,6 +76,8 @@ def start():
         login_gate = manager_login_routes.start(boot_id)
         if login_gate is not None:
             _mgr_flags['requires_login'] = True
+            if login_gate.login.is_by_account:
+                _mgr_flags['login_is_by_comfy_account'] = True
 
 
 def should_be_disabled(fullpath:str) -> bool:
