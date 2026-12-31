@@ -270,11 +270,12 @@ def print_comfyui_version():
                 logging.info(f"### ComfyUI Version: {comfyui_tag} on '{current_branch}' | Released on '{core.comfy_ui_commit_datetime.date()}'")
             else:
                 logging.info(f"### ComfyUI Revision: {core.comfy_ui_revision} on '{current_branch}' [{comfy_ui_hash[:8]}] | Released on '{core.comfy_ui_commit_datetime.date()}'")
-    except Exception:
+    except Exception as e:
         if is_detached:
             logging.info(f"### ComfyUI Revision: {core.comfy_ui_revision} [{comfy_ui_hash[:8]}] *DETACHED | Released on '{core.comfy_ui_commit_datetime.date()}'")
         else:
-            logging.info("### ComfyUI Revision: UNKNOWN (The currently installed ComfyUI is not a Git repository)")
+            hint = context.comfyui_git_dir_hint(dubious_ownership="detected dubious ownership" in str(e))
+            logging.info(f"### ComfyUI Revision: UNKNOWN ({hint or 'The currently installed ComfyUI is not a Git repository'})")
 
 
 print_comfyui_version()
@@ -2102,7 +2103,11 @@ async def get_notice(request):
                         try:
                             if '__COMFYUI_DESKTOP_VERSION__' not in os.environ:
                                 if core.comfy_ui_commit_datetime == datetime(1900, 1, 1, 0, 0, 0):
-                                    markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI isn\'t git repo.</P>' + markdown_content
+                                    if context.comfyui_git_dir_hint():
+                                        message = "Manager could not read the revision of your ComfyUI. Please check the terminal logs."
+                                    else:
+                                        message = "Your ComfyUI isn't git repo."
+                                    markdown_content = f'<P style="text-align: center; color:red; background-color:white; font-weight:bold">{message}</P>' + markdown_content
                                 elif core.comfy_ui_required_commit_datetime.date() > core.comfy_ui_commit_datetime.date():
                                     markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI is too OUTDATED!!!</P>' + markdown_content
                         except Exception:

@@ -103,3 +103,15 @@ def get_comfyui_tag():
     except Exception:
         return None
 
+
+def comfyui_git_dir_hint(dubious_ownership=False):
+    git_entry = os.path.join(comfy_path, '.git')
+    marks_a_checkout = os.path.isfile(git_entry) or os.path.isfile(os.path.join(git_entry, 'HEAD'))
+    if not marks_a_checkout:
+        return None
+
+    ownership = " Git reports dubious ownership." if dubious_ownership else ""
+    return (f"ComfyUI has a .git entry at {comfy_path}, but Manager could not read its revision."
+            f"{ownership} Check the checkout's validity, ownership and permissions. "
+            "If Git reports dubious ownership, verify the owner and contents before explicitly "
+            "trusting this directory via Git's safe.directory setting.")
