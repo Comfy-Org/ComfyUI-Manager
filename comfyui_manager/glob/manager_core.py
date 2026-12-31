@@ -259,6 +259,9 @@ class NormalizedKeyDict:
             return key.strip().lower()
         return key
 
+    def canonical_key(self, key):
+        return self._key_map.get(self._normalize_key(key), key)
+
     def __setitem__(self, key, value):
         norm_key = self._normalize_key(key)
         self._key_map[norm_key] = key
@@ -437,6 +440,9 @@ class UnifiedManager:
         if len(spec) == 2 and (spec[1] != 'latest' or guess_mode is None):
             node_name = spec[0]
             version_spec = spec[1]
+
+            if version_spec not in ('unknown', 'nightly'):
+                node_name = self.cnr_map.canonical_key(node_name)
 
             if version_spec == 'latest':
                 if node_name not in self.cnr_map:

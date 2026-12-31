@@ -302,6 +302,9 @@ class NormalizedKeyDict:
             return key.strip().lower()
         return key
 
+    def canonical_key(self, key):
+        return self._key_map.get(self._normalize_key(key), key)
+
     def __setitem__(self, key, value):
         norm_key = self._normalize_key(key)
         self._key_map[norm_key] = key
@@ -446,6 +449,15 @@ class UnifiedManager:
 
         return version_spec
 
+    def installed_or_registered_id(self, name):
+        if name in self.unknown_active_nodes or name in self.unknown_inactive_nodes or name in self.active_nodes:
+            return name
+
+        return self.cnr_map.canonical_key(name)
+
+    def key_of_enabled_nightly(self, node_id):
+        return next((key for key, value in self.active_nodes.items() if value[0] == 'nightly' and key.lower() == node_id.lower()), None)
+
     def resolve_node_spec(self, node_name, guess_mode=None):
         """
         resolve to 'node_name, version_spec' from version string
@@ -470,6 +482,9 @@ class UnifiedManager:
             node_name = spec[0]
             version_spec = spec[1]
 
+            if version_spec not in ('unknown', 'nightly'):
+                node_name = self.cnr_map.canonical_key(node_name)
+
             if version_spec == 'latest':
                 if node_name not in self.cnr_map:
                     print(f"ERROR: '{node_name}' is not a CNR node.")
@@ -483,12 +498,12 @@ class UnifiedManager:
                 return None
 
         elif guess_mode in ['active', 'inactive']:
-            node_name = spec[0]
+            node_name = self.installed_or_registered_id(spec[0])
             version_spec = self.resolve_unspecified_version(node_name, guess_mode=guess_mode)
             if version_spec is None:
                 return None
         else:
-            node_name = spec[0]
+            node_name = self.installed_or_registered_id(spec[0])
             version_spec = self.resolve_unspecified_version(node_name)
             if version_spec is None:
                 return None
@@ -1528,9 +1543,10 @@ class UnifiedManager:
         if self.is_enabled(node_id, "cnr"):
             return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
 
-        if self.is_enabled(node_id, 'nightly'):
+        nightly_key = self.key_of_enabled_nightly(node_id)
+        if nightly_key is not None:
             # disable nightly nodes
-            res = self.disable_for_replacement(node_id, os.path.join(get_default_custom_nodes_path(), node_id))
+            res = self.disable_for_replacement(nightly_key, os.path.join(get_default_custom_nodes_path(), node_id))
             if not res.result:
                 return res
 

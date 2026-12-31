@@ -25,6 +25,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `Failed to check state of the git nodepack` and shown without an update. A
   `Fetch error` report now also shows what the helper wrote to its error
   stream, which is where the reason is when the helper could not start.
+- A registry nodepack named in another letter case than its registered id is
+  installed. `cm-cli install ComfyUI-Custom-Scripts`, also with `@latest` or a
+  version, printed the available versions and installed nothing, because the
+  registry answers an install only for the id as it is registered, here
+  `comfyui-custom-scripts`. The name is now taken as the registered id, which
+  is also the name of the folder, and an install through the API of either UI
+  does the same. `cm-cli` `disable`, `enable`, `fix`, `update` and `reinstall`
+  find an installed registry nodepack by such a name as well, where they
+  reported it as not found or not installed, or failed. A nodepack that is
+  not from the registry and that `cm-cli show installed` lists under exactly
+  the name that was typed is still that nodepack, and `@nightly` and
+  `@unknown` keep the name as typed. `cm-cli uninstall` removes a registry
+  nodepack by such a name too, when no installed nodepack is listed under
+  the name as it was typed.
 
 - With the legacy UI, a checkout of ComfyUI whose revision cannot be read is
   no longer reported as a folder that is not a git repository. When ComfyUI

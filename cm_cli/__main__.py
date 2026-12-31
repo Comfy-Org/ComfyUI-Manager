@@ -309,6 +309,11 @@ def uninstall_node(node_spec_str: str, is_all: bool = False, cnt_msg: str = ''):
     if len(spec) == 1 and res.action == 'skip' and not is_unknown:
         res = unified_manager.unified_uninstall(node_name, True)
 
+    registered_id = unified_manager.cnr_map.canonical_key(node_name)
+    if res.action == 'skip' and not is_unknown and registered_id != node_name:
+        node_name = registered_id
+        res = unified_manager.unified_uninstall(node_name, False)
+
     if res.action == 'skip':
         print(f"{cnt_msg} [  SKIPPED  ]: {node_name:50} => Not installed")
 
