@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import sys
+import time
 import traceback
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ BUNDLED = {'custom-node-list.json': {'custom_nodes': []}, 'extension-node-map.js
            'github-stats.json': {}, 'extras.json': {'favorites': []}}
 REGISTRY = [{'id': 'comfyui-foo', 'name': 'Foo', 'repository': 'https://github.com/example/ComfyUI-Foo',
              'publisher': {'name': 'example'}, 'description': '', 'latest_version': {'version': '1.0.1'}}]
+REGISTRY_URI = 'https://api.comfy.org/nodes'
 SPELLINGS = [pytest.param(COMFY_ORG, id='Comfy-Org'), pytest.param(LTDRDATA, id='ltdrdata')]
 CONFIGS = [pytest.param(None, id='no channel_url')] + SPELLINGS
 WRITERS = ['glob start', 'legacy start', 'cm-cli update-cache']
@@ -82,9 +84,10 @@ def write(user, writer):
         m.setattr(core, 'unified_manager', SimpleNamespace(reload=idle, get_custom_nodes=idle))
         m.setattr(core, 'check_invalid_nodes', lambda: None)
         if writer == 'cm-cli update-cache':
+            m.setattr(core.cnr_utils, 'is_cache_fresh', lambda: True)
             cli = load_functions(ROOT / 'cm_cli/__main__.py', {'_force_update_cache'}, {
                 'os': os, 'sys': sys, 'asyncio': asyncio, 'print': lambda *args, **kwargs: None, 'core': core,
-                'manager_util': user.util, 'unified_manager': SimpleNamespace(reload=idle, load_nightly=idle)})
+                'manager_util': user.util, 'cnr_utils': core.cnr_utils, 'unified_manager': SimpleNamespace(reload=idle, load_nightly=idle)})
             asyncio.run(cli['_force_update_cache']('default'))
         else:
             server = load_functions(PACKAGE / writer.split()[0] / 'manager_server.py', {'default_cache_update'}, {
@@ -137,6 +140,59 @@ def test_both_servers_and_cm_cli_write_one_set_of_cache_files(user, channel_url,
         write(user, writer)
 
     assert len(os.listdir(user.util.cache_dir)) == len(SERVED)
+
+
+@pytest.fixture
+def update_cache(user, monkeypatch):
+    custom_nodes = user.path / 'comfyui' / 'custom_nodes'
+    custom_nodes.mkdir(parents=True)
+    monkeypatch.setattr(sys.modules['folder_paths'], 'get_folder_paths', lambda name: [str(custom_nodes)], raising=False)
+    core = user.cores['legacy']
+    monkeypatch.setattr(core.cnr_utils.context, 'get_comfyui_tag', lambda: 'test')
+    monkeypatch.setattr(core.cnr_utils.time, 'sleep', lambda seconds: None)
+    monkeypatch.delenv('__COMFYUI_DESKTOP_VERSION__', raising=False)
+    configure(user, None, COMFY_ORG)
+
+    def update_cache(page):
+        printed = []
+        monkeypatch.setattr(user.util, 'get_data_with_cache', page)
+        cli = load_functions(ROOT / 'cm_cli/__main__.py', {'_force_update_cache'}, {
+            'os': os, 'sys': sys, 'asyncio': asyncio, 'print': lambda *args, **kwargs: printed.append(' '.join(args).strip()), 'core': core,
+            'manager_util': user.util, 'cnr_utils': core.cnr_utils, 'unified_manager': core.UnifiedManager()})
+        try:
+            asyncio.run(cli['_force_update_cache']('default'))
+        except SystemExit as e:
+            return printed, e.code
+        return printed, 0
+
+    return update_cache
+
+
+async def registry_page(uri, **kwargs):
+    return {'totalPages': 1, 'nodes': REGISTRY}
+
+
+async def registry_down(uri, **kwargs):
+    raise OSError('registry down')
+
+
+def test_update_cache_is_complete_when_the_registry_was_downloaded(user, update_cache):
+    printed, code = update_cache(registry_page)
+
+    assert (printed[-1], code) == ('Cache update complete.', 0)
+    assert user.util.get_cache_state(REGISTRY_URI) == 'cached'
+
+
+@pytest.mark.parametrize('cache', ['no cache', 'expired cache'])
+def test_update_cache_is_incomplete_when_the_registry_could_not_be_downloaded(user, update_cache, cache):
+    if cache == 'expired cache':
+        update_cache(registry_page)
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(user.util.get_cache_path(REGISTRY_URI), (two_days_ago, two_days_ago))
+
+    printed, code = update_cache(registry_down)
+
+    assert (printed[-1], code) == ('Cache update incomplete. Failed: CNR registry', 1)
 
 
 @pytest.fixture
