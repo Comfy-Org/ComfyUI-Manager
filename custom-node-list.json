@@ -64426,6 +64426,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "BeatAPI",
+            "title": "BeatAPI Image & Video (Muse 2, Seedance, Kling, Nano Banana)",
+            "id": "comfyui-beatapi",
+            "reference": "https://github.com/BeatAPI/comfyui-beatapi",
+            "files": [
+                "https://github.com/BeatAPI/comfyui-beatapi"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate images and videos from text or input images, upload images, and resume tasks by ID. Uses a paid BeatAPI key from the environment and a live model list with an offline fallback. No extra pip dependencies."
         }
     ]
 }
