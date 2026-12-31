@@ -204,6 +204,7 @@ def try_fix(page, send):
                       "/v2/customnode/getmappings": {}}})
     page.wait_for_function("document.querySelector('.cn-manager-status').textContent == '1 nodepack'")
     page.get_by_role("button", name="Try fix", exact=True).click()
+    page.get_by_role("button", name="Confirm", exact=True).click()
     page.wait_for_function("window.reported && manager.install_context === undefined")
     return page.evaluate("""() => ({
         box: [...document.querySelectorAll('#cm-message-dialog h2, #cm-message-dialog .cm-message-body')].map((part) => part.innerText).join(' ').split(/\\s+/).filter(Boolean).join(' '),

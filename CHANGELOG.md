@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Changed
+
+- **Try fix** in the Custom Nodes Manager of the legacy UI asks before
+  anything is queued. The question warns that the fix forcibly installs the
+  dependencies of the nodepack, which can change Python packages that other
+  nodepacks depend on and break them. Cancel sends nothing. For several
+  selected nodepacks it asks once, for all of them. Until now the click sent
+  the fix to the queue with no question.
+
 ### Fixed
 
 - On Windows, the update check of the legacy UI reads the output of the
