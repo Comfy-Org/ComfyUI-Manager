@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   `Fetch error` report now also shows what the helper wrote to its error
   stream, which is where the reason is when the helper could not start.
 
+- With the legacy UI, a checkout of ComfyUI whose revision cannot be read is
+  no longer reported as a folder that is not a git repository. When ComfyUI
+  has a `.git` file, or a `.git` folder with a `HEAD`, and the Manager cannot
+  read it, the `### ComfyUI Revision: UNKNOWN` line of the log says that
+  ComfyUI has a `.git` entry at its folder and that the Manager could not
+  read its revision, and tells to check the validity, the ownership and the
+  permissions of the checkout. When git refuses the checkout because another
+  user owns it (`detected dubious ownership`), the line says that as well.
+  The red line at the top of the notice says that the Manager could not read
+  the revision and points at the terminal log. The Manager does not add the
+  folder to `safe.directory` at this point: the message tells to verify the
+  owner and the contents first. A ComfyUI folder that is not a checkout is
+  reported as before.
+
 ## [4.8] - 2026-12-28
 
 ### Added
