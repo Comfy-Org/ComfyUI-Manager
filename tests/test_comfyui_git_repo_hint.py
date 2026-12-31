@@ -9,7 +9,6 @@ messages remain unchanged.
 """
 import asyncio
 import ast
-import html
 import logging
 import re
 import os
@@ -216,8 +215,8 @@ def test_checkout_without_git_dir_keeps_the_not_a_repository_message(tmp_path, c
 
 
 @pytest.mark.parametrize("has_git", [False, True])
-def test_notice_banner_escapes_the_checkout_path_in_the_hint(tmp_path, monkeypatch, has_git):
-    """The notice HTML must not interpret characters from the checkout path."""
+def test_notice_banner_is_one_short_line_without_the_checkout_path(tmp_path, monkeypatch, has_git):
+    """The banner points at the log, which has the path and the guidance."""
     comfy_dir = tmp_path / "ComfyUI&dev$sample`path`"
     comfy_dir.mkdir()
     if has_git:
@@ -266,7 +265,6 @@ def test_notice_banner_escapes_the_checkout_path_in_the_hint(tmp_path, monkeypat
         "asyncio": asyncio,
         "logging": logging,
         "re": re,
-        "html": html,
         "os": os,
         "web": SimpleNamespace(Response=lambda text, status=200: text),
         "manager_util": SimpleNamespace(
@@ -281,11 +279,9 @@ def test_notice_banner_escapes_the_checkout_path_in_the_hint(tmp_path, monkeypat
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "manager_server.py", "exec"), namespace)
     result = asyncio.run(namespace["get_notice"](None))
     if has_git:
-        assert "safe.directory" in result
-        assert html.escape(str(comfy_dir)) in result
-        assert str(comfy_dir) not in result
-        assert "trust" in result
-        assert "git config --global" not in result
+        assert ">Manager could not read the revision of your ComfyUI. Please check the terminal logs.</P>" in result
+        assert "sample" not in result
+        assert "safe.directory" not in result
     else:
         assert "Your ComfyUI isn't git repo." in result
         assert "safe.directory" not in result

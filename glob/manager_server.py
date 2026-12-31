@@ -13,7 +13,6 @@ import re
 import shutil
 import git
 import glob
-import html
 import json
 from datetime import datetime
 
@@ -2156,8 +2155,10 @@ async def get_notice(request):
                         try:
                             if '__COMFYUI_DESKTOP_VERSION__' not in os.environ:
                                 if core.comfy_ui_commit_datetime == datetime(1900, 1, 1, 0, 0, 0):
-                                    hint = _comfyui_git_dir_hint(core.comfy_path)
-                                    message = html.escape(hint) if hint else "Your ComfyUI isn't git repo."
+                                    if _comfyui_git_dir_hint(core.comfy_path):
+                                        message = "Manager could not read the revision of your ComfyUI. Please check the terminal logs."
+                                    else:
+                                        message = "Your ComfyUI isn't git repo."
                                     markdown_content = f'<P style="text-align: center; color:red; background-color:white; font-weight:bold">{message}</P>' + markdown_content
                                 elif core.comfy_ui_required_commit_datetime.date() > core.comfy_ui_commit_datetime.date():
                                     markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI is too OUTDATED!!!</P>' + markdown_content
