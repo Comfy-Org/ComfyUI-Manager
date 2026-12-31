@@ -72,7 +72,7 @@ Install flow: Install button → versions API → version-selection dialog → S
 | 3-5 | Disable | "Installed" → "Disable" click | `disable` key in batch body | `POST /api/v2/manager/queue/batch` |
 | 3-6 | Enable | "Disabled" → "Enable" click → pick version | `install` key + `skip_post_install:true` in batch body | `GET disabled_versions/{id}` → `POST queue/batch` |
 | 3-7 | Update | "Installed" → "Try update" click | `update` key in batch body | `POST /api/v2/manager/queue/batch` |
-| 3-8 | Fix | import-fail node → "Try fix" click | `fix` key in batch body (skip if none) | `POST /api/v2/manager/queue/batch` |
+| 3-8 | Fix | import-fail node → "Try fix" click → confirm dialog "OK" | `fix` key in batch body (skip if none) | `POST /api/v2/manager/queue/batch` |
 
 ## 4. Version management
 

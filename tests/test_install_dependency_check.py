@@ -265,7 +265,7 @@ def test_a_check_that_gets_no_answer_says_so_under_the_list_and_leaves_nothing_l
 
 @pytest.mark.parametrize("row, mode, asks", [
     (pack(state="disabled"), "enable", False), (pack(state="updatable"), "update", False), (pack(state="enabled"), "disable", False),
-    (pack(state="enabled", **{"import-fail": True}), "fix", False), (pack(state="enabled"), "uninstall", True),
+    (pack(state="enabled", **{"import-fail": True}), "fix", True), (pack(state="enabled"), "uninstall", True),
     (pack(state="enabled", **{"invalid-installation": True}), "reinstall", True),
 ], ids=["enable", "update", "disable", "fix", "uninstall", "reinstall"])
 def test_what_is_not_an_install_or_a_switch_is_not_checked(page, row, mode, asks):
