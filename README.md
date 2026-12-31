@@ -510,7 +510,7 @@ Saved statuses are not refreshed from the Registry.
 
 ### Manager login
 
-The Manager can ask for a login. A browser then has to log in with the password of this ComfyUI, and every request to the Manager without a login is refused. The rest of ComfyUI, such as running a workflow, is not covered. The login is one more check: what `security_level` and the flags above do not allow stays refused after it.
+The Manager can ask for a login. A browser then has to log in, with the password of this ComfyUI or with one of the [Comfy accounts that you allow](#login-with-a-comfy-account), and every request to the Manager without a login is refused. The rest of ComfyUI, such as running a workflow, is not covered. The login is one more check: what `security_level` and the flags above do not allow stays refused after it.
 
 `login_session` says when a login is needed:
 
@@ -520,7 +520,7 @@ The Manager can ask for a login. A browser then has to log in with the password 
 | always | Needs a login, over HTTPS | Needs a login, over HTTPS |
 | non-loopback | No login, over HTTP too | Needs a login, over HTTPS |
 
-To turn the login on:
+To turn the login with a password on:
 
 1. Start ComfyUI over HTTPS, with `--tls-keyfile` and `--tls-certfile`. Over HTTP the Manager stays off for every browser that needs a login. `python cm-cli.py make-cert --out <folder>` makes a certificate of your own.
 2. In the `[default]` section of `config.ini`, take the `#` away from these two lines and type a token of 8 or more letters and digits. `python cm-cli.py reset-login` does the same.
@@ -540,6 +540,45 @@ To turn the login on:
 * Use `always` when a proxy or a tunnel on that machine leads other browsers to ComfyUI. The Manager knows a proxy by the headers `Forwarded`, `X-Forwarded-For`, `X-Real-IP` and `Via`. With `non-loopback`, a proxy that sends none of them lets everybody in without a login.
 * Any other value of `login_session` turns the Manager off until it is put right.
 * A mistake elsewhere in `config.ini` does not turn the login off: a line that sets `login_session` counts even when the rest of the file cannot be read, and also when the file is moved by the update from a ComfyUI before v0.3.76.
+
+#### Login with a Comfy account
+
+With a file `allowed_comfy_accounts.list` in the folder of `config.ini`, the login is by Comfy account and the password is not used. The file names the accounts that may use the Manager. A person who is signed in to ComfyUI with one of them opens the Manager and it opens, with no other sign-in.
+
+To turn this login on:
+
+1. Start ComfyUI over HTTPS, with `--tls-keyfile` and `--tls-certfile`. Over HTTP the Manager stays off for every browser that needs a login. `python cm-cli.py make-cert --out <folder>` makes a certificate of your own.
+2. Write `allowed_comfy_accounts.list`, a text file in UTF-8. Each line has the e-mail address of one Comfy account:
+   ```
+   # who may use the Manager
+   alice@example.com
+   bob@example.com
+   ```
+3. Set `login_session = always` or `login_session = non-loopback` in `config.ini`.
+4. Restart ComfyUI.
+5. Recommended: lock the permissions of the file, so that the account that runs ComfyUI can read it and cannot change it. On Linux and macOS: `chmod a-w allowed_comfy_accounts.list`. On Windows this is done in the Properties of the file, under Security.
+
+What a person sees when they open the Manager:
+
+| In ComfyUI the person is | The Manager |
+|--------------------------|-------------|
+| signed in with an account of the list | opens |
+| signed out | opens the sign-in dialog of ComfyUI, and then opens by itself |
+| signed in with another account | names that account and says that it may not use the Manager. To change it, sign out in ComfyUI and sign in with another one |
+| signed in with an API key only | opens the sign-in dialog of ComfyUI, because an API key does not say who the person is |
+| at a ComfyUI whose frontend is too old for this login | says so. Update ComfyUI together with its requirements |
+
+* The session ends when the person signs out in ComfyUI, and the sessions of other people go on. It lasts 7 days at most.
+* Every session ends when ComfyUI restarts. A person who is still signed in to ComfyUI does nothing then: at the next action the Manager asks Comfy Cloud for the account again by itself, and goes on.
+* The Manager reads the file when ComfyUI starts, so restart ComfyUI after a change. The restart ends every session, so an account that you took out has no access after it. The Manager does not change this file.
+* In the file, a `#` begins a comment, empty lines do not count, and upper and lower case count as the same.
+* The browser gets a signed statement about the account from Comfy Cloud, and the Manager checks it with the public keys of Comfy Cloud. The Manager gets no password, no API key and no sign-in of the account. It needs the internet for the keys, so with `network_mode = offline` nobody can log in.
+* The Manager does not ask whether the e-mail address of the account is verified. An address in the list is enough.
+* This login needs the Python package `PyJWT`. It is a requirement of the Manager, but an update of the Manager with `git pull` does not install it. When it is missing or too old, the Manager is off for every browser that needs a login, and the terminal and a dialog show the line that installs it.
+* The login needs ComfyUI v0.3.76 or later, as the one with the password does. The update from an older ComfyUI makes a new `allowed_comfy_accounts.list` that names no account, because every browser could write the old one. Check the accounts in the backup of the old one, write them into the new one and restart ComfyUI. Until then the Manager is off for every browser that needs a login.
+* The login cannot be disabled while the file exists. With `login_session = disable`, or without the line, the Manager is off for everybody.
+* When the file cannot be read, the Manager is off for everybody. When it names no account, the Manager is off for every browser that needs a login.
+* To turn this login off, take the file away and restart ComfyUI. The login is then the one with the password, or none with `login_session = disable`.
 
 
 # Disclaimer

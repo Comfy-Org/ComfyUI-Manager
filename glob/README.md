@@ -16,8 +16,9 @@ This directory contains the Python backend modules that power ComfyUI-Manager, h
 - **cnr_utils.py**: Helper utilities for interacting with the custom node registry (CNR).
 - **git_utils.py**: Git-specific utilities for repository operations.
 - **manager_certificate.py**: Makes the certificate of `cm-cli.py make-cert`.
+- **manager_comfy_login.py**: The login with a Comfy account: the nonce and the check of the token of Comfy Cloud. It is loaded only while `allowed_comfy_accounts.list` exists.
 - **manager_config_writer.py**: Changes `config.ini` line by line and keeps the rest of the file.
-- **manager_login.py**: The password login: the record, the SCRAM exchange, the sessions and the decision whether a request is refused.
+- **manager_login.py**: The login: the record of the password, the SCRAM exchange, `allowed_comfy_accounts.list`, the sessions and the decision whether a request is refused.
 - **node_package.py**: Handles the packaging and installation of node extensions.
 - **security_check.py**: Implements the multi-level security system for installation safety.
 - **share_3rdparty.py**: Manages integration with third-party sharing platforms.

@@ -1293,6 +1293,12 @@ def reset_login(
         print("The login needs a newer ComfyUI: this one lets every browser read config.ini. Nothing was changed. Update ComfyUI first.", style="bold red")
         raise typer.Exit(code=1)
 
+    path = core.manager_config_path
+    accounts_path = os.path.join(os.path.dirname(path), manager_login.ACCOUNTS_FILE)
+    if manager_login.read_allowed_accounts(accounts_path) is not manager_login.NoList.ABSENT:
+        print(f"The password is not used while {manager_login.ACCOUNTS_FILE} exists. Nothing was changed: {accounts_path}", style="bold red")
+        raise typer.Exit(code=1)
+
     try:
         with warnings.catch_warnings():
             # getpass only warns when it cannot hide what is typed
@@ -1310,7 +1316,6 @@ def reset_login(
         print(f"A reset token has {manager_login.TOKEN_MIN} or more letters, digits and signs of ASCII, with no space at its ends. Nothing was changed.", style="bold red")
         raise typer.Exit(code=1)
 
-    path = core.manager_config_path
     try:
         if not os.path.exists(path):
             core.write_config()
