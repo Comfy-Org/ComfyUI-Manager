@@ -1631,6 +1631,19 @@ export class CustomNodesManager {
 				}
 			}
 
+			if(mode === "fix") {
+				title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
+
+				const confirmed = await customConfirm(`Try fix ${title}? This forcibly installs the dependencies of ${list.length > 1 ? "these nodepacks" : "the nodepack"}, which can change Python packages that other nodepacks depend on and break them.`);
+				if (!confirmed) {
+					return;
+				}
+
+			if(await this.alertIfQueueBusy()) {
+				return;
+			}
+			}
+
 			target.classList.add("cn-btn-loading");
 			this.showError("");
 

@@ -64,14 +64,18 @@ class GitProgress(RemoteProgress):
         self.pbar.refresh()
 
 
-def gitclone(custom_nodes_path, url, target_hash=None, repo_path=None):
+def gitclone(custom_nodes_path, url, target_hash=None, repo_path=None, depth=0):
     repo_name = os.path.splitext(os.path.basename(url))[0]
 
     if repo_path is None:
         repo_path = os.path.join(custom_nodes_path, repo_name)
 
     # Clone the repository from the remote URL
-    repo = git.Repo.clone_from(url, repo_path, recursive=True, progress=GitProgress())
+    clone_kwargs = dict(recursive=True, progress=GitProgress())
+    if depth and target_hash is None:
+        clone_kwargs.update(depth=depth, shallow_submodules=True)
+        clone_kwargs['multi_options'] = [*clone_kwargs.get('multi_options', []), '--no-local']
+    repo = git.Repo.clone_from(url, repo_path, **clone_kwargs)
 
     if target_hash is not None:
         print(f"CHECKOUT: {repo_name} [{target_hash}]")
@@ -300,6 +304,27 @@ def checkout_comfyui_hash(target_hash):
             print(f"Error checking out the ComfyUI: {str(e)}")
 
 
+def _fetch_missing_commit(repo, commit_hash):
+    try:
+        repo.commit(commit_hash)
+        return
+    except Exception:
+        pass
+    try:
+        repo.git.fetch('origin', commit_hash)
+        return
+    except Exception:
+        pass
+    try:
+        repo.git.fetch('--unshallow')
+        repo.commit(commit_hash)
+        return
+    except Exception:
+        pass
+    repo.git.fetch('origin', '+refs/heads/*:refs/remotes/origin/*')
+    repo.commit(commit_hash)
+
+
 def checkout_custom_node_hash(git_custom_node_infos):
     repo_name_to_url = {}
 
@@ -364,6 +389,7 @@ def checkout_custom_node_hash(git_custom_node_infos):
 
                     if commit_hash != item['hash']:
                         print(f"CHECKOUT: {repo_name} [{item['hash']}]")
+                        _fetch_missing_commit(repo, item['hash'])
                         repo.git.checkout(item['hash'])
 
             except Exception:
@@ -543,7 +569,14 @@ try:
         if len(sys.argv) > 4:
             repo_path = sys.argv[4]
 
-        gitclone(sys.argv[2], sys.argv[3], target_hash=sys.argv[5] if len(sys.argv) > 5 else None, repo_path=repo_path)
+        target_hash = sys.argv[5] if len(sys.argv) > 5 else None
+        if target_hash == '-':
+            target_hash = None
+        try:
+            depth = int(sys.argv[6]) if len(sys.argv) > 6 else 0
+        except ValueError:
+            depth = 0
+        gitclone(sys.argv[2], sys.argv[3], target_hash=target_hash, repo_path=repo_path, depth=depth)
     elif sys.argv[1] == "--check":
         gitcheck(sys.argv[2], False)
     elif sys.argv[1] == "--fetch":

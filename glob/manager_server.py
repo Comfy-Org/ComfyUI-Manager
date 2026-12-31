@@ -266,6 +266,16 @@ def set_db_mode(mode):
         raise ValueError(f"Invalid db_mode {mode!r}; must be one of {ALLOWED_DB_MODES}")
     core.get_config()['db_mode'] = mode
 
+def _comfyui_git_dir_hint(comfy_dir, *, dubious_ownership=False):
+    if comfy_dir and os.path.exists(os.path.join(comfy_dir, ".git")):
+        ownership = " Git reports dubious ownership." if dubious_ownership else ""
+        return (f"ComfyUI has a .git entry at {comfy_dir}, but Manager could not read its revision."
+                f"{ownership} Check the checkout's validity, ownership and permissions. "
+                "If Git reports dubious ownership, verify the owner and contents before explicitly "
+                "trusting this directory via Git's safe.directory setting.")
+    return None
+
+
 def print_comfyui_version():
     global comfy_ui_hash
     global comfyui_tag
@@ -316,11 +326,13 @@ def print_comfyui_version():
                 logging.info(f"### ComfyUI Version: {comfyui_tag} on '{current_branch}' | Released on '{core.comfy_ui_commit_datetime.date()}'")
             else:
                 logging.info(f"### ComfyUI Revision: {core.comfy_ui_revision} on '{current_branch}' [{comfy_ui_hash[:8]}] | Released on '{core.comfy_ui_commit_datetime.date()}'")
-    except:
+    except Exception as e:
         if is_detached:
             logging.info(f"### ComfyUI Revision: {core.comfy_ui_revision} [{comfy_ui_hash[:8]}] *DETACHED | Released on '{core.comfy_ui_commit_datetime.date()}'")
         else:
-            logging.info("### ComfyUI Revision: UNKNOWN (The currently installed ComfyUI is not a Git repository)")
+            hint = _comfyui_git_dir_hint(os.path.dirname(folder_paths.__file__),
+                                         dubious_ownership="detected dubious ownership" in str(e))
+            logging.info(f"### ComfyUI Revision: UNKNOWN ({hint})" if hint else "### ComfyUI Revision: UNKNOWN (The currently installed ComfyUI is not a Git repository)")
 
 
 core.setup_git_executable()
@@ -2143,7 +2155,11 @@ async def get_notice(request):
                         try:
                             if '__COMFYUI_DESKTOP_VERSION__' not in os.environ:
                                 if core.comfy_ui_commit_datetime == datetime(1900, 1, 1, 0, 0, 0):
-                                    markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI isn\'t git repo.</P>' + markdown_content
+                                    if _comfyui_git_dir_hint(core.comfy_path):
+                                        message = "Manager could not read the revision of your ComfyUI. Please check the terminal logs."
+                                    else:
+                                        message = "Your ComfyUI isn't git repo."
+                                    markdown_content = f'<P style="text-align: center; color:red; background-color:white; font-weight:bold">{message}</P>' + markdown_content
                                 elif core.comfy_ui_required_commit_datetime.date() > core.comfy_ui_commit_datetime.date():
                                     markdown_content = '<P style="text-align: center; color:red; background-color:white; font-weight:bold">Your ComfyUI is too OUTDATED!!!</P>' + markdown_content
                         except:
