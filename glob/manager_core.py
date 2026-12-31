@@ -426,6 +426,42 @@ class NormalizedKeyDict:
         return dict(self._store)
 
 
+def _configured_clone_depth():
+    try:
+        return max(0, int(get_config().get('git_clone_depth', 0) or 0))
+    except Exception:
+        return 0
+
+
+def _fetch_missing_commit(repo, commit_hash):
+    try:
+        repo.commit(commit_hash)
+        return
+    except Exception:
+        pass
+    try:
+        repo.git.fetch('origin', commit_hash)
+        return
+    except Exception:
+        pass
+    try:
+        repo.git.fetch('--unshallow')
+        repo.commit(commit_hash)
+        return
+    except Exception:
+        pass
+    repo.git.fetch('origin', '+refs/heads/*:refs/remotes/origin/*')
+    repo.commit(commit_hash)
+
+
+def _clone_from_kwargs(depth, **kwargs):
+    if depth:
+        kwargs.update(depth=depth, shallow_submodules=True)
+        # git ignores --depth for a plain local-path clone; --no-local forces the transport clone that honors it
+        kwargs['multi_options'] = [*kwargs.get('multi_options', []), '--no-local']
+    return kwargs
+
+
 class UnifiedManager:
     def __init__(self):
         self.installed_node_packages: dict[str, InstalledNodePackage] = {}
@@ -1428,7 +1464,7 @@ class UnifiedManager:
 
         return result
 
-    def repo_install(self, url: str, repo_path: str, instant_execution=False, no_deps=False, return_postinstall=False):
+    def repo_install(self, url: str, repo_path: str, instant_execution=False, no_deps=False, return_postinstall=False, clone_depth=None):
         result = ManagedResult('install-git')
         result.append(url)
 
@@ -1446,13 +1482,14 @@ class UnifiedManager:
             clone_url = git_utils.get_url_for_clone(url)
             print(f"Download: git clone '{git_utils.url_without_credentials(clone_url)}'")
 
+            depth = _configured_clone_depth() if clone_depth is None else max(0, clone_depth)
             if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
+                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + (["-", str(depth)] if depth else []), cwd=get_default_custom_nodes_path())
                 if res != 0:
                     return result.fail(f"Failed to clone repo: {git_utils.url_without_credentials(clone_url)}")
             else:
                 clone_progress = GitProgress()
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
+                repo = git.Repo.clone_from(clone_url, repo_path, **_clone_from_kwargs(depth, recursive=True, progress=clone_progress))
                 repo.git.clear_cache()
                 repo.close()
 
@@ -1785,7 +1822,7 @@ class UnifiedManager:
     def _git_install_path(self, node_id):
         return os.path.abspath(os.path.join(get_default_custom_nodes_path(), node_id))
 
-    def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False):
+    def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False, clone_depth=None):
         to_path = self._git_install_path(node_id)
 
         replaced_version = None
@@ -1797,7 +1834,7 @@ class UnifiedManager:
                 if not res.result:
                     return res
 
-        res = self.repo_install(repo_url, to_path, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall)
+        res = self.repo_install(repo_url, to_path, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall, clone_depth=clone_depth)
         if res.result:
             if version_spec == 'unknown':
                 self.unknown_active_nodes[node_id] = repo_url, to_path
@@ -2299,6 +2336,17 @@ def read_config():
         def get_bool(key, default_value):
             return default_conf[key].lower() == 'true' if key in default_conf else False
 
+        def get_int(key, default_value):
+            try:
+                value = int(default_conf.get(key, default_value))
+            except (TypeError, ValueError):
+                logging.warning(f"[ComfyUI-Manager] {key} = {default_conf.get(key)!r} in config.ini is not valid; '{default_value}' is used.")
+                return default_value
+            if value < 0:
+                logging.warning(f"[ComfyUI-Manager] {key} = {default_conf.get(key)!r} in config.ini is not valid; '{default_value}' is used.")
+                return default_value
+            return value
+
         manager_util.use_uv = default_conf['use_uv'].lower() == 'true' if 'use_uv' in default_conf else False
         manager_util.bypass_ssl = get_bool('bypass_ssl', False)
 
@@ -2307,6 +2355,7 @@ def read_config():
                     'preview_method': default_conf.get('preview_method', manager_funcs.get_current_preview_method()).lower(),
                     # read as written: a path of Windows may hold a `%`, which the parser takes as the start of a reference
                     'git_exe': default_conf.get('git_exe', '', raw=True),
+                    'git_clone_depth': get_int('git_clone_depth', 0),
                     'use_uv': get_bool('use_uv', False),
                     'channel_url': normalize_channel_url(default_conf.get('channel_url', DEFAULT_CHANNEL)),
                     'default_cache_as_channel_url': get_bool('default_cache_as_channel_url', False),
@@ -2349,6 +2398,7 @@ def read_config():
             'http_channel_enabled': False,
             'preview_method': manager_funcs.get_current_preview_method(),
             'git_exe': '',
+            'git_clone_depth': 0,
             'use_uv': manager_util.use_uv,
             'channel_url': DEFAULT_CHANNEL,
             'default_cache_as_channel_url': False,
@@ -2791,13 +2841,14 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             clone_url = git_utils.get_url_for_clone(url)
             credentials = git_utils.credentials_of(given_url)
 
+            depth = _configured_clone_depth() if commit_id == "" else 0
             if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else []), cwd=get_default_custom_nodes_path(), env=git_utils.environment_with_credentials(credentials))
+                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else (["-", str(depth)] if depth else [])), cwd=get_default_custom_nodes_path(), env=git_utils.environment_with_credentials(credentials))
                 if res != 0:
                     return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
             else:
                 clone_progress = GitProgress()
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=git_utils.environment_with_credentials(credentials))
+                repo = git.Repo.clone_from(clone_url, repo_path, **_clone_from_kwargs(depth, recursive=True, progress=clone_progress, env=git_utils.environment_with_credentials(credentials)))
                 if commit_id!= "":
                     repo.git.checkout(commit_id)
                     repo.git.submodule('update', '--init', '--recursive')
@@ -3953,7 +4004,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                     # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', git_info[x]['clone_url'], instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', git_info[x]['clone_url'], instant_execution=True, no_deps=False, return_postinstall=True, clone_depth=0)  # a restore checks out the snapshot hash, which a shallow clone may not contain
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -4043,7 +4094,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
     for repo_url in git_info.keys():
         repo_name = unknown_node_id(repo_url)
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(git_info[repo_url]['clone_url'], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(git_info[repo_url]['clone_url'], to_path, instant_execution=True, no_deps=False, return_postinstall=True, clone_depth=0)  # a restore checks out the snapshot hash, which a shallow clone may not contain
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)
@@ -4211,6 +4262,7 @@ def repo_switch_commit(repo_path, commit_hash):
     try:
         repo = git.Repo(repo_path)
         if repo.head.commit.hexsha != commit_hash:
+            _fetch_missing_commit(repo, commit_hash)
             repo.git.checkout(commit_hash)
             repo.git.submodule('update', '--init', '--recursive')
             return True

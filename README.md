@@ -274,6 +274,7 @@ The following settings are applied based on the section marked as `is_default`.
     security_level = <Set the security level => strong|normal|normal-|weak>
     always_lazy_install = <Whether to perform dependency installation on restart even in environments other than Windows.>
     network_mode = <Set the network mode => public|private|offline>
+    git_clone_depth = <Number of commits to fetch when installing a node pack from git. 0 (default) clones the full history; 1 downloads only the latest version.>
     ```
 
     * network_mode:

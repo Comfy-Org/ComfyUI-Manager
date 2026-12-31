@@ -148,3 +148,15 @@ def test_without_a_config_ini_the_defaults_are_used_and_nothing_is_said():
     assert {name: settings[name] for name in VALUES} == {key: values[0] for key, values in VALUES.items()}
     assert printed == ""
     assert file is None
+
+
+def test_a_negative_git_clone_depth_warns_and_falls_back_to_the_default():
+    settings, warnings, _ = read("[default]\ngit_clone_depth = -1\n")
+    assert settings["git_clone_depth"] == 0
+    assert "git_clone_depth" in warnings
+
+
+def test_a_positive_git_clone_depth_is_read_without_a_warning():
+    settings, warnings, _ = read("[default]\ngit_clone_depth = 2\n")
+    assert settings["git_clone_depth"] == 2
+    assert "git_clone_depth" not in warnings
