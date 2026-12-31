@@ -222,6 +222,7 @@ The following settings are applied based on the section marked as `is_default`.
     allow_flagged_nodepack_install = <Allow flagged CNR versions on non-local listeners in trusted private networks. Default: False>
     always_lazy_install = <Whether to perform dependency installation on restart even in environments other than Windows.>
     network_mode = <Set the network mode => public|private|offline|personal_cloud>
+    git_clone_depth = <Number of commits to fetch when installing a nodepack from git. 0 (default) clones the full history; 1 downloads only the latest version.>
     ```
 
     * network_mode:

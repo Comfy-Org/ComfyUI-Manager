@@ -129,6 +129,42 @@ def test_without_a_config_ini_the_defaults_are_used_and_nothing_is_said(read):
     assert file is None
 
 
+@pytest.mark.parametrize("written, depth", [("0", 0), ("1", 1), ("50", 50), ("2147483647", 2147483647)])
+def test_a_git_clone_depth_that_is_a_number_of_commits_is_read_and_nothing_is_said(read, written, depth):
+    settings, printed, _ = read(section({"git_clone_depth": written}))
+
+    assert settings["git_clone_depth"] == depth
+    assert printed == ""
+
+
+@pytest.mark.parametrize("value", ["-1", "abc", "1.5", "", "1e3", "True", "50%", "2147483648", "999999999999"])
+def test_a_git_clone_depth_that_is_no_number_of_commits_gives_the_whole_history_and_changes_no_other_setting(read, value):
+    text = section({**NON_DEFAULT, "git_clone_depth": value})
+
+    settings, printed, file = read(text)
+
+    assert settings["git_clone_depth"] == 0
+    assert {name: settings[name] for name in VALUES} == NON_DEFAULT
+    assert f"git_clone_depth = {value!r} in config.ini is not valid; '0' is used." in printed
+    assert file == text.encode("utf-8")
+
+
+@pytest.mark.parametrize("text", [section({"file_logging": "True"}), "no section\n", None],
+                         ids=["a config.ini without the setting", "a config.ini that cannot be read", "no config.ini"])
+def test_without_a_git_clone_depth_the_whole_history_is_cloned_and_nothing_is_said_of_it(read, text):
+    settings, printed, _ = read(text)
+
+    assert settings["git_clone_depth"] == 0
+    assert "is not valid" not in printed
+
+
+def test_a_git_clone_depth_stays_in_config_ini_when_another_setting_is_saved(read):
+    _, _, file = read(section({"git_clone_depth": "1"}), changes=[("share_option", "none")])
+
+    assert b"git_clone_depth = 1\n" in file
+    assert b"share_option = none\n" in file
+
+
 LEGACY = pytest.mark.parametrize("read", ["legacy"], indirect=True)
 GLOB = pytest.mark.parametrize("read", ["glob"], indirect=True)
 

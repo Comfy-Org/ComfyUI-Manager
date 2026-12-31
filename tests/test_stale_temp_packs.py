@@ -349,6 +349,15 @@ def test_a_fetch_of_the_manager_that_fails_leaves_no_pack(clone_whose_origin_sto
     assert git(clone_path, 'rev-parse', 'origin/master') == head_of_origin
 
 
+def test_a_fetch_of_a_commit_that_fails_leaves_no_pack(clone, clone_whose_origin_stops):
+    clone_path, commit_of_origin = clone
+
+    result = _run_snippet(FETCH_THAT_FAILS.format(fetch=f'repo.fetch_commit({commit_of_origin!r})'), str(clone_path), use_pygit2=False)
+
+    assert result['failed'], 'the fetch was to fail in the middle of the pack'
+    assert temp_packs(clone_path) == []
+
+
 @pytest.fixture
 def clone_whose_submodule_origin_stops(clone_with_a_submodule, origin_that_stops, monkeypatch):
     """The clone with a submodule, whose update fetches a commit for it and fails in the middle of the pack, and a function that lets it

@@ -8,7 +8,9 @@ Exports:
     USE_PYGIT2          — bool: which backend is active
     GitCommandError     — exception class for git command failures
     open_repo(path)     — returns a repo wrapper object
-    clone_repo(url, dest, progress=None) — clone a repository
+    clone_repo(url, dest, progress=None, credentials=None, depth=0) — clone a repository, or its last commits
+    options_of_a_clone(depth) — what a clone of GitPython is given for a depth
+    fetch_commit_with_git(repo, ref) — fetch what a repository of GitPython lacks to check a commit out
     clone_last_commit(url, dest) — clone the last commit of a repository, with its submodules
     get_comfyui_tag(repo_path) — get describe --tags output
     setup_git_environment(git_exe) — configure git executable path
@@ -368,6 +370,16 @@ class GitRepo(ABC):
     def checkout_new_branch(self, branch_name: str, start_point: str): ...
 
     @abstractmethod
+    def fetch_commit(self, ref: str):
+        """Fetch from its remote what the clone lacks to check out *ref*, which is what a snapshot has as the hash
+        of a nodepack: a hash, or the name of a tag or of a branch. A shallow clone, or one that the remote went past,
+        lacks it. A repository with no remote is left as it is.
+
+        As little as it takes is fetched: nothing when a checkout finds it, then the commit alone, which a host can refuse
+        for a hash, then the history of the branches that the clone follows, then every branch.
+        """
+
+    @abstractmethod
     def submodule_update(self, init=True): ...
 
     def undo_pull(self, commit):
@@ -528,6 +540,62 @@ def fetch_into(path):
 
 
 # ===================================================================
+# Clones with a depth
+# ===================================================================
+
+# the depth with which git and libgit2 fetch all of a history, of a shallow clone too
+_WHOLE_HISTORY = 2 ** 31 - 1
+
+
+def options_of_a_clone(depth):
+    """What `Repo.clone_from` of GitPython is given to fetch the last *depth* commits; nothing for the whole history."""
+    return {'depth': depth, 'shallow_submodules': True} if depth else {}
+
+
+def _revisions_a_checkout_tries(name, remotes):
+    return [name, *(f'{remote}/{name}' for remote in remotes)]
+
+
+def _remote_a_fetch_is_from(remotes):
+    """Of the names of the remotes of a repository, the one that `get_remote_name` of the cores takes; None when it has none."""
+    return next((name for name in ('origin', 'upstream', *remotes) if name in remotes), None)
+
+
+def _every_branch_of(remote):
+    return f'+refs/heads/*:refs/remotes/{remote}/*'
+
+
+def _fetch_until(is_there, fetches):
+    *lesser, last = fetches
+    for fetch in lesser:
+        if is_there():
+            return
+        try:
+            fetch()
+        except Exception:
+            pass
+    if not is_there():
+        last()
+
+
+def fetch_commit_with_git(repo, ref):
+    """`GitRepo.fetch_commit` for a repository that GitPython opened."""
+    remotes = [remote.name for remote in repo.remotes]
+    remote = _remote_a_fetch_is_from(remotes)
+    if remote is None:
+        return
+
+    def is_there():
+        return any(repo.git.rev_parse('--quiet', '--verify', name + '^{commit}', with_exceptions=False) for name in _revisions_a_checkout_tries(ref, remotes))
+
+    def fetch(*args, **options):
+        with fetch_into(repo.working_dir):
+            repo.git.fetch(remote, *args, **options)
+
+    _fetch_until(is_there, [lambda: fetch('--', ref), lambda: fetch(depth=_WHOLE_HISTORY), lambda: fetch(_every_branch_of(remote))])
+
+
+# ===================================================================
 # GitPython wrapper — 1:1 pass-throughs
 # ===================================================================
 
@@ -668,6 +736,9 @@ class _GitPythonRepo(GitRepo):
     def checkout_new_branch(self, branch_name, start_point):
         self._repo.git.checkout('-b', branch_name, start_point)
 
+    def fetch_commit(self, ref):
+        fetch_commit_with_git(self._repo, ref)
+
     def submodule_update(self, init=True):
         with fetch_into(self._repo.working_dir):
             self._repo.git.submodule('update', *(['--init'] if init else []), '--recursive')
@@ -725,7 +796,7 @@ class _Pygit2Repo(GitRepo):
         self._working_dir = repo_path
         self._credentials = credentials
 
-    def _fetch_remote(self, remote, refspecs=None):
+    def _fetch_remote(self, remote, refspecs=None, depth=0):
         """Fetch *remote* over the preserved proxy, transparently rewriting an
         SSH-form origin to anonymous HTTPS in memory.
 
@@ -737,16 +808,9 @@ class _Pygit2Repo(GitRepo):
         https_url = _to_https_url(remote.url)
         with fetch_into(self._working_dir):
             if https_url != remote.url:
-                anon = self._repo.remotes.create_anonymous(https_url)
-                anon.fetch(
-                    list(refspecs) if refspecs is not None
-                    else list(remote.fetch_refspecs),
-                    proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
-                )
-            elif refspecs is not None:
-                remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
-            else:
-                remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+                refspecs = refspecs or remote.fetch_refspecs
+                remote = self._repo.remotes.create_anonymous(https_url)
+            remote.fetch(refspecs, proxy=_HTTP_PROXY, callbacks=_remote_callbacks(), depth=depth)
 
     @property
     def working_dir(self):
@@ -1140,6 +1204,27 @@ class _Pygit2Repo(GitRepo):
         self._repo.checkout(branch)
         self._repo.set_head(branch.name)
 
+    def fetch_commit(self, ref):
+        remotes = [remote.name for remote in self._repo.remotes]
+        remote = _remote_a_fetch_is_from(remotes)
+        if remote is None:
+            return
+
+        def is_there():
+            for name in _revisions_a_checkout_tries(ref, remotes):
+                try:
+                    self._repo.revparse_single(name)
+                    return True
+                # ValueError: libgit2 reads a name of up to three hex letters as a hash that is too short
+                except (KeyError, ValueError):
+                    pass
+            return False
+
+        def fetch(*args, **options):
+            self._fetch_remote(self._repo.remotes[remote], *args, **options)
+
+        _fetch_until(is_there, [lambda: fetch([ref]), lambda: fetch(depth=_WHOLE_HISTORY), lambda: fetch([_every_branch_of(remote)])])
+
     @staticmethod
     def _check_out_from(git_dir, path):
         # set before the repository is opened: pygit2 does not open one whose `core.worktree` names a folder that is not there
@@ -1279,8 +1364,11 @@ def open_repo(path) -> GitRepo:
         return _GitPythonRepo(path)
 
 
-def clone_repo(url, dest, progress=None, credentials=None):
-    """Clone a repository from *url* into *dest*.
+def clone_repo(url, dest, progress=None, credentials=None, depth=0):
+    """Clone a repository from *url* into *dest*: its last *depth* commits, or with no depth its whole history.
+
+    With a depth, git fetches the branch that it checks out and the pinned commit of a submodule alone; pygit2 fetches
+    every branch to that depth and the history of a submodule.
 
     Returns a repo wrapper that the caller can use for post-clone operations
     (checkout, clear_cache, close, etc.).
@@ -1296,18 +1384,18 @@ def clone_repo(url, dest, progress=None, credentials=None):
         # configured so proxy-less installs keep working on older pygit2.
         # (A configured proxy still needs >=1.18 — see requirements.txt.)
         if _HTTP_PROXY is not None:
-            _pygit2.clone_repository(_to_https_url(url), dest, proxy=_HTTP_PROXY, callbacks=_remote_callbacks(credentials))
+            _pygit2.clone_repository(_to_https_url(url), dest, proxy=_HTTP_PROXY, callbacks=_remote_callbacks(credentials), depth=depth)
         else:
-            _pygit2.clone_repository(_to_https_url(url), dest, callbacks=_remote_callbacks(credentials))
+            _pygit2.clone_repository(_to_https_url(url), dest, callbacks=_remote_callbacks(credentials), depth=depth)
         repo = _Pygit2Repo(dest, credentials)
         repo.submodule_update()
         return repo
     else:
         environment = environment_with_credentials(credentials)
         if progress is None:
-            r = _git.Repo.clone_from(url, dest, recursive=True, env=environment)
+            r = _git.Repo.clone_from(url, dest, recursive=True, env=environment, **options_of_a_clone(depth))
         else:
-            r = _git.Repo.clone_from(url, dest, recursive=True, progress=progress, env=environment)
+            r = _git.Repo.clone_from(url, dest, recursive=True, progress=progress, env=environment, **options_of_a_clone(depth))
         repo = _GitPythonRepo(r.working_dir)
         repo._repo.git.update_environment(**environment)
         return repo

@@ -126,4 +126,4 @@ def test_fetch_of_a_remote_with_an_ssh_url(tmp_path, git_host_behind_a_proxy):  
     child = run_with_pygit2(tmp_path, f'git_compat.open_repo({str(clone)!r}).fetch_remote_by_index(0)')
 
     assert child.returncode == 0, child.stderr[-600:]
-    git_with_local_submodules(clone, 'cat-file', '-e', head(tmp_path / 'fixture'))
+    assert subprocess.run(['git', 'rev-parse', 'origin/HEAD'], cwd=clone, check=True, capture_output=True, text=True).stdout.strip() == head(tmp_path / 'fixture')

@@ -29,6 +29,8 @@ SETTING_VALUES = {
     'update_policy': ('stable-comfyui', 'nightly-comfyui', 'stable', 'nightly'),
     'dependency_policy': ('none', 'ask'),
 }
+# git and libgit2 keep a depth in an `int` of C
+MAX_GIT_CLONE_DEPTH = 2 ** 31 - 1
 
 
 def with_valid_values(settings):
@@ -39,6 +41,13 @@ def with_valid_values(settings):
         if settings[key] not in values:
             logging.warning(f"[ComfyUI-Manager] {key} = {settings[key]!r} in config.ini is not valid; '{default}' is used.")
             settings[key] = default
+
+    depth = settings['git_clone_depth']
+    if depth.isdecimal() and int(depth) <= MAX_GIT_CLONE_DEPTH:
+        settings['git_clone_depth'] = int(depth)
+    else:
+        logging.warning(f"[ComfyUI-Manager] git_clone_depth = {depth!r} in config.ini is not valid; '0' is used.")
+        settings['git_clone_depth'] = 0
 
     return settings
 

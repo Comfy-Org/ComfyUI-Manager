@@ -44,7 +44,7 @@ def custom_nodes(core, monkeypatch, tmp_path):
     monkeypatch.setattr(sys.modules['folder_paths'], 'get_folder_paths', lambda name: [str(custom_nodes)], raising=False)
     monkeypatch.setattr(core, 'get_default_custom_nodes_path', lambda: str(custom_nodes))
     monkeypatch.setattr(core, 'get_custom_nodes_paths', lambda: [str(custom_nodes)])
-    config = {'network_mode': 'public', 'channel_url': core.DEFAULT_CHANNEL, 'http_channel_enabled': False}
+    config = {'network_mode': 'public', 'channel_url': core.DEFAULT_CHANNEL, 'http_channel_enabled': False, 'git_clone_depth': 0}
     monkeypatch.setattr(core, 'get_config', lambda: config)
 
     async def get_cnr_data(*args, **kwargs):
