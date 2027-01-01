@@ -620,22 +620,9 @@ export class ShareDialog extends ComfyDialog {
 			]),
 		]);
 
-		// get the user's existing matrix auth
+		// Matrix credentials must be entered for each share; the server does not
+		// expose or reuse locally saved passwords.
 		ShareDialog.matrix_auth = { homeserver: "matrix.org", username: "" };
-		try {
-			api.fetchApi(`/manager/get_matrix_auth`)
-				.then(response => response.json())
-				.then(data => {
-					ShareDialog.matrix_auth = data;
-					this.matrix_username_input.value = ShareDialog.matrix_auth.username;
-					this.matrix_password_input.placeholder = "Saved password (leave empty to use it)";
-				})
-				.catch(error => {
-					// console.log(error);
-				});
-		} catch (error) {
-			// console.log(error);
-		}
 
 		this.share_button.onclick = async () => {
 			const prompt = await app.graphToPrompt();
