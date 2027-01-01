@@ -299,6 +299,17 @@ def creation_times(paths):
     return created
 
 
+def set_ssl_cert_file(path):
+    global ssl_cert_file
+    if path:
+        try:
+            ssl.create_default_context(cafile=path)
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] ssl_cert_file = '{path}' in config.ini cannot be loaded as CA certificates and is ignored: {e}")
+            path = ''
+    ssl_cert_file = path
+
+
 def ssl_context():
     # The context the Manager's own urllib fetches verify with: unverified only when
     # bypass_ssl is on, the configured CA file when ssl_cert_file is set, else None

@@ -2353,7 +2353,7 @@ def read_config():
         manager_util.use_uv = default_conf['use_uv'].lower() == 'true' if 'use_uv' in default_conf else False
         manager_util.bypass_ssl = get_bool('bypass_ssl', False)
         # read raw: a CA path on Windows may hold a `%`, taken as the start of a reference otherwise
-        manager_util.ssl_cert_file = default_conf.get('ssl_cert_file', '', raw=True)
+        manager_util.set_ssl_cert_file(default_conf.get('ssl_cert_file', '', raw=True))
 
         result = {
                     'http_channel_enabled': get_bool('http_channel_enabled', False),

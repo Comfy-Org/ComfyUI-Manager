@@ -369,7 +369,7 @@ When you run the `scan.sh` script:
 * If you encounter the error message `Overlapped Object has pending operation at deallocation on ComfyUI Manager load` under Windows
   * Edit `config.ini` file: add `windows_selector_event_loop_policy = True`
 * If the `SSL: CERTIFICATE_VERIFY_FAILED` error occurs.
-  * If your CA is in a file, edit `config.ini` file and add `ssl_cert_file = <path to the CA certificate file>` so verification stays on with your CA. Note that `ssl_cert_file` replaces the default CA bundle instead of adding to it, so point it at a combined bundle if you still need the public CAs.
+  * If your CA is in a file, edit `config.ini` file and add `ssl_cert_file = <path to the CA certificate file>` so verification stays on with your CA. Note that `ssl_cert_file` replaces the default CA bundle instead of adding to it, so point it at a combined bundle if you still need the public CAs. A file that cannot be loaded as CA certificates is reported in the log and the setting is ignored.
   * The `ssl_cert_file` setting covers the Manager's direct URL fetches, not full Hugging Face repository downloads or downloads delegated to aria2; for aria2, keep `check-certificate=true` and configure trust on the daemon using its system trust store where supported or `ca-certificate` pointing to a PEM file the daemon can read (OpenSSL/GnuTLS builds).
   * Otherwise, edit `config.ini` file: add `bypass_ssl = True`
 
