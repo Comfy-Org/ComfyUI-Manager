@@ -78,7 +78,7 @@ for (const kind of ['nodes', 'models']) {
         api.dispatchEvent(new CustomEvent('cm-queue-status', { detail: { status: 'all-done' } }));
       });
       await route.fulfill({ json: { failed: [items[0].id, XSS_PAYLOAD],
-        reasons: { [items[0].id]: { reason: 'security_level' }, [XSS_PAYLOAD]: { text: 'Invalid installation request' } } } });
+        reasons: { [items[0].id]: { error: 'security_level' }, [XSS_PAYLOAD]: { text: 'Invalid installation request' } } } });
     });
     await openManagerMenu(page);
     await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));
@@ -125,7 +125,7 @@ for (const kind of ['nodes', 'models']) {
       const batch = route.request().postDataJSON();
       const [first, second] = batch[kind === 'nodes' ? 'install' : 'install_model'];
       await route.fulfill({ json: { failed: [first.id, second.id],
-        reasons: { [first.id]: { reason: 'security_level' }, [second.id]: { text: XSS_PAYLOAD } } } });
+        reasons: { [first.id]: { error: 'security_level' }, [second.id]: { text: XSS_PAYLOAD } } } });
     });
     await openManagerMenu(page);
     await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));
@@ -172,7 +172,7 @@ for (const kind of ['nodes', 'models']) {
           done_count: items.length - rejectedCount, total_count: items.length - rejectedCount };
         const refused = items.slice(0, rejectedCount);
         await route.fulfill({ json: { failed: refused.map(item => item.id),
-          reasons: Object.fromEntries(refused.map(item => [item.id, { reason: 'security_level' }])) } });
+          reasons: Object.fromEntries(refused.map(item => [item.id, { error: 'security_level' }])) } });
       });
       await openManagerMenu(page);
       await (kind === 'nodes' ? openCustomNodesManager(page) : openModelManager(page));

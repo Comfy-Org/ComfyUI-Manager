@@ -233,10 +233,8 @@ def test_an_answer_of_the_check_without_the_list_of_changes_is_a_check_that_coul
 
 
 @pytest.mark.parametrize("status, body, content_type, refusal, reason", [
-    (404, "A security error has occurred. Please check the terminal logs", "text/plain", {"reason": "allow_git_url_install"},
-     "Install via Git URL is turned off."),
-    (403, "A security error has occurred. Please check the terminal logs", "text/plain", {"reason": "security_level"},
-     "The security level of the Manager does not allow this action."),
+    (404, {"error": "allow_git_url_install"}, None, {"error": "allow_git_url_install"}, "Install via Git URL is turned off."),
+    (403, {"error": "security_level"}, None, {"error": "security_level"}, "The security level of the Manager does not allow this action."),
     (400, "Invalid installation request", "text/plain", {"text": "Invalid installation request"}, "Invalid installation request"),
 ], ids=["404", "403", "400"])
 def test_a_refusal_that_the_install_gets_as_well_is_reported_once_by_the_install(page, status, body, content_type, refusal, reason):

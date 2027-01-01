@@ -173,7 +173,7 @@ def test_an_answer_whose_text_cannot_be_read_gives_its_status_line(page):
 ], ids=["git-url", "pip"])
 def test_an_install_turned_off_by_its_own_setting_names_that_setting(page, install, route, feature, flag):
     open_menu(page)
-    answer(page, route, {"reason": flag}, 403)
+    answer(page, route, {"error": flag}, 403)
     install(page)
 
     box = message(page, f"{feature} is turned off")
@@ -182,7 +182,7 @@ def test_an_install_turned_off_by_its_own_setting_names_that_setting(page, insta
 
 
 NOT_ALLOWED_HERE = "The security level of the Manager does not allow this action."
-BY_LEVEL = {"reason": "security_level"}
+BY_LEVEL = {"error": "security_level"}
 IN_USE = {"text": "the folder is in use"}
 TWO_PACKS = {"comfyui-broken": PACKS["comfyui-broken"],
              "comfyui-other": {**PACKS["comfyui-broken"], "id": "comfyui-other", "title": "Other Pack"}}
@@ -194,9 +194,11 @@ TWO_PACKS = {"comfyui-broken": PACKS["comfyui-broken"],
     ({"comfyui-broken": BY_LEVEL, "comfyui-other": IN_USE}, "error", "The queue refused them.",
      [["Broken Pack", NOT_ALLOWED_HERE], ["Other Pack", "the folder is in use"]]),
     ({"comfyui-broken": IN_USE}, "warning", "The queue refused it.", [["Broken Pack", "the folder is in use"]]),
-    ({"comfyui-broken": {"reason": "allow_git_url_install"}}, "warning", "The queue refused it.",
+    ({"comfyui-broken": {"error": "allow_git_url_install"}}, "warning", "The queue refused it.",
      [["Broken Pack", "Install via Git URL is turned off."]]),
-], ids=["all-by-the-level", "by-the-level-and-failed", "failed-one-of-two", "by-the-git-url-setting"])
+    ({"comfyui-broken": {"error": "a_code_the_page_does_not_know"}, "comfyui-other": {"error": "another_such_code"}}, "error",
+     "The queue refused them.", [["Broken Pack", "The terminal log has the reason."], ["Other Pack", "The terminal log has the reason."]]),
+], ids=["all-by-the-level", "by-the-level-and-failed", "failed-one-of-two", "by-the-git-url-setting", "by-codes-the-page-does-not-know"])
 def test_the_rows_the_queue_refused_show_the_reason_the_server_gives(page, reasons, kind, says, items):
     open_menu(page)
     failed = list(reasons)
@@ -563,7 +565,7 @@ MESSAGES = [
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages, refused by its own setting",
             lambda page: install_pip(page, "verify-package"), "warning", "Install PIP packages is turned off",
             ("It needs both of these:", "allow_pip_install = true", "network_mode = personal_cloud", "Both values are read once at ComfyUI startup"),
-            answers={PIP: {"status": 403, "json": {"reason": "allow_pip_install"}}}),
+            answers={PIP: {"status": 403, "json": {"error": "allow_pip_install"}}}),
     Message("pip-invalid", ("common.js", '{ kind: "error", title: "Invalid package list"'), "Install PIP packages with an & in the list",
             lambda page: install_pip(page, "a & b"), "error", "Invalid package list", ("A package list cannot contain '&'.", "a & b")),
     Message("pip-processed", ("common.js", '{ kind: "done", title: "Pip packages scheduled"'), "Install PIP packages, accepted",
@@ -934,7 +936,7 @@ def test_a_click_whose_request_gets_no_answer_says_that_comfyui_does_not_answer(
 @pytest.mark.parametrize("drive, route", [pytest.param(drive, route, id=id) for drive, route, id in WINDOWS])
 def test_a_refusal_by_the_security_level_reads_the_same_in_every_window(page, drive, route):
     open_menu(page)
-    answer(page, route, {"reason": "security_level"}, 403)
+    answer(page, route, {"error": "security_level"}, 403)
     drive(page)
 
     box = message(page, "Not allowed")
@@ -945,7 +947,7 @@ def test_a_refusal_by_the_security_level_reads_the_same_in_every_window(page, dr
 
 @pytest.mark.parametrize("drive, route, body", [pytest.param(drive, route, None, id=id) for drive, route, id in WINDOWS + INSTALLS] + [
     pytest.param(INSTALLS[0][0], GIT_URL, body, id=f"git-url-{id}")
-    for body, id in [([], "array"), ({"reason": 42}, "not-a-name"), ({"reason": "unknown_flag"}, "an-unknown-name")]])
+    for body, id in [([], "array"), ({"error": 42}, "not-a-name"), ({"error": "unknown_flag"}, "an-unknown-name")]])
 def test_a_refusal_that_names_no_reason_says_only_that_it_was_not_allowed(page, drive, route, body):
     open_menu(page)
     answer(page, route, body, 403)
@@ -955,6 +957,16 @@ def test_a_refusal_that_names_no_reason_says_only_that_it_was_not_allowed(page, 
     assert kind_of(box) == "error"
     assert sentences_of(box) == ["HTTP 403"]
     assert box.locator(".cm-message-hint").count() == 0
+
+
+def test_a_setting_that_the_security_level_does_not_let_change_says_so(page):
+    open_menu(page)
+    answer(page, "/v2/manager/policy/dependency", {"error": "security_level"}, 403)
+    page.locator("#cm-manager-dialog .setting-item", has_text="Dependency").locator("select").select_option("ask")
+
+    box = message(page, "Setting not saved")
+    assert kind_of(box) == "error"
+    assert sentences_of(box) == [NOT_ALLOWED_HERE]
 
 
 SERVER_REASON = "The server says why it refused."

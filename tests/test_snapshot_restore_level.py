@@ -11,6 +11,7 @@ from legacy_html_testutil import PACKAGE, generated_models, load_functions
 
 LEVELS = ["strong", "normal", "normal-", "weak"]
 LISTENERS = ["loopback", "personal_cloud", "public"]
+REFUSAL = load_functions(PACKAGE / "common/manager_security.py", {"refusal"}, {"web": web})["refusal"]
 IS_LOOPBACK = {"glob": load_functions(PACKAGE / "common/manager_security.py", {"is_loopback"})["is_loopback"],
                "legacy": load_functions(PACKAGE / "legacy/manager_server.py", {"is_loopback"})["is_loopback"]}
 
@@ -34,7 +35,7 @@ def server(request, monkeypatch, tmp_path):
             "security_level": security_level,
             "network_mode": "personal_cloud" if listener == "personal_cloud" else "public"})
         files = SimpleNamespace(
-            reject_non_json_post=lambda request: None,
+            reject_non_json_post=lambda request: None, refusal=REFUSAL,
             get_safe_file_path=lambda target, base: os.path.join(base, target) if target == "saved.json" else None)
         namespace = {
             "routes": web.RouteTableDef(), "web": web, "logging": logging, "os": os, "shutil": shutil, "core": core,
@@ -48,7 +49,7 @@ def server(request, monkeypatch, tmp_path):
                 "core": core, "args": SimpleNamespace(listen=listen), "is_loopback": IS_LOOPBACK["glob"],
                 "SecurityLevel": models.SecurityLevel, "RiskLevel": models.RiskLevel,
             })
-            namespace["security_utils"] = SimpleNamespace(**vars(files), **security)
+            namespace.update(security_utils=SimpleNamespace(**vars(files), **security), manager_security=files)
             names = {"restore_snapshot"}
         else:
             namespace.update(manager_security=files, is_local_mode=IS_LOOPBACK["legacy"](listen))

@@ -858,7 +858,7 @@ async def dependency_changes(request):
 
     node_name, version_spec, refusal = _install_target(params)
     if refusal == OperationResult.failed.value:
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
     if refusal is not None:
         return web.Response(status=422, text=refusal)
 
@@ -1536,7 +1536,7 @@ async def update_all(request: web.Request) -> web.Response:
 async def _update_all(params: UpdateAllQueryParams) -> web.Response:
     if not security_utils.is_allowed_security_level("middle+"):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
 
     # Extract client info from validated params
     base_ui_id = params.ui_id
@@ -1641,7 +1641,7 @@ async def remove_snapshot(request):
         return rejection
     if not security_utils.is_allowed_security_level("middle"):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
 
     try:
         target = request.rel_url.query["target"]
@@ -1666,7 +1666,7 @@ async def restore_snapshot(request):
         return rejection
     if not security_utils.is_allowed_security_level("high+"):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
 
     try:
         target = request.rel_url.query["target"]
@@ -1994,7 +1994,7 @@ async def comfyui_switch_version(request):
 
     if not security_utils.is_allowed_security_level("high+"):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
 
     try:
         # Parse and validate JSON body (previously read from query string).
@@ -2079,7 +2079,7 @@ async def set_db_mode_api(request):
     # 'middle' gate consistent with snapshot/remove, etc.
     if not security_utils.is_allowed_security_level("middle"):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
     try:
         data = await request.json()
         environment_utils.set_db_mode(data["value"])
@@ -2104,7 +2104,7 @@ async def set_update_policy_api(request):
 
     if not security_utils.is_allowed_security_level("middle"):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
     try:
         data = await request.json()
         environment_utils.set_update_policy(data["value"])
@@ -2139,7 +2139,7 @@ async def set_channel_url(request):
 
     if not security_utils.is_allowed_security_level("middle"):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
     try:
         data = await request.json()
         channels = core.get_channel_dict()
@@ -2166,7 +2166,7 @@ def restart(request):
         return rejection
     if not security_utils.is_allowed_security_level("middle"):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal("security_level")
 
     try:
         sys.stdout.close_log()

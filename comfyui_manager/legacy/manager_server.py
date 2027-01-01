@@ -795,12 +795,6 @@ async def task_worker():
                                          'done_count': cur_batch.done_count()})
 
 
-class Refusal(web.Response):
-    def __init__(self, setting, status=403):
-        super().__init__(status=status, text="A security error has occurred. Please check the terminal logs")
-        self.setting = setting
-
-
 @routes.post("/v2/manager/queue/batch")
 async def queue_batch(request):
     rejection = manager_security.reject_non_json_post(request)
@@ -820,7 +814,7 @@ async def queue_batch(request):
 
     def refuse(x, res):
         failed.add(x['id'])
-        reasons[x['id']] = {'reason': res.setting} if isinstance(res, Refusal) else {'text': res.text}
+        reasons[x['id']] = json.loads(res.text) if res.content_type == 'application/json' else {'text': res.text}
 
     for k, v in json_data.items():
         if k == 'update_all':
@@ -968,7 +962,7 @@ async def update_all(request):
 async def _update_all(json_data):
     if not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return web.Response(status=403)
+        return manager_security.refusal('security_level')
 
     with task_worker_lock:
         is_processing = task_worker_thread is not None and task_worker_thread.is_alive()
@@ -1305,7 +1299,7 @@ async def remove_snapshot(request):
         return rejection
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.json_response({'reason': 'security_level'}, status=403)
+        return manager_security.refusal('security_level')
 
     try:
         target = request.rel_url.query["target"]
@@ -1334,7 +1328,7 @@ async def restore_snapshot(request):
         return rejection
     if not is_allowed_security_level('high+'):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.json_response({'reason': 'security_level'}, status=403)
+        return manager_security.refusal('security_level')
 
     try:
         target = request.rel_url.query["target"]
@@ -1566,7 +1560,7 @@ async def queue_count(request):
 async def _queue_node_install(json_data, operation):
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     cnr_id = json_data.get('id')
     skip_post_install = False if operation == 'reinstall' else json_data.get('skip_post_install')
@@ -1631,17 +1625,17 @@ async def _install_target(json_data, skip_post_install):
 
     if risky_level != 'low' and not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return None, None, Refusal('security_level')
+        return None, None, manager_security.refusal('security_level')
 
     # Unknown Git installs also require the dedicated flag; preserve the 404 response.
     if risky_level == 'high+':
         if not _dedicated_install_allowed('allow_git_url_install'):
             logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(
                 listen=args.listen, network_mode=core.get_config()['network_mode']))
-            return None, None, Refusal('allow_git_url_install', 404)
+            return None, None, manager_security.refusal('allow_git_url_install', 404)
     elif not is_allowed_security_level(risky_level):
         logging.error(SECURITY_MESSAGE_GENERAL)
-        return None, None, Refusal('security_level', 404)
+        return None, None, manager_security.refusal('security_level', 404)
 
     return node_spec_str, nightly_url, None
 
@@ -1654,7 +1648,7 @@ async def dependency_changes(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     json_data = await request.json()
 
@@ -1669,7 +1663,7 @@ async def dependency_changes(request):
 
     node_name, version_spec, _ = node_spec
     if not is_install_allowed(version_spec):
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     if skip_post_install:
         # such an install runs no pip command
@@ -1711,7 +1705,7 @@ def _queue_start():
 async def _fix_custom_node(json_data):
     if not is_allowed_security_level('high+'):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     node_id = json_data.get('id')
     node_ver = json_data['version']
@@ -1738,7 +1732,7 @@ async def install_custom_node_git_url(request):
         logging.error(SECURITY_MESSAGE_FLAG_GIT_URL.format(
             listen=args.listen, network_mode=core.get_config()['network_mode']))
         # Only the flag name goes on the wire; the full message is logged above.
-        return web.json_response({'reason': 'allow_git_url_install'}, status=403)
+        return manager_security.refusal('allow_git_url_install')
 
     try:
         json_data = await request.json()
@@ -1771,7 +1765,7 @@ async def install_custom_node_pip(request):
         logging.error(SECURITY_MESSAGE_FLAG_PIP.format(
             listen=args.listen, network_mode=core.get_config()['network_mode']))
         # Only the flag name goes on the wire; the full message is logged above.
-        return web.json_response({'reason': 'allow_pip_install'}, status=403)
+        return manager_security.refusal('allow_pip_install')
 
     try:
         json_data = await request.json()
@@ -1788,7 +1782,7 @@ async def install_custom_node_pip(request):
 async def _uninstall_custom_node(json_data):
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     node_id = json_data.get('id')
     if json_data['version'] != 'unknown':
@@ -1808,7 +1802,7 @@ async def _uninstall_custom_node(json_data):
 async def _update_custom_node(json_data):
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     node_id = json_data.get('id')
     if json_data['version'] != 'unknown':
@@ -1861,7 +1855,7 @@ async def comfyui_switch_version(request):
 
     if not is_allowed_security_level('high+'):
         logging.error(SECURITY_MESSAGE_HIGH_P)
-        return web.json_response({'reason': 'security_level'}, status=403)
+        return manager_security.refusal('security_level')
 
     try:
         data = await request.json()
@@ -1920,7 +1914,7 @@ async def install_model(request):
 async def _install_model(json_data):
     if not is_allowed_security_level('middle+'):
         logging.error(SECURITY_MESSAGE_MIDDLE_P)
-        return Refusal('security_level')
+        return manager_security.refusal('security_level')
 
     # validate request
     if not await check_whitelist_for_model(json_data):
@@ -1938,7 +1932,7 @@ async def _install_model(json_data):
 
         if not is_belongs_to_whitelist:
             logging.error(SECURITY_MESSAGE_NORMAL_MINUS_MODEL)
-            return Refusal('security_level')
+            return manager_security.refusal('security_level')
 
     install_item = json_data.get('ui_id'), json_data
     temp_queue_batch.append(("install-model", install_item))
@@ -1961,7 +1955,7 @@ async def set_db_mode_api(request):
     # 'middle' gate consistent with snapshot/remove, etc.
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal('security_level')
     try:
         data = await request.json()
         set_db_mode(data['value'])
@@ -1986,7 +1980,7 @@ async def set_update_policy_api(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal('security_level')
     try:
         data = await request.json()
         set_update_policy(data['value'])
@@ -2011,7 +2005,7 @@ async def set_dependency_policy_api(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal('security_level')
     try:
         data = await request.json()
         set_dependency_policy(data['value'])
@@ -2047,7 +2041,7 @@ async def set_channel_url(request):
 
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.Response(status=403)
+        return manager_security.refusal('security_level')
     try:
         data = await request.json()
         channels = core.get_channel_dict()
@@ -2140,7 +2134,7 @@ def restart(request):
         return rejection
     if not is_allowed_security_level('middle'):
         logging.error(SECURITY_MESSAGE_MIDDLE)
-        return web.json_response({'reason': 'security_level'}, status=403)
+        return manager_security.refusal('security_level')
 
     try:
         sys.stdout.close_log()

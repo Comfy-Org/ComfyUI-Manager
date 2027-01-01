@@ -242,7 +242,7 @@ const REFUSED_BY = {
 export async function failureOf(res) {
 	const type = res.headers.get('Content-Type') || '';
 	if(res.status == 403 && type.startsWith('application/json')) {
-		const refusal = (await res.json().catch(() => null))?.reason;
+		const refusal = (await res.json().catch(() => null))?.error;
 		if(Object.hasOwn(REFUSED_BY, refusal)) {
 			return REFUSED_BY[refusal];
 		}
@@ -265,11 +265,11 @@ export function outcomeKind(failed, total) {
 }
 
 export function refusalReason(refusal = {}) {
-	return Object.hasOwn(REFUSED_BY, refusal.reason) ? REFUSED_BY[refusal.reason].reason : refusal.text || "The terminal log has the reason.";
+	return Object.hasOwn(REFUSED_BY, refusal.error) ? REFUSED_BY[refusal.error].reason : refusal.text || "The terminal log has the reason.";
 }
 
 export function refusedMessage(title, refused, total) {
-	const failed = refused.filter(({ refusal = {} }) => REFUSED_BY[refusal.reason]?.kind != "warning");
+	const failed = refused.filter(({ refusal = {} }) => REFUSED_BY[refusal.error]?.kind != "warning");
 	return {
 		kind: refused.length == total && failed.length > 0 ? "error" : "warning",
 		title,

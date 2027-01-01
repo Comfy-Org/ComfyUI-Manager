@@ -122,7 +122,7 @@ def test_nightly_on_another_channel_comes_from_its_entry_of_the_name_and_else_fr
 
 
 SERVER = PACKAGE / 'legacy/manager_server.py'
-QUEUE = {'TaskBatch', 'finalize_temp_queue_batch', 'get_risky_level', 'replaces_cnr_with_nightly', 'Refusal',
+QUEUE = {'TaskBatch', 'finalize_temp_queue_batch', 'get_risky_level', 'replaces_cnr_with_nightly',
          '_dedicated_install_allowed', '_queue_node_install', '_install_target', 'is_install_allowed', 'task_worker'}
 ZZ_MOVED_WHEN_CHECKED = 'https://github.com/zz-owner/zz-moved'
 ZZ_MOVED_NAMED_LATER = 'https://github.com/zz-other/zz-moved'

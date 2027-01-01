@@ -554,12 +554,15 @@ components:
       type: string
       description: Name of the snapshot
     # Error Models
+    ErrorCode:
+      type: string
+      enum: [security_level, allow_git_url_install, allow_pip_install]
+      description: Why a request is refused. It is a code, not a sentence, and a client words it for its user. `security_level` is the security level. `allow_git_url_install` and `allow_pip_install` are the settings of those names, which routes of the legacy UI answer with.
     Error:
       type: object
       properties:
         error:
-          type: string
-          description: Error message
+          $ref: '#/components/schemas/ErrorCode'
       required: [error]
     # Response Models
     InstalledPacksResponse:
@@ -1182,6 +1185,10 @@ paths:
           description: Processing already in progress
         '403':
           description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/manager/queue/update_comfyui:
     post:
       summary: Update ComfyUI
@@ -1211,8 +1218,6 @@ paths:
           description: Installation queued successfully
         '400':
           description: Invalid model request
-        '403':
-          description: Security policy violation
   # Custom Nodes Endpoints (v2)
   /v2/customnode/getmappings:
     get:
@@ -1306,6 +1311,10 @@ paths:
                 type: string
         '403':
           description: The security level does not allow an install of this version, as for an install task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: The check was not made. The text is the reason. For a version that cannot be resolved it is the reason an install task of these parameters fails with, for a download or a clone that fails it says which, and for a `requirements.txt` that is a link to a file outside the repository it says so.
           content:
@@ -1346,6 +1355,10 @@ paths:
           description: Content-Type is not application/json, or error removing snapshot
         '403':
           description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/snapshot/restore:
     post:
       summary: Restore snapshot
@@ -1361,6 +1374,10 @@ paths:
           description: Content-Type is not application/json, or error restoring snapshot
         '403':
           description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/snapshot/get_current:
     get:
       summary: Get current snapshot
@@ -1423,6 +1440,10 @@ paths:
           description: Invalid JSON body, missing required fields, or error switching version
         '403':
           description: Security level below `high+` — request rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   # Configuration Endpoints (v2)
   /v2/manager/db_mode:
     get:
@@ -1456,6 +1477,12 @@ paths:
           description: Setting updated
         '400':
           description: Invalid request (malformed JSON, missing `value`, or value not in allowed enum)
+        '403':
+          description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/manager/policy/update:
     get:
       summary: Get update policy
@@ -1488,6 +1515,12 @@ paths:
           description: Setting updated
         '400':
           description: Invalid request (malformed JSON, missing `value`, or value not in allowed enum)
+        '403':
+          description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/manager/channel_url_list:
     get:
       summary: Get channel URL list
@@ -1530,6 +1563,12 @@ paths:
           description: Channel updated
         '400':
           description: Invalid request — malformed JSON, missing `value`, or unknown channel name
+        '403':
+          description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/manager/reboot:
     post:
       summary: Reboot ComfyUI
@@ -1543,6 +1582,10 @@ paths:
           description: Content-Type is not application/json
         '403':
           description: Security policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/manager/version:
     get:
       summary: Get manager version

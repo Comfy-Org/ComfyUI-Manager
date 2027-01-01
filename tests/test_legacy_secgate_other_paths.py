@@ -252,8 +252,7 @@ def test_p2_unknown_pip_block_denies_404_even_at_weak(ms, gate, monkeypatch):
         "channel": "default",
         "mode": "cache",
     }
-    resp = _run(ms._queue_node_install(dict(json_data), "install"))
-    assert resp.status == 404
+    assert answered(ms._queue_node_install(dict(json_data), "install")) == (404, "application/json", {"error": "security_level"})
 
 
 FOO_URL = "https://github.com/example/ComfyUI-Foo"
@@ -336,14 +335,32 @@ def test_p3_comfyui_switch_version_denies_high_plus_403(ms, gate):
     assert resp.status == 403
 
 
-@pytest.mark.parametrize("handler", ["restore_snapshot", "remove_snapshot", "comfyui_switch_version", "restart"])
-def test_a_refusal_by_the_security_level_says_so_in_its_answer(ms, gate, handler):
-    gate("strong", is_local_mode=True)
-    resp = getattr(ms, handler)(FakeRequest())
+def answered(resp):
     resp = _run(resp) if asyncio.iscoroutine(resp) else resp
-    assert resp.status == 403
-    assert resp.content_type == "application/json"
-    assert json.loads(resp.text) == {"reason": "security_level"}
+    return resp.status, resp.content_type, json.loads(resp.text)
+
+
+BY_THE_LEVEL = [(handler, FakeRequest()) for handler in (
+    "restore_snapshot", "remove_snapshot", "comfyui_switch_version", "restart", "dependency_changes",
+    "set_db_mode_api", "set_update_policy_api", "set_dependency_policy_api", "set_channel_url")] + [
+    ("_update_all", {"mode": "local"}), ("_install_model", {}), ("_queue_node_install", {}),
+    ("_uninstall_custom_node", {}), ("_update_custom_node", {}), ("_fix_custom_node", {})]
+
+
+@pytest.mark.parametrize("handler, asked", BY_THE_LEVEL, ids=[handler for handler, _ in BY_THE_LEVEL])
+def test_a_refusal_by_the_security_level_says_so_in_its_answer(ms, gate, handler, asked):
+    gate("strong", is_local_mode=True)
+    call = (asked, "install") if handler == "_queue_node_install" else (asked,)
+    assert answered(getattr(ms, handler)(*call)) == (403, "application/json", {"error": "security_level"})
+
+
+@pytest.mark.parametrize("handler, flag", [("install_custom_node_git_url", "allow_git_url_install"),
+                                           ("install_custom_node_pip", "allow_pip_install")])
+def test_an_install_that_its_own_setting_turns_off_names_the_setting_in_its_answer(ms, gate, monkeypatch, handler, flag):
+    gate("weak", is_local_mode=True)
+    config = ms.core.get_config()
+    monkeypatch.setattr(ms.core, "get_config", lambda: {**config, flag: False})
+    assert answered(getattr(ms, handler)(FakeRequest())) == (403, "application/json", {"error": flag})
 
 
 def test_p4_install_model_non_safetensors_denies_high_plus_403(ms, gate, monkeypatch):
@@ -360,8 +377,7 @@ def test_p4_install_model_non_safetensors_denies_high_plus_403(ms, gate, monkeyp
     monkeypatch.setattr(ms, "check_whitelist_for_model", _whitelist_ok)
     monkeypatch.setattr(ms.core, "get_data_by_mode", _models_empty)
     json_data = {"filename": "model.ckpt", "url": "http://example/model.ckpt", "ui_id": "u"}
-    resp = _run(ms._install_model(dict(json_data)))
-    assert resp.status == 403
+    assert answered(ms._install_model(dict(json_data))) == (403, "application/json", {"error": "security_level"})
 
 
 def test_p4_install_model_safetensors_skips_high_plus_gate_200(ms, gate, monkeypatch):
