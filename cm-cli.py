@@ -44,6 +44,8 @@ import git_utils
 
 print = core.print
 
+cnr_utils.never_downloaded_line_is_due = True
+
 comfyui_manager_path = os.path.abspath(os.path.dirname(__file__))
 
 cm_global.pip_blacklist = {'torch', 'torchaudio', 'torchsde', 'torchvision'}
