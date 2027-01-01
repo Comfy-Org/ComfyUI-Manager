@@ -1727,7 +1727,7 @@ def unzip_install(files):
             }
 
             req = urllib.request.Request(url, headers=headers)
-            response = urllib.request.urlopen(req)
+            response = urllib.request.urlopen(req, context=manager_util.ssl_context())
             data = response.read()
 
             with open(temp_filename, "wb") as f:

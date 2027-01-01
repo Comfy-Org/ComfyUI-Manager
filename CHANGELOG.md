@@ -26,9 +26,27 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   of `GET /v2/customnode/installed` has the creation time of its own folder
   as `installed_at`, and has no `installed_at` when the creation time is
   not known.
+- `ssl_cert_file` in `config.ini` names a file of CA certificates, and the
+  Manager checks the certificate of an HTTPS server against that file.
+  Behind a proxy that re-signs TLS traffic, name the file that holds the CA
+  of the proxy: the check stays on, where `bypass_ssl = True` turns it off.
+  The file is used for the lists and the registry answers that the Manager
+  fetches, and for the download of a registry nodepack and of a model by
+  its address, with either UI and with `cm-cli`. From the start of ComfyUI
+  it is also what any other `urllib` download of the process checks
+  against. The file takes the place of the CAs of the system, so name a
+  file that holds both when the public CAs are still needed. A file that
+  cannot be loaded as CA certificates is reported in the log and the
+  setting is ignored. With `bypass_ssl = True` as well, the check is off.
+  With neither setting nothing changes. git, pip, aria2 and the download of
+  a whole Hugging Face repository do not read the setting (#1618).
 
 ### Changed
 
+- `bypass_ssl = True` also turns the certificate check off for the download
+  of the archive of a registry nodepack, and in `cm-cli` for the download of
+  a file or a model by its address. Until now these still checked the
+  certificate.
 - **Try fix** in the Custom Nodes Manager of the legacy UI asks before
   anything is queued. The question warns that the fix forcibly installs the
   dependencies of the nodepack, which can change Python packages that other

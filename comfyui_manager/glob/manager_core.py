@@ -2070,6 +2070,7 @@ def read_config():
         # and sets this flag, then may reset it to False on resolver fallback.
         # Re-reading from config would undo the fallback.
         manager_util.bypass_ssl = get_bool('bypass_ssl', False)
+        manager_util.set_ssl_cert_file(default_conf.get('ssl_cert_file', ''))
 
         return with_valid_values({
                     'http_channel_enabled': get_bool('http_channel_enabled', False),
@@ -2106,6 +2107,7 @@ def read_config():
         manager_util.use_uv = importlib.util.find_spec("uv") is not None and platform.system() != "Windows"
         manager_util.use_unified_resolver = False
         manager_util.bypass_ssl = False
+        manager_util.ssl_cert_file = ''
 
         return {
             'http_channel_enabled': False,
