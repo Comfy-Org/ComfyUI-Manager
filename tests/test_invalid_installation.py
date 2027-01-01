@@ -88,6 +88,11 @@ def reload(core):
     return core.unified_manager
 
 
+def installed_without_dates(core):
+    return {name: {field: value for field, value in entry.items() if field != 'installed_at'}
+            for name, entry in core.get_installed_node_packs().items()}
+
+
 def flagged_rows(core):
     rows = asyncio.run(core.get_unified_total_nodes(core.DEFAULT_CHANNEL, 'cache'))
     return {key: row['state'] for key, row in rows.items() if row.get('invalid-installation')}
@@ -183,7 +188,7 @@ def test_the_pack_of_an_invalid_installation(core, custom_nodes, folder, project
     pack(custom_nodes / folder, project_name)
     reload(core)
 
-    assert core.get_installed_node_packs() == {folder: {**INVALID, 'cnr_id': cnr_id, 'enabled': True}}
+    assert installed_without_dates(core) == {folder: {**INVALID, 'cnr_id': cnr_id, 'enabled': True}}
     assert flagged_rows(core) == ({row: 'enabled'} if row else {})
 
 
@@ -200,9 +205,9 @@ def test_the_installed_map_tells_the_pack_before_the_registry_list_is_loaded(cor
     pack(custom_nodes / folder, project_name)
 
     assert not core.unified_manager.cnr_map
-    assert core.get_installed_node_packs() == {folder: {**INVALID, 'cnr_id': before, 'enabled': True}}
+    assert installed_without_dates(core) == {folder: {**INVALID, 'cnr_id': before, 'enabled': True}}
     reload(core)
-    assert core.get_installed_node_packs() == {folder: {**INVALID, 'cnr_id': after, 'enabled': True}}
+    assert installed_without_dates(core) == {folder: {**INVALID, 'cnr_id': after, 'enabled': True}}
 
 
 def load_the_registry_list(manager):
@@ -224,7 +229,7 @@ def test_which_nodepack_a_folder_is_does_not_depend_on_when_the_scan_ran(core, c
     if asked == 'after it has loaded':
         load_the_registry_list(manager)
 
-    assert core.get_installed_node_packs() == {'ComfyUI-Foo-main': {**INVALID, 'cnr_id': 'comfyui-foo', 'enabled': True}}
+    assert installed_without_dates(core) == {'ComfyUI-Foo-main': {**INVALID, 'cnr_id': 'comfyui-foo', 'enabled': True}}
     assert f'Reinstalling deletes its folder ({folder})' in manager.unified_update('comfyui-foo').msg
 
     result = asyncio.run(manager.reinstall_by_id('comfyui-foo', '1.0.1'))
@@ -334,7 +339,7 @@ def test_the_installed_map_lists_the_valid_installation_of_a_name_that_a_stray_c
         monkeypatch.setattr(sys.modules['folder_paths'], 'get_folder_paths', lambda name: [str(custom_nodes), str(other)])
     reload(core)
 
-    assert core.get_installed_node_packs() == {
+    assert installed_without_dates(core) == {
         'comfyui-foo': {'ver': '1.0.1', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True}}
 
 
@@ -345,7 +350,7 @@ def test_a_disabled_invalid_installation(core, custom_nodes, folder, project_nam
     pack(custom_nodes / '.disabled' / folder, project_name)
     reload(core)
 
-    assert core.get_installed_node_packs() == {folder: {**INVALID, 'cnr_id': cnr_id, 'enabled': False}}
+    assert installed_without_dates(core) == {folder: {**INVALID, 'cnr_id': cnr_id, 'enabled': False}}
     assert flagged_rows(core) == {row: 'disabled'}
 
 
@@ -364,7 +369,7 @@ def test_what_is_never_an_invalid_installation(core, custom_nodes, capsys):
     (custom_nodes / '.disabled/__pycache__').mkdir()
     reload(core)
 
-    assert core.get_installed_node_packs() == {
+    assert installed_without_dates(core) == {
         'comfyui-foo': {'ver': '1.0.1', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True},
         'ComfyUI-Bar': {'ver': '0123456789abcdef0123456789abcdef01234567', 'cnr_id': '',
                         'aux_id': 'example/ComfyUI-Bar', 'enabled': True},
@@ -440,11 +445,11 @@ def test_by_its_folder_name_an_invalid_installation_is_disabled_enabled_and_unin
 
     manager.unified_disable(folder, True)
     assert listing(custom_nodes) == [f'.disabled/{folder}']
-    assert core.get_installed_node_packs() == {folder: {**entry, 'enabled': False}}
+    assert installed_without_dates(core) == {folder: {**entry, 'enabled': False}}
 
     manager.unified_enable(folder, 'unknown')
     assert listing(custom_nodes) == [folder]
-    assert core.get_installed_node_packs() == {folder: {**entry, 'enabled': True}}
+    assert installed_without_dates(core) == {folder: {**entry, 'enabled': True}}
 
     manager.unified_uninstall(folder, True)
     assert listing(custom_nodes) == []
@@ -815,7 +820,7 @@ def test_reinstall_makes_a_registry_install(core, custom_nodes, monkeypatch, fol
     assert [path.name for path in custom_nodes.iterdir()] == ['comfyui-foo']
     assert (custom_nodes / 'comfyui-foo/.tracking').exists()
     reload(core)
-    assert core.get_installed_node_packs() == {
+    assert installed_without_dates(core) == {
         'comfyui-foo': {'ver': '1.0.1', 'cnr_id': 'comfyui-foo', 'aux_id': None, 'enabled': True}}
     assert flagged_rows(core) == {}
 

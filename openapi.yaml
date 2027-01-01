@@ -229,6 +229,9 @@ components:
         invalid_installation:
           type: [boolean, 'null']
           description: True when the folder has neither .git nor .tracking, so the Manager can neither update it nor tell its version; absent or null otherwise. Its ver is then "unknown" and its cnr_id is the registry id of its pack when the registry list has it, otherwise [project].name of its pyproject.toml in lower case (also while the registry list is still loading), otherwise "". A reinstall task fixes it.
+        installed_at:
+          type: [string, 'null']
+          description: When the folder of the nodepack was created, in local time with the UTC offset, such as 2025-05-03T10:00:00+02:00. It is the creation time that the file system keeps for the folder, so a folder that was copied by hand, or moved from another drive, has the time of that copy. Absent or null when the creation time is not known.
       required: [ver, enabled]
     SelectedVersion:
       type: string

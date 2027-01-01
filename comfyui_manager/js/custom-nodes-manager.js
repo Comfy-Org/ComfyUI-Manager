@@ -1019,6 +1019,23 @@ export class CustomNodesManager {
 				const short = `${last_update}`.split(' ')[0];
 				return `<span tooltip="${ago}">${sanitizeHTML(String(short))}</span>`;
 			}
+		}, {
+			id: 'installed_at',
+			name: 'Installed',
+			align: 'center',
+			type: 'date',
+			sortAsc: false,
+			width: 100,
+			classMap: "cn-pack-installed-at",
+			formatter: (installed_at, rowItem) => {
+				// the grid hands a formatter its own mark in place of a value that is missing
+				if (!rowItem.installed_at || rowItem.installed_at < 0) {
+					return 'N/A';
+				}
+				const ago = getTimeAgo(installed_at);
+				const short = sanitizeHTML(String(installed_at).slice(0, 10));
+				return `<span tooltip="${ago}">${short}</span>`;
+			}
 		}];
 
 		restoreColumnWidth(gridId, columns);

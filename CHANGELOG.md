@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   before. An install at a commit (`<url>@<commit>`) and a nodepack that a
   snapshot restore clones still get the full history. A value that is not
   a number of commits is reported in the log, and `0` is used.
+- The Custom Nodes Manager of the legacy UI has an **Installed** column
+  after Last Update. It shows the day the folder of an installed nodepack
+  was created, read from the creation time that the file system keeps for
+  the folder. `N/A` is shown for a nodepack that is not installed, and for
+  one whose creation time is not known. When a nodepack has more than one
+  installed folder, the earliest date is shown. For the new UI, each entry
+  of `GET /v2/customnode/installed` has the creation time of its own folder
+  as `installed_at`, and has no `installed_at` when the creation time is
+  not known.
 
 ### Changed
 
@@ -40,6 +49,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   downloaded and the cache has none from the last day. It printed
   `Cache update complete.` and ended with exit code 0, and `cm-cli install`
   of a nodepack that is only in the registry still ended in `not found`.
+- The first time a nodepack is disabled on an install that has no
+  `.disabled` folder yet, its folder is moved there. Until now it was copied
+  and the original was removed, which took longer for a large nodepack and
+  gave the folder a new creation time.
 - Restoring a snapshot fetches the commit of a git nodepack when the
   installed clone does not have it, as a clone made with `git_clone_depth`
   and a clone older than the snapshot do not. Such a nodepack was reported

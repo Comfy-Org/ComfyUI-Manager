@@ -13,7 +13,7 @@ import urllib.request
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import huggingface_hub
 import pytest
@@ -107,10 +107,11 @@ class Checks:
         self.update_check_done = threading.Event()
         self.update_check_done.set()
         self.update_check_lock = Lock(self.update_check_done)
+        self.update_check_paths = {}
         self.thread = lambda target: SimpleNamespace(start=lambda: self.started.append(target))
         self.ask = server(
             {'check_update'}, core=core, update_check_done=self.update_check_done, update_check_lock=self.update_check_lock,
-            update_check_paths={}, update_check_ui_ids=set(), traceback=traceback,
+            update_check_paths=self.update_check_paths, update_check_ui_ids=set(), traceback=traceback,
             threading=SimpleNamespace(Thread=lambda target: self.thread(target)),
             manager_security=SimpleNamespace(reject_non_json_post=lambda request: None),
             web=SimpleNamespace(json_response=lambda data: data),
@@ -221,6 +222,101 @@ def test_a_check_fetches_the_enabled_git_nodepacks_of_the_list_once_its_request_
     assert data['fetched by the request'] == []
     assert data['fetched'] == ['ComfyUI-Foo', 'bar-clone']
     assert data['check'] == progress(2) + [done(['ComfyUI-Bar', 'comfyui-foo'])]
+
+
+def test_check_update_keeps_paths_when_remote_reload_is_scheduled_during_listing(core, custom_nodes, listed, fetched):  # noqa: F811
+    pack(custom_nodes / 'ComfyUI-Foo', git_url=FOO_URL)
+    pack(custom_nodes / 'bar-clone', git_url=BAR_URL)
+    fetched.answers.update({'ComfyUI-Foo': (True, True), 'bar-clone': (True, True)})
+    manager = core.unified_manager
+    checks = Checks(core)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        caller = threading.get_ident()
+        remote_reached = asyncio.Event()
+        release_reload = asyncio.Event()
+        thread_reached = threading.Event()
+        scheduled = False
+        reload_task = None
+        cleared_during_remote = None
+        reads = 0
+        original_data = core.cnr_utils.get_cnr_data
+        original_flag = core.flag_invalid_installation
+        original_read = core.manager_util.creation_times
+
+        async def data(*args, **kwargs):
+            nonlocal cleared_during_remote
+            if kwargs.get('cache_mode') is False:
+                cleared_during_remote = not manager.active_nodes and not manager.unknown_active_nodes
+                thread_reached.set()
+                remote_reached.set()
+                await release_reload.wait()
+            return await original_data(*args, **kwargs)
+
+        def kick():
+            nonlocal reload_task
+            reload_task = asyncio.create_task(manager.reload('remote', dont_wait=False))
+
+        def flag(row, node_id):
+            nonlocal scheduled
+            if not scheduled:
+                scheduled = True
+                loop.call_soon(kick)
+            return original_flag(row, node_id)
+
+        def read(paths):
+            nonlocal reads
+            reads += 1
+            if threading.get_ident() != caller:
+                assert thread_reached.wait(2), 'remote reload did not reach registry await'
+            return original_read(paths)
+
+        with patch.object(core.cnr_utils, 'get_cnr_data', side_effect=data), \
+             patch.object(core, 'flag_invalid_installation', side_effect=flag), \
+             patch.object(core.manager_util, 'creation_times', side_effect=read):
+            try:
+                answer = await checks.ask(request(body={'mode': 'cache', 'ui_id': 'race-page'}))
+                error = None
+            except KeyError as exc:
+                answer = None
+                error = str(exc)
+            before_return = remote_reached.is_set()
+            queued = sorted(checks.update_check_paths)
+            await asyncio.wait_for(remote_reached.wait(), timeout=2)
+            release_reload.set()
+            await reload_task
+        if checks.started:
+            checks.started.pop()()
+        return {'answer': answer, 'error': error, 'reload_cleared_maps': cleared_during_remote,
+                'remote_reached_before_handler_return': before_return, 'date_reads': reads,
+                'queued': queued, 'fetched': sorted(fetched), 'final_event': checks.events[-1][1] if checks.events else None}
+
+    data = asyncio.run(scenario())
+
+    assert data['error'] is None
+    assert data['answer'] == {}
+    assert data['reload_cleared_maps']
+    assert not data['remote_reached_before_handler_return']
+    assert data['date_reads'] == 0
+    assert data['queued'] == ['ComfyUI-Bar', 'comfyui-foo']
+    assert data['fetched'] == ['ComfyUI-Foo', 'bar-clone']
+    assert data['final_event'] == done(['ComfyUI-Bar', 'comfyui-foo'], 'race-page')
+
+
+def test_the_node_list_still_collects_installed_dates(core, custom_nodes, listed, fetched):  # noqa: F811
+    pack(custom_nodes / 'ComfyUI-Foo', git_url=FOO_URL)
+    pack(custom_nodes / 'bar-clone', git_url=BAR_URL)
+    handler = server({'fetch_customnode_list'}, core=core, populate_markdown=lambda row: None,
+                     web=SimpleNamespace(json_response=lambda result, content_type: result))['fetch_customnode_list']
+
+    dates = Mock(side_effect=lambda paths: dict.fromkeys(paths, '2025-05-03T10:00:00+02:00'))
+    with patch.object(core.manager_util, 'creation_times', dates):
+        rows = asyncio.run(handler(request(query={'mode': 'cache'})))['node_packs']
+
+    assert {key: row.get('installed_at') for key, row in rows.items() if row['state'] == 'enabled'} == {
+        'comfyui-foo': '2025-05-03T10:00:00+02:00', 'ComfyUI-Bar': '2025-05-03T10:00:00+02:00'}
+    assert dates.call_count == 1
 
 
 @pytest.mark.parametrize('shown', ['the local mode', 'https://example.invalid/a-channel'],

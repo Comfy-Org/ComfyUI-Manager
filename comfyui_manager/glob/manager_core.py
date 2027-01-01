@@ -1145,6 +1145,8 @@ class UnifiedManager:
             if os.path.lexists(to_path):
                 return result.fail(f'Destination already exists: {to_path}')
 
+            # shutil.move copies the folder when .disabled is missing
+            os.makedirs(os.path.dirname(to_path), exist_ok=True)
             shutil.move(repo_and_path[1], to_path)
             result.append((repo_and_path[1], to_path))
 
@@ -1166,6 +1168,7 @@ class UnifiedManager:
         if os.path.lexists(to_path):
             return result.fail(f'Destination already exists: {to_path}')
 
+        os.makedirs(os.path.dirname(to_path), exist_ok=True)
         shutil.move(ver_and_path[1], to_path)
         result.append((ver_and_path[1], to_path))
 
@@ -1916,7 +1919,7 @@ def installed_pack_entry(fullpath, enabled):
     return None
 
 
-def add_installed_pack(res, entry):
+def add_installed_pack(res, folders, fullpath, entry):
     if entry is None:
         return
 
@@ -1924,17 +1927,20 @@ def add_installed_pack(res, entry):
     invalid_over_another_folder = name in res and pack.get('invalid_installation')
     if not invalid_over_another_folder:
         res[name] = pack
+        folders[name] = fullpath
 
 
 def get_installed_node_packs():
     res = {}
+    folders = {}
 
     for x in get_custom_nodes_paths():
         for y in os.listdir(x):
             if y == '__pycache__' or y == '.disabled':
                 continue
 
-            add_installed_pack(res, installed_pack_entry(os.path.join(x, y), not y.endswith('.disabled')))
+            fullpath = os.path.join(x, y)
+            add_installed_pack(res, folders, fullpath, installed_pack_entry(fullpath, not y.endswith('.disabled')))
 
         disabled_dirs = os.path.join(x, '.disabled')
         if os.path.exists(disabled_dirs):
@@ -1942,11 +1948,17 @@ def get_installed_node_packs():
                 if y == '__pycache__':
                     continue
 
-                entry = installed_pack_entry(os.path.join(disabled_dirs, y), False)
+                fullpath = os.path.join(disabled_dirs, y)
+                entry = installed_pack_entry(fullpath, False)
 
                 # NOTE: don't add disabled nodepack if there is enabled nodepack
                 if entry is not None and entry[0].split('@')[0] not in res:
-                    add_installed_pack(res, entry)
+                    add_installed_pack(res, folders, fullpath, entry)
+
+    created = manager_util.creation_times(folders.values())
+    for name, fullpath in folders.items():
+        if fullpath in created:
+            res[name]['installed_at'] = created[fullpath]
 
     return res
 
