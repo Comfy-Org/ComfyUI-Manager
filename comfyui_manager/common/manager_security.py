@@ -51,6 +51,11 @@ def reject_non_json_post(request) -> Optional[web.Response]:
         )
     return None
 
+
+def refusal(code, status=403):
+    return web.json_response({'error': code}, status=status)
+
+
 class HANDLER_POLICY(Enum):
     MULTIPLE_REMOTE_BAN_NON_LOCAL = 1
     MULTIPLE_REMOTE_BAN_NOT_PERSONAL_CLOUD = 2

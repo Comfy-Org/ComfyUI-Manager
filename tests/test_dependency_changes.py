@@ -25,11 +25,11 @@ from _install_flags_testutil import GIT_LOCATION
 from legacy_html_testutil import PACKAGE, generated_models, load_functions
 from test_invalid_installation import (BAR_URL, REGISTRY, block_page, core, custom_nodes, listing,  # noqa: F401 -- fixtures
                                       refused, registry_api, reload, run_glob_worker)
-from test_legacy_install_target import NOT_A_VERSION_OF_BAR, REFUSALS, SECURITY_ERROR, levels
+from test_legacy_install_target import BY_THE_GIT_URL_SETTING, BY_THE_LEVEL, NOT_A_VERSION_OF_BAR, REFUSALS, levels
 
 GLOB = pytest.mark.parametrize('core', ['glob'], indirect=True)
 LEGACY = pytest.mark.parametrize('core', ['legacy'], indirect=True)
-LEGACY_SERVER = {'Refusal', 'get_risky_level', '_dedicated_install_allowed', 'is_install_allowed', '_install_target',
+LEGACY_SERVER = {'get_risky_level', '_dedicated_install_allowed', 'is_install_allowed', '_install_target',
                  '_queue_node_install', 'dependency_changes'}
 
 # uv has no variable that turns its index off: UV_OFFLINE keeps it from every request
@@ -276,6 +276,7 @@ class Manager:
             app.add_routes(routes)
             async with TestClient(TestServer(app)) as client:
                 async with client.post('/v2/customnode/dependency_changes', data=body, headers={'Content-Type': content_type}) as response:
+                    self.answered_as = response.content_type
                     return response.status, await (response.json() if response.status == 200 else response.text())
 
         return asyncio.run(post())
@@ -959,7 +960,8 @@ def test_an_install_task_that_the_worker_fails_for_the_security_level_is_answere
     manager.registry()
 
     assert manager.install(params, allowed_levels) == 'failed'
-    assert manager.ask(params, allowed_levels=allowed_levels) == (403, '')
+    assert manager.ask(params, allowed_levels=allowed_levels) == (403, BY_THE_LEVEL)
+    assert manager.answered_as == 'application/json'
     assert (manager.left(), manager.core.manager_downloader.download_url.call_count) == (NOTHING_LEFT, 0)
 
 
@@ -1013,13 +1015,14 @@ def test_a_request_that_is_not_the_parameters_of_an_install_task_is_refused(mana
 @LEGACY
 @pytest.mark.parametrize('refusal', REFUSALS)
 def test_a_row_whose_install_the_legacy_server_refuses_is_refused_with_the_same_status_and_text(manager, refusal):
-    row, allowed_levels, prepare, (status, text, _) = REFUSALS[refusal]
+    row, allowed_levels, prepare, (status, text) = REFUSALS[refusal]
     manager.registry()
     if prepare is not None:
         prepare(manager.core)
 
     assert manager.queue(row, allowed_levels) == ((status, text), [])
     assert manager.ask(row, allowed_levels=allowed_levels) == (status, text)
+    assert manager.answered_as == ('application/json' if text in (BY_THE_LEVEL, BY_THE_GIT_URL_SETTING) else 'text/plain')
     assert (manager.left(), manager.core.manager_downloader.download_url.call_count) == (NOTHING_LEFT, 0)
 
 
@@ -1031,7 +1034,7 @@ def test_a_row_whose_install_the_legacy_worker_holds_to_a_higher_level_is_refuse
     manager.monkeypatch.setattr(manager.core, 'clone_last_commit', Mock(side_effect=clone))
 
     assert manager.queue(NOT_A_VERSION_OF_BAR, ('middle',))[0] == (200, None)
-    assert manager.ask(NOT_A_VERSION_OF_BAR, allowed_levels=('middle',)) == (403, SECURITY_ERROR)
+    assert manager.ask(NOT_A_VERSION_OF_BAR, allowed_levels=('middle',)) == (403, BY_THE_LEVEL)
     assert manager.core.clone_last_commit.call_count == 0
     assert manager.ask(NOT_A_VERSION_OF_BAR) == changes(('demo-a', '2.0', '1.0', True))
 

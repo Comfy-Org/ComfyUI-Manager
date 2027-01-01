@@ -17,7 +17,7 @@ from test_safe_file_path import FOLDERS, NAMES as FILE_NAMES
 
 SERVER = PACKAGE / "legacy/manager_server.py"
 MESSAGES = runpy.run_path(str(PACKAGE / "common/security_messages.py"))
-NAMES = {"Refusal", "is_allowed_security_level", "_dedicated_install_allowed", "queue_batch",
+NAMES = {"is_allowed_security_level", "_dedicated_install_allowed", "queue_batch",
          "_queue_node_install", "_install_target", "_uninstall_custom_node", "_install_model"}
 REGISTERED = {"id": "registered-pack", "version": "1.0.0", "files": ["https://example.test/registered"]}
 UNREGISTERED = {"id": "https://example.test/unregistered", "version": "unknown", "files": ["https://example.test/unregistered"]}
@@ -75,10 +75,10 @@ def item(pack):
 
 
 @pytest.mark.parametrize("batch, security_level, reason", [
-    ({"uninstall": [item(REGISTERED)]}, "strong", {"reason": "security_level"}),
-    ({"install": [item(UNREGISTERED)]}, "strong", {"reason": "security_level"}),
-    ({"install_model": [MODEL]}, "strong", {"reason": "security_level"}),
-    ({"install": [item(UNREGISTERED)]}, "weak", {"reason": "allow_git_url_install"}),
+    ({"uninstall": [item(REGISTERED)]}, "strong", {"error": "security_level"}),
+    ({"install": [item(UNREGISTERED)]}, "strong", {"error": "security_level"}),
+    ({"install_model": [MODEL]}, "strong", {"error": "security_level"}),
+    ({"install": [item(UNREGISTERED)]}, "weak", {"error": "allow_git_url_install"}),
     ({"install": [item(NO_VERSION)]}, "normal", {"text": "Invalid installation request"}),
 ], ids=["uninstall-security-level", "install-security-level", "model-security-level", "git-url-setting", "invalid-request"])
 def test_a_refused_item_is_failed_with_its_reason(batch, security_level, reason):

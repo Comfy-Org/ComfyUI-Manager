@@ -15,7 +15,7 @@ import pytest
 import yaml
 from aiohttp import web
 
-from legacy_html_testutil import PACKAGE
+from legacy_html_testutil import PACKAGE, load_functions
 
 DB_MODE = ("set_db_mode_api", "db_mode", ["cache", "channel", "local", "remote"])
 UPDATE_POLICY = ("set_update_policy_api", "update_policy", ["stable", "stable-comfyui", "nightly", "nightly-comfyui"])
@@ -26,6 +26,7 @@ DEPENDENCY_POLICY = ("set_dependency_policy_api", "dependency_policy")
 OF_THE_LEGACY_PAGE = {"set_dependency_policy_api", "set_dependency_policy", "dependency_policy"}
 LEGACY = pytest.mark.parametrize("post", ["legacy"], indirect=True)
 BEFORE = "the value before the request"
+REFUSAL = load_functions(PACKAGE / "common/manager_security.py", {"refusal"}, {"web": web})["refusal"]
 
 
 def take(path, names, namespace):
@@ -44,10 +45,10 @@ def post(request):
         config, written = {key: BEFORE}, []
         core = SimpleNamespace(get_config=lambda: config, write_config=lambda: written.append(dict(config)))
         namespace = {"web": web, "logging": logging, "json": json, "core": core, "SECURITY_MESSAGE_MIDDLE": "",
+                     "manager_security": SimpleNamespace(reject_non_json_post=lambda request: None, refusal=REFUSAL),
                      "routes": SimpleNamespace(post=lambda path: lambda function: function, get=lambda path: lambda function: function)}
         if request.param == "legacy":
             namespace["is_allowed_security_level"] = lambda level: allowed
-            namespace["manager_security"] = SimpleNamespace(reject_non_json_post=lambda request: None)
             take(PACKAGE / "legacy/manager_server.py", HANDLERS | SETTERS | OF_THE_LEGACY_PAGE, namespace)
         else:
             setters = take(PACKAGE / "glob/utils/environment_utils.py", SETTERS, {"core": core})

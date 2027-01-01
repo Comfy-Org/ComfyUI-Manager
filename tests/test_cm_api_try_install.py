@@ -313,7 +313,7 @@ def test_the_restart_is_announced_when_the_server_restarts_without_answering(pag
 
 
 def test_a_refused_restart_is_reported(page):
-    ask(page, answers(reboot={"status": 403, "json": {"reason": "security_level"}}))
+    ask(page, answers(reboot={"status": 403, "json": {"error": "security_level"}}))
     confirm(page)
 
     shown(page, "The security level of the Manager does not allow this action.")
@@ -325,7 +325,7 @@ def test_a_refused_restart_is_reported(page):
 
 
 def test_a_nodepack_whose_restart_was_refused_is_reported_once_comfyui_restarts(page):
-    ask(page, answers(reboot={"status": 403, "json": {"reason": "security_level"}}))
+    ask(page, answers(reboot={"status": 403, "json": {"error": "security_level"}}))
     confirm(page)
     shown(page, "The security level of the Manager does not allow this action.")
     reconnect(page)
@@ -336,7 +336,7 @@ def test_a_nodepack_whose_restart_was_refused_is_reported_once_comfyui_restarts(
 
 def test_the_page_asks_with_the_question_of_the_change_made_last(page):
     # the later change can be a disable or an uninstall of the nodepack that was enabled: its message would say what is no longer so
-    ask(page, answers(reboot={"status": 403, "json": {"reason": "security_level"}}))
+    ask(page, answers(reboot={"status": 403, "json": {"error": "security_level"}}))
     confirm(page)
     shown(page, "The security level of the Manager does not allow this action.")
     page.evaluate("""async (module) => {
@@ -383,7 +383,7 @@ def test_the_restart_is_requested_when_the_start_that_was_not_read_has_answered(
 
 
 @pytest.mark.parametrize("batch, reason", [
-    ({"json": {"failed": ["other-pack"], "reasons": {"other-pack": {"reason": "security_level"}}}}, "The security level of the Manager does not allow this action."),
+    ({"json": {"failed": ["other-pack"], "reasons": {"other-pack": {"error": "security_level"}}}}, "The security level of the Manager does not allow this action."),
     ({"json": {"failed": ["other-pack"], "reasons": {"other-pack": {"text": "Invalid installation request"}}}}, "Invalid installation request"),
     ({"status": 500}, "HTTP 500"),
     ({"json": {"failed": []}, "result": "Cannot resolve install target: 'other-pack@nightly'"},

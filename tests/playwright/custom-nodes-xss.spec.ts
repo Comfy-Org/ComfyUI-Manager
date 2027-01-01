@@ -648,8 +648,8 @@ test.describe('403 denial text', () => {
     { label: 'non-JSON', body: 'not json' },
     { label: 'JSON null', body: 'null' },
     { label: 'JSON array', body: '[]' },
-    { label: 'reason is a number', body: '{"reason": 42}' },
-    { label: 'unknown reason code', body: '{"reason": "unknown_flag"}' },
+    { label: 'code is a number', body: '{"error": 42}' },
+    { label: 'unknown code', body: '{"error": "unknown_flag"}' },
   ];
 
   for (const variant of MALFORMED) {
@@ -693,7 +693,7 @@ test.describe('403 denial text', () => {
       await route.fulfill({
         status: 403,
         contentType: 'application/json',
-        body: JSON.stringify({ reason: 'allow_pip_install' }),
+        body: JSON.stringify({ error: 'allow_pip_install' }),
       });
     });
 
@@ -707,7 +707,7 @@ test.describe('403 denial text', () => {
 
     expect(
       text,
-      `the server said reason="allow_pip_install" and the client must name THAT condition. Observed text names the other flag, i.e. the message is a hand-maintained constant per call site rather than being selected from the server's reason code. text: ${text.slice(0, 400)}`,
+      `the server said error="allow_pip_install" and the client must name THAT condition. Observed text names the other flag, i.e. the message is a hand-maintained constant per call site rather than being selected from the server's reason code. text: ${text.slice(0, 400)}`,
     ).toContain('allow_pip_install');
   });
 
@@ -730,7 +730,7 @@ test.describe('403 denial text', () => {
       await route.fulfill({
         status: 403,
         contentType: 'application/json',
-        body: JSON.stringify({ reason: 'allow_git_url_install' }),
+        body: JSON.stringify({ error: 'allow_git_url_install' }),
       });
     });
 

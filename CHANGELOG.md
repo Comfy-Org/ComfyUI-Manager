@@ -35,6 +35,25 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   nodepacks depend on and break them. Cancel sends nothing. For several
   selected nodepacks it asks once, for all of them. Until now the click sent
   the fix to the queue with no question.
+- A request that the API of either UI refuses for the security level is
+  answered with status 403 and the JSON body `{"error": "security_level"}`.
+  The value is a code, and the client words it for its user. With the legacy
+  UI, an install that its own setting turns off names that setting the same
+  way, `{"error": "allow_git_url_install"}` or `{"error": "allow_pip_install"}`,
+  and an entry of `reasons` in the answer of `POST /v2/manager/queue/batch`
+  that carries such a code is `{"error": "<code>"}`. Until now the routes of
+  the legacy UI sent the code under the key `reason`, or a fixed sentence as
+  text, or no body, and the other routes sent no body. The two answers of
+  `POST /v2/customnode/dependency_changes` of the legacy UI that have status
+  404 keep the status, and each carries its code in the same shape.
+  `openapi.yaml` describes the body of each 403 with the schema `Error`, and
+  lists the 403 of `POST /v2/manager/db_mode`, `/v2/manager/policy/update` and
+  `/v2/manager/channel_url_list`. It no longer lists a 403 for
+  `POST /v2/manager/queue/install_model`, which that route of the new UI does
+  not answer.
+- In the settings of the legacy UI, a choice of **Dependency** that the
+  security level does not allow says so under `Setting not saved`. It said
+  `HTTP 403 Forbidden`.
 
 ### Fixed
 

@@ -192,7 +192,7 @@ test.describe('Snapshot Manager', () => {
   }
 
   test('a Restore refused by the security level asks for no restart', async ({ page }) => {
-    await clickAction(page, 'Restore', 403, JSON.stringify({ reason: 'security_level' }), 'application/json');
+    await clickAction(page, 'Restore', 403, JSON.stringify({ error: 'security_level' }), 'application/json');
 
     await expect.poll(async () => (await messageDialog(page)).title).toBe('Not allowed');
     expect((await messageDialog(page)).text).toContain('The security level of the Manager does not allow this action.');

@@ -511,7 +511,7 @@ class TestFlagsOffWeakLevel:
 # The 403 denial reason code
 #
 # A denied install returns 403 with a JSON body naming the flag that denied it
-# — `{"reason": "allow_git_url_install"}` or `{"reason": "allow_pip_install"}`
+# — `{"error": "allow_git_url_install"}` or `{"error": "allow_pip_install"}`
 # — so the browser can tell the user WHICH setting to change instead of
 # guessing from the endpoint it happened to call. The full
 # SECURITY_MESSAGE_FLAG_* text still goes to the terminal via `logging.error`;
@@ -549,7 +549,7 @@ class TestDenialReasonCode:
     def test_t9_pip_denial_body_names_the_flag(self, comfyui_flags_d):
         """The pip 403 body carries the reason code.
 
-        Expected: a JSON OBJECT whose `reason` is the string
+        Expected: a JSON OBJECT whose `error` is the string
         `allow_pip_install`.
         """
         resp = _post_pip("text-unidecode")
@@ -557,12 +557,12 @@ class TestDenialReasonCode:
 
         assert isinstance(body, dict), (
             "the 403 body must be a JSON OBJECT (the client's guard is "
-            "`typeof data === 'object' && data !== null && typeof data.reason "
+            "`typeof data === 'object' && data !== null && typeof data.error "
             f"=== 'string'`); observed {type(body).__name__} {body!r}"
         )
-        assert body.get("reason") == "allow_pip_install", (
+        assert body.get("error") == "allow_pip_install", (
             "expected the pip 403 body to carry "
-            "{'reason': 'allow_pip_install'} so the client can name the "
+            "{'error': 'allow_pip_install'} so the client can name the "
             f"condition the SERVER actually failed on; observed {body!r}"
         )
 
@@ -580,9 +580,9 @@ class TestDenialReasonCode:
             "the 403 body must be a JSON OBJECT; observed "
             f"{type(body).__name__} {body!r}"
         )
-        assert body.get("reason") == "allow_git_url_install", (
+        assert body.get("error") == "allow_git_url_install", (
             "expected the git_url 403 body to carry "
-            f"{{'reason': 'allow_git_url_install'}}; observed {body!r}"
+            f"{{'error': 'allow_git_url_install'}}; observed {body!r}"
         )
 
     def test_t9b_denial_body_discloses_nothing_further(self, comfyui_flags_d):
@@ -591,8 +591,8 @@ class TestDenialReasonCode:
             "allow_pip_install": _post_pip("text-unidecode"),
             "allow_git_url_install": _post_git_url(UNKNOWN_GIT_URL),
         }
-        for reason, response in responses.items():
-            assert self._denial_body(response) == {"reason": reason}
+        for code, response in responses.items():
+            assert self._denial_body(response) == {"error": code}
 
 
 # ===========================================================================
