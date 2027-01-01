@@ -637,8 +637,7 @@ export class ShareDialog extends ComfyDialog {
 
 			// if destinations includes matrix, make an api call to /manager/check_matrix to ensure that the user has configured their matrix settings
 			if (destinations.includes("matrix")) {
-				const usesSavedPassword = this.matrix_username_input.value == ShareDialog.matrix_auth.username;
-				let definedMatrixAuth = !!this.matrix_username_input.value && (!!this.matrix_password_input.value || usesSavedPassword);
+				const definedMatrixAuth = !!this.matrix_username_input.value && !!this.matrix_password_input.value;
 				if (!definedMatrixAuth) {
 					customAlert("Please set your Matrix account details.");
 					return;

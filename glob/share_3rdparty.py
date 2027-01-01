@@ -160,7 +160,7 @@ async def share_art(request):
                 await client.close()
                 return web.json_response({"error": "Invalid Matrix credentials."}, content_type='application/json', status=400)
 
-            set_matrix_auth(matrix_auth)
+            # Do not persist caller-supplied passwords; sharing requires explicit credentials.
 
             # Upload asset
             with open(asset_filepath, 'rb') as f:
