@@ -1450,13 +1450,12 @@ option, and a `value` given to it is ignored. The Manager's own pages send the
 header. A script that calls one of these routes has to send it too, and one
 that saved the share option with `?value=` has to POST.
 
-### The file of the saved Matrix account is readable by its user only
+### Matrix sharing no longer uses the saved account file
 
-The share dialog saves the Matrix account, with its password, in `matrix_auth`
-in Manager's data directory. The file was written with the default mode of
-new files, which other users of the machine can usually read. It is now written
-with mode `0600`, and a file that is already there gets that mode the next
-time an account is saved.
+Every Matrix share requires the user to enter a username and password. The
+share dialog does not save credentials, and the server does not read or write
+the `matrix_auth` file in Manager's data directory. If that file exists from an
+earlier version, delete it; it may contain a plaintext password.
 
 ### The share option that is saved is one of the choices of the share menu
 
@@ -1496,13 +1495,12 @@ has happened; it did so before asking for the switch.
 
 ### The server no longer returns saved sharing credentials
 
-`GET /manager/get_matrix_auth` answered with the saved Matrix homeserver,
-username and password, to any client that could reach the server. It now answers
-without the password. The share dialog leaves the password field empty for the
-saved account, and the server uses the saved password for the username it was
-saved with; for another account a password has to be typed. An account is saved
-once it has logged in; a share request no longer replaces the saved account
-before that. If others could reach the server while a Matrix password was saved,
+`GET /manager/get_matrix_auth` now returns 404 and does not disclose saved
+account details. Every Matrix share requires the user to enter a username and
+password, which the server uses only for that share; credentials are not saved
+or reused. The `matrix_auth` file in Manager's data directory is no longer used.
+Delete it if it remains from an earlier version, as it may contain a plaintext
+password. If others could reach the server while a Matrix password was saved,
 change that password.
 
 Sharing to Matrix logs in to matrix.org, where the share room is, and to no

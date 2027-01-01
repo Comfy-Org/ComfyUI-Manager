@@ -163,9 +163,9 @@ def test_the_homeserver_cannot_be_typed(page):
                          ids=["another homeserver", "matrix.org with a scheme", "empty", "null"])
 def test_a_saved_homeserver_does_not_reach_the_field_or_the_request(page, homeserver):
     open_dialog(page, {"homeserver": homeserver, "username": "user"})
-    assert fields(page) == {"homeserver": "matrix.org", "username": "user", "password": ""}
+    assert fields(page) == {"homeserver": "matrix.org", "username": "", "password": ""}
 
-    share_to_matrix(page, password="explicit password")
+    share_to_matrix(page, username="user", password="explicit password")
 
     assert shared(page) == [{"homeserver": "matrix.org", "username": "user", "password": "explicit password"}]
     assert page.errors == []
@@ -211,8 +211,8 @@ def test_a_field_changed_and_changed_back_is_the_saved_account(page):
     share_to_matrix(page, username="someone-else")
     share_to_matrix(page, username="user")
 
-    assert page.alerts == [ASK_FOR_ACCOUNT]
-    assert shared(page) == [{**SAVED, "password": ""}]
+    assert page.alerts == [ASK_FOR_ACCOUNT, ASK_FOR_ACCOUNT]
+    assert shared(page) == []
 
 
 def test_the_saved_account_that_cannot_be_read_is_no_saved_account(page):
