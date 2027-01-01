@@ -25,6 +25,7 @@ import platform
 import shlex
 import stat
 import time
+from datetime import datetime, timezone
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
@@ -251,6 +252,49 @@ def is_file_created_within_one_day(file_path):
     time_difference = current_time - file_modified_time
 
     return time_difference <= 86400
+
+
+def creation_times(paths):
+    """
+    The creation time of each path, as local ISO 8601 with the UTC offset.
+    A path whose creation time cannot be read is not in the result.
+    """
+    births = {}
+    not_in_os_stat = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+
+        if hasattr(info, 'st_birthtime'):
+            births[path] = info.st_birthtime
+        elif platform.system() == 'Windows' and sys.version_info < (3, 12):
+            # Before Python 3.12, st_ctime is the creation time on Windows.
+            births[path] = info.st_ctime
+        else:
+            not_in_os_stat.append(path)
+
+    if not_in_os_stat and platform.system() == 'Linux':
+        try:
+            # stat prints the paths it can read even when another one is gone, and 0 for a birth it does not know.
+            answer = subprocess.run(['stat', '-L', '--printf=%W %n\\0', '--', *not_in_os_stat],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+            for line in answer.split(b'\0')[:-1]:
+                birth, _, name = line.partition(b' ')
+                births[os.fsdecode(name)] = int(birth)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+
+    created = {}
+    for path, birth in births.items():
+        if birth > 0:
+            try:
+                created[path] = datetime.fromtimestamp(birth, tz=timezone.utc).astimezone().isoformat(timespec='seconds')
+            except (OSError, ValueError, OverflowError):
+                pass
+
+    return created
 
 
 def aiohttp_connector():

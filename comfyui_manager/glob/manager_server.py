@@ -1620,7 +1620,7 @@ async def installed_list(request):
     if mode == "imported":
         res = startup_time_installed_node_packs
     else:
-        res = core.get_installed_node_packs()
+        res = await asyncio.to_thread(core.get_installed_node_packs)
 
     return web.json_response(res, content_type="application/json")
 
