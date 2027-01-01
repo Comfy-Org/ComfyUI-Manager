@@ -1,3 +1,4 @@
+import inspect
 import logging
 import os
 import platform
@@ -11,7 +12,7 @@ from server import PromptServer
 
 from . import context, manager_security
 from .config_writer import add_login_lines
-from .manager_login import Login, Refused, SESSION_SECONDS, SessionRule, read_login_session, session_rule
+from .manager_login import ACCOUNTS_FILE, Login, NoList, Refused, SESSION_SECONDS, SessionRule, is_network_off, read_allowed_accounts, read_login_session, session_rule
 
 COOKIE = 'cm_session'
 BODY_MAX = 4096
@@ -82,6 +83,15 @@ def lines_for_this_machine(wrong_value=None):
     return lines
 
 
+def lines_about_accounts(login):
+    if not login.is_by_account:
+        return {}
+    lines = {'accounts_path': login.accounts_path, 'accounts_writable': login.is_accounts_file_writable()}
+    if platform.system() != 'Windows':
+        lines['lock_accounts'] = f'chmod a-w {_quoted(login.accounts_path, windows=False)}'
+    return lines
+
+
 def _is_from_proxy(request):
     return any(name in request.headers for name in ('Forwarded', 'X-Forwarded-For', 'X-Real-IP', 'Via'))
 
@@ -95,10 +105,16 @@ def may_see_paths(request):
     return is_on_loopback(request) or request.remote == here and not _is_from_proxy(request)
 
 
-def startup_lines(login):
+def startup_lines(login, comfy=None):
     if login.rule is SessionRule.INVALID:
         return ["login_session in config.ini of the Manager has a value the Manager does not know, so the Manager is off.",
                 "Set it to disable, always or non-loopback, then restart ComfyUI."]
+    if login.rule is SessionRule.DISABLE:
+        return [f"The login cannot be disabled while {ACCOUNTS_FILE} exists, so the Manager is off.",
+                f"Set login_session to always or non-loopback in config.ini of the Manager, or take {ACCOUNTS_FILE} away. Then restart ComfyUI."]
+    if login.accounts is NoList.UNREADABLE:
+        return [f"{ACCOUNTS_FILE} cannot be read, so the Manager is off.",
+                "Make it a text file in UTF-8 that the account that runs ComfyUI can read, then restart ComfyUI."]
 
     others, where = "", "the Manager"
     if login.rule is SessionRule.NON_LOOPBACK:
@@ -107,10 +123,12 @@ def startup_lines(login):
         lines = [f"The Manager login is on{others} (login_session = {login.rule.value}), but ComfyUI was started over HTTP.",
                  f"The login works only over HTTPS, so the Manager is off{others} until ComfyUI is started over HTTPS.",
                  f"Open {where} in a browser on this machine: it shows the lines to paste.",
-                 "To use the Manager without a login: login_session = disable in config.ini of the Manager."]
-        if login.rule is SessionRule.NON_LOOPBACK and login.record() is None:
+                 f"To use the Manager without a login: {f'take {ACCOUNTS_FILE} away, and ' if login.is_by_account else ''}login_session = disable in config.ini of the Manager."]
+        if not login.is_by_account and login.rule is SessionRule.NON_LOOPBACK and login.record() is None:
             lines.append("No password is set yet. It can be set on the same page.")
         return lines
+    if login.is_by_account:
+        return [f"The Manager login is on{others}. {ACCOUNTS_FILE} names {len(login.accounts)} Comfy account(s).", *why_nobody_logs_in(comfy)]
     if login.record() is not None:
         return [f"The Manager login is on{others}."]
     if login.read_reset_token() is None:
@@ -123,22 +141,38 @@ def startup_lines(login):
     return lines
 
 
+def why_nobody_logs_in(comfy):
+    reasons = []
+    if not comfy.accounts:
+        reasons.append(f"Nobody can log in yet: write the e-mail address of a Comfy account into {ACCOUNTS_FILE}, then restart ComfyUI.")
+    if comfy.offline:
+        reasons.append("Nobody can log in with network_mode = offline, because the Manager needs the public keys of Comfy Cloud.")
+    if not args.enable_manager_legacy_ui:
+        reasons.append("Nobody can log in with the new UI of the Manager, which has no login with a Comfy account yet. Start ComfyUI with --enable-manager-legacy-ui.")
+    return reasons
+
+
+def lock_advice(login):
+    if not login.is_accounts_file_writable():
+        return []
+    return [f"Recommended: lock the permissions of {ACCOUNTS_FILE}, so that the account that runs ComfyUI can read it and cannot change it."]
+
+
 def say(lines):
     for line in lines:
         logging.info(f'[ComfyUI-Manager] {line}')
 
 
-def add_routes(routes, login, login_session, boot_id):
-    def with_session(response):
-        response.set_cookie(COOKIE, login.sessions.issue(), max_age=SESSION_SECONDS, path='/', secure=True, httponly=True, samesite='Strict')
+def add_routes(routes, login, login_session, boot_id, comfy=None):
+    def with_session(response, account=None):
+        response.set_cookie(COOKIE, login.sessions.issue(account), max_age=SESSION_SECONDS, path='/', secure=True, httponly=True, samesite='Strict')
         return response
 
-    async def answer(request, act, *names):
+    async def answer(request, refused, act, *names):
         rejected = manager_security.reject_non_json_post(request)
         if rejected is not None:
             return rejected
         try:
-            refused = login.refusal(is_on_loopback(request), logged_in=True)
             if refused is not None:
                 raise refused
             if request.content_length is None or request.content_length > BODY_MAX:
@@ -146,11 +180,15 @@ def add_routes(routes, login, login_session, boot_id):
             body = await request.json()
             if not isinstance(body, dict) or not all(isinstance(body.get(name), str) for name in names):
                 raise ValueError('not the body of this request')
-            return act(*(body[name] for name in names))
+            response = act(*(body[name] for name in names))
+            return await response if inspect.isawaitable(response) else response
         except Refused as e:
             return web.json_response(e.answer, status=e.status)
         except (KeyError, ValueError):
             return web.Response(status=400, text='Invalid request.')
+
+    async def answer_password_login(request, act, *names):
+        return await answer(request, login.refusal_of_password(is_on_loopback(request)), act, *names)
 
     def page_file(name, content_type):
         return web.FileResponse(os.path.join(JS_PATH, name), headers={'Content-Type': content_type, 'Cache-Control': 'no-cache'})
@@ -170,35 +208,37 @@ def add_routes(routes, login, login_session, boot_id):
             'on_this_machine': shows_paths,
             'boot_id': boot_id,
         }
+        if login.is_by_account:
+            status['allowed_accounts'] = login.allowed_accounts()
         if shows_paths:
-            status['server'] = lines_for_this_machine(login_session if login.rule is SessionRule.INVALID else None)
+            wrong_value = login_session if login.rule in (SessionRule.INVALID, SessionRule.DISABLE) else None
+            status['server'] = {**lines_for_this_machine(wrong_value), **lines_about_accounts(login)}
         return web.json_response(status, headers={'Cache-Control': 'no-store'})
 
     @routes.post('/v2/manager/auth/challenge')
     async def post_challenge(request):
-        return await answer(request, lambda client_first_bare: web.json_response({'server_first': login.challenge(client_first_bare)}), 'client_first_bare')
+        return await answer_password_login(request, lambda client_first_bare: web.json_response({'server_first': login.challenge(client_first_bare)}), 'client_first_bare')
 
     @routes.post('/v2/manager/auth/login')
     async def post_login(request):
         def log_in(client_final_no_proof, proof):
             return with_session(web.json_response({'server_final': login.log_in(client_final_no_proof, proof)}))
 
-        return await answer(request, log_in, 'client_final_no_proof', 'proof')
+        return await answer_password_login(request, log_in, 'client_final_no_proof', 'proof')
 
     @routes.post('/v2/manager/auth/logout')
     async def post_logout(request):
         def log_out():
-            if login.sessions.is_valid(request.cookies.get(COOKIE)):
-                login.sessions.end_all()
+            login.sessions.log_out(request.cookies.get(COOKIE))
             response = web.json_response({})
             response.del_cookie(COOKIE)
             return response
 
-        return await answer(request, log_out)
+        return await answer(request, login.refusal(is_on_loopback(request), logged_in=True), log_out)
 
     @routes.post('/v2/manager/auth/setup/begin')
     async def post_setup_begin(request):
-        return await answer(request, lambda: web.json_response(login.begin_setup()))
+        return await answer_password_login(request, lambda: web.json_response(login.begin_setup()))
 
     @routes.post('/v2/manager/auth/setup/finish')
     async def post_setup_finish(request):
@@ -207,7 +247,22 @@ def add_routes(routes, login, login_session, boot_id):
             say(["The Manager password is set. login_reset_token in config.ini is empty and a comment again."])
             return with_session(web.json_response({}))
 
-        return await answer(request, finish, 'hash_key', 'stored_key', 'server_key', 'signature')
+        return await answer_password_login(request, finish, 'hash_key', 'stored_key', 'server_key', 'signature')
+
+    if comfy is not None:
+        def refusal_of_account():
+            return login.refusal(loopback=False, logged_in=True)
+
+        @routes.post('/v2/manager/auth/comfy/nonce')
+        async def post_comfy_nonce(request):
+            return await answer(request, refusal_of_account(), lambda: web.json_response({'nonce': comfy.begin()}))
+
+        @routes.post('/v2/manager/auth/comfy/login')
+        async def post_comfy_login(request):
+            async def finish(token):
+                return with_session(web.json_response({}), await comfy.finish(token))
+
+            return await answer(request, refusal_of_account(), finish, 'token')
 
     @routes.get('/v2/manager/auth/page')
     async def get_page(_):
@@ -227,29 +282,35 @@ def add_routes(routes, login, login_session, boot_id):
         return page_file('login-page-el.js', 'text/javascript')
 
 
-def gate(login):
+class Gate:
     package = __name__.partition('.')[0] + '.'
 
-    def refuse(request):
-        module = request.match_info.handler.__module__
-        if not module.startswith(package) or module == __name__:
-            return None
-        refused = login.refusal(is_on_loopback(request), login.sessions.is_valid(request.cookies.get(COOKIE)))
-        return refused and web.json_response(refused.answer, status=refused.status)
+    def __init__(self, login):
+        self.login = login
 
-    return refuse
+    def __call__(self, request):
+        module = request.match_info.handler.__module__
+        if not module.startswith(self.package) or module == __name__:
+            return None
+        refused = self.login.refusal(is_on_loopback(request), self.login.sessions.is_valid(request.cookies.get(COOKIE)))
+        return refused and web.json_response(refused.answer, status=refused.status)
 
 
 def start(boot_id):
     add_login_lines(context.manager_config_path)
     login_session = read_login_session(context.manager_config_path)
     rule = session_rule(login_session)
-    if rule is SessionRule.DISABLE:
+    accounts = read_allowed_accounts(os.path.join(context.manager_files_path, ACCOUNTS_FILE))
+    if rule is SessionRule.DISABLE and accounts is NoList.ABSENT:
         return None
 
     # the condition under which the server.py of ComfyUI serves https
     https = bool(args.tls_keyfile and args.tls_certfile)
-    login = Login(rule, https, context.manager_config_path, context.manager_files_path)
-    add_routes(PromptServer.instance.routes, login, login_session, boot_id)
-    say(startup_lines(login))
-    return gate(login)
+    login = Login(rule, https, context.manager_config_path, context.manager_files_path, accounts)
+    comfy = None
+    if login.is_by_account:
+        from .comfy_login import ComfyLogin
+        comfy = ComfyLogin(accounts, is_network_off(context.manager_config_path))
+    add_routes(PromptServer.instance.routes, login, login_session, boot_id, comfy)
+    say(startup_lines(login, comfy) + lock_advice(login))
+    return Gate(login)

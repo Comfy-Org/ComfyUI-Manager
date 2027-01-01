@@ -108,18 +108,22 @@ def ensure_nodepack_whitelist(manager_files_path):
         logging.warning('[ComfyUI-Manager] Cannot create nodepack whitelist %s: %s', path, exc)
 
 
+def read_lowercase_entries(path):
+    with open(path, encoding='utf-8-sig') as file:
+        contents = file.read()
+    if '\x00' in contents:
+        raise UnicodeError('NUL characters found; save the file as UTF-8')
+    entries = (line.split('#', 1)[0].strip().lower() for line in contents.split('\n'))
+    return {entry for entry in entries if entry}
+
+
 def is_flagged_nodepack_whitelisted(node_id: str, manager_files_path) -> bool:
     """Match a whole Registry ID, ignoring case, in the current Manager whitelist."""
     if not manager_files_path:
         return False
     path = os.path.join(manager_files_path, FLAGGED_NODEPACK_WHITELIST_FILE)
     try:
-        with open(path, encoding='utf-8-sig') as file:
-            contents = file.read()
-        if '\x00' in contents:
-            raise UnicodeError('NUL characters found; save the file as UTF-8')
-        entries = (line.split('#', 1)[0].strip() for line in contents.split('\n'))
-        if node_id.lower() in {entry.lower() for entry in entries if entry}:
+        if node_id.lower() in read_lowercase_entries(path):
             logging.warning('[ComfyUI-Manager] CNR installation of %r permitted by nodepack whitelist (%s).', node_id, path)
             return True
         return False

@@ -43,6 +43,24 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - `cm-cli reset-login` turns the login on with a new reset token, and
   `cm-cli make-cert` makes a self-signed certificate for it.
 
+- The login can be by Comfy account. A file `allowed_comfy_accounts.list`
+  beside `config.ini` turns this on and names the accounts, one e-mail address
+  on a line. A person who is signed in to ComfyUI with one of them opens the
+  Manager without another sign-in, and who is signed out gets the sign-in
+  dialog of ComfyUI. This needs the legacy UI and a ComfyUI frontend with
+  `requestInstanceToken`. With an older frontend the Manager says that it is
+  too old.
+
+  While the file exists the password is not used, `cm-cli reset-login` writes
+  no token, and the login cannot be disabled: with `login_session = disable`,
+  or without the line, the Manager is off. It is off as well while the file
+  cannot be read. The file is read when ComfyUI starts. The login does not work
+  with `network_mode = offline`.
+
+  A session ends for one account when that person signs out in ComfyUI, and
+  for everybody when ComfyUI restarts. After a restart the Manager confirms
+  the account again by itself, and a person who is signed in sees no dialog.
+
 ### Changed
 
 - **Try fix** in the Custom Nodes Manager of the legacy UI asks before
@@ -56,6 +74,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   Comments, empty lines and the order of the lines stay as they are, where
   the file was written anew before. A `config.ini` gets `login_session` and
   `login_reset_token` as comments when ComfyUI starts.
+- `PyJWT` is a new dependency. The login with a Comfy account needs it.
 
 ### Fixed
 

@@ -190,16 +190,34 @@ export function show_no_connection(exception) {
 	show_message({ kind: "error", title: NO_CONNECTION, text: NO_ANSWER, hint: "Check that ComfyUI is running, then try again.", detail: exception.message });
 }
 
-const login = new LoginDialog(new LoginClient((path, options) => api.fetchApi(`/v2/manager/auth/${path}`, options)));
+const comfy_account = {
+	canRequestInstanceToken: () => typeof app.extensionManager?.user?.requestInstanceToken == "function",
+	requestInstanceToken: (nonce) => app.extensionManager.user.requestInstanceToken(nonce),
+	openSignInDialog: () => app.extensionManager.command.execute("Comfy.User.OpenSignInDialog"),
+	isLoggedIn: () => app.extensionManager.user.isLoggedIn
+};
+const login = new LoginDialog(new LoginClient((path, options) => api.fetchApi(`/v2/manager/auth/${path}`, options), comfy_account));
 let logging_in;
 let was_logged_in = false;
+let comfy_user;
 
 export function isLoginOn() {
 	return api.getServerFeature?.("extension.manager.requires_login") === true;
 }
 
 export function canLogOut() {
-	return isLoginOn() && login.status.session_required;
+	return isLoginOn() && !isLoginByComfyAccount() && login.status.session_required;
+}
+
+function isLoginByComfyAccount() {
+	return api.getServerFeature?.("extension.manager.login_is_by_comfy_account") === true;
+}
+
+export function followComfyUser(user) {
+	if(comfy_user && comfy_user != user?.id && isLoginByComfyAccount()) {
+		logOut();
+	}
+	comfy_user = user?.id;
 }
 
 export async function ensureLogin(action_label) {
@@ -235,7 +253,7 @@ export async function logOut() {
 
 async function isRefusedByLogin(res) {
 	return isLoginOn() && [401, 403].includes(res.status)
-		&& ["login_required", "login_requires_https", "login_session_invalid"].includes((await res.clone().json().catch(() => null))?.error);
+		&& ["login_required", "login_requires_https", "login_session_invalid", "login_cannot_be_disabled", "allowed_accounts_unreadable", "no_allowed_account"].includes((await res.clone().json().catch(() => null))?.error);
 }
 
 export async function managerFetch(route, options, action_label) {
