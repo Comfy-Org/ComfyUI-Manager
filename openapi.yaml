@@ -1229,14 +1229,22 @@ paths:
     get:
       summary: Get the state of the Manager login
       description: |
-        The routes below /manager/auth exist only while `login_session` of config.ini turns the login on.
+        The routes below /manager/auth exist only while `login_session` of config.ini turns the login on,
+        or allowed_comfy_accounts.list exists beside config.ini. Both are read when ComfyUI starts.
         Every other route of the Manager is then answered with 401 `{"error": "login_required"}` without a session,
         with 403 `{"error": "login_requires_https"}` when ComfyUI does not serve HTTPS, and with
         403 `{"error": "login_requires_newer_comfyui"}` when ComfyUI is older than v0.3.76. With
         `login_session = non-loopback` none of them holds for a request that comes from the machine of the server.
         When the value of `login_session` is not known, every request is answered with
         403 `{"error": "login_session_invalid"}`.
-        The server announces the login with the feature flag `extension.manager.requires_login`.
+        While allowed_comfy_accounts.list exists, the password is not used: the file names the Comfy accounts that may
+        log in. Every request is then answered with 403 `{"error": "login_cannot_be_disabled"}` when `login_session` is
+        disable or not set, and with 403 `{"error": "allowed_accounts_unreadable"}` when the file cannot be read.
+        A request that needs a session is answered with 403 `{"error": "no_allowed_account"}` when the file names no
+        account, and with 403 `{"error": "login_requires_packages"}` when a Python package that this login needs is
+        missing or too old.
+        The server announces the login with the feature flag `extension.manager.requires_login`, and with
+        `extension.manager.login_is_by_comfy_account` as well while the file exists.
       responses:
         '200':
           description: Successful operation
@@ -1247,13 +1255,24 @@ paths:
                 properties:
                   login_session:
                     type: string
-                    enum: [always, non-loopback, invalid]
-                    description: When a session is required
+                    enum: [disable, always, non-loopback, invalid]
+                    description: When a session is required. With `disable` the Manager is off, because allowed_comfy_accounts.list exists
                   protected:
                     type: boolean
                     description: Whether ComfyUI keeps the files of the login from the browsers. An older one does not
                   https:
                     type: boolean
+                  allowed_accounts:
+                    type: string
+                    enum: [some, none, unreadable]
+                    description: Whether allowed_comfy_accounts.list names an account, only while that file exists
+                  missing_packages:
+                    type: array
+                    items:
+                      type: string
+                    description: |
+                      The Python packages that the login with a Comfy account needs and that are missing or too old, only when
+                      there are some
                   password_set:
                     type: boolean
                   reset_token_set:
@@ -1275,7 +1294,10 @@ paths:
                     type: object
                     description: |
                       The paths of the server and the lines to paste on it, only for a browser on its machine.
-                      `wrong_value` is there when `login_session` is invalid.
+                      `wrong_value` is what `login_session` reads, when it is set and keeps the Manager off.
+                      `accounts_path` and `accounts_writable` are there while allowed_comfy_accounts.list exists, and
+                      `lock_accounts`, the line that locks it, not on Windows. `install_packages`, the line that
+                      installs them, is there with `missing_packages`.
                 required: [login_session, protected, https, password_set, reset_token_set, session_required, logged_in, on_this_machine, boot_id]
   /manager/auth/challenge:
     post:
@@ -1297,7 +1319,7 @@ paths:
         '400':
           description: Content-Type is not application/json, or the body is not that of this request
         '409':
-          description: No password is set
+          description: No password is set, or `password_login_off` while allowed_comfy_accounts.list exists
         '429':
           description: Too many wrong tries, `retry_after` has the seconds to wait
   /manager/auth/login:
@@ -1324,13 +1346,71 @@ paths:
         '401':
           description: Wrong password, with `retry_after` when the next try has to wait
         '409':
-          description: The challenge was used already or is too old
+          description: The challenge was used already or is too old, or `password_login_off` while allowed_comfy_accounts.list exists
         '429':
           description: Too many wrong tries, `retry_after` has the seconds to wait
+  /manager/auth/comfy/nonce:
+    post:
+      summary: Start a login with a Comfy account
+      description: |
+        Exists only while allowed_comfy_accounts.list exists and no package is missing. The page gives the nonce to
+        `app.extensionManager.user.requestInstanceToken` of the ComfyUI frontend, which gets a token of Comfy Cloud for it.
+        The nonce counts once, within 60 seconds.
+      responses:
+        '200':
+          description: The nonce
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nonce:
+                    type: string
+                required: [nonce]
+        '400':
+          description: Content-Type is not application/json
+        '403':
+          description: |
+            `network_mode_offline`: with `network_mode = offline` the Manager does not get the public keys of Comfy Cloud.
+            `no_allowed_account`: allowed_comfy_accounts.list names no account.
+            Or a reason for which the whole Manager is off (see /manager/auth/status).
+  /manager/auth/comfy/login:
+    post:
+      summary: Log in with a token of Comfy Cloud
+      description: |
+        Checks the token: ES256 with a key of https://cloud.comfy.org/.well-known/jwks.json, issuer, audience
+        `comfy-instance`, nonce and `email`. An account of allowed_comfy_accounts.list is answered with the session
+        cookie `cm_session`. A session ends when ComfyUI restarts. `email_verified` does not count.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+              required: [token]
+      responses:
+        '200':
+          description: Logged in
+        '400':
+          description: Content-Type is not application/json, or the body is not that of this request
+        '403':
+          description: |
+            `error` is one of these, or a reason for which the whole Manager is off (see /manager/auth/status).
+            - `account_not_allowed`, with the e-mail address of the token as `account`
+            - `token_invalid`: the terminal says why
+        '409':
+          description: "`no_nonce`: the nonce was not given by this server, was used already or is too old"
+        '502':
+          description: "`comfy_cloud_unreachable`: the server could not get the public keys of Comfy Cloud"
   /manager/auth/logout:
     post:
       summary: Log out
-      description: Ends every session of the Manager when the request has one.
+      description: |
+        Ends every session of the Manager when the request has one. While allowed_comfy_accounts.list exists, it ends the
+        sessions of the account of the request, and those of other accounts go on.
       requestBody:
         required: true
         content:
@@ -1360,7 +1440,7 @@ paths:
         '400':
           description: Content-Type is not application/json, or the body is not a JSON object
         '409':
-          description: config.ini has no reset token that can be used
+          description: config.ini has no reset token that can be used, or `password_login_off` while allowed_comfy_accounts.list exists
         '429':
           description: Too many wrong tries, `retry_after` has the seconds to wait
   /manager/auth/setup/finish:
@@ -1391,7 +1471,7 @@ paths:
         '401':
           description: Wrong reset token, with `retry_after` when the next try has to wait
         '409':
-          description: config.ini has no reset token that can be used, or the setup was used already or is too old
+          description: config.ini has no reset token that can be used, the setup was used already or is too old, or `password_login_off` while allowed_comfy_accounts.list exists
         '429':
           description: Too many wrong tries, `retry_after` has the seconds to wait
         '500':

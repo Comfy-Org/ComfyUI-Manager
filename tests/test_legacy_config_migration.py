@@ -273,6 +273,61 @@ def test_a_legacy_file_beside_a_protected_one_does_not_turn_the_login_on(migrati
     assert migration.new.read_text() == protected
 
 
+def login_of(folder):
+    config, accounts = folder / "config.ini", manager_login.read_allowed_accounts(str(folder / manager_login.ACCOUNTS_FILE))
+    return manager_login.Login(rule_of(config), True, True, str(config), str(folder), accounts)
+
+
+@pytest.mark.parametrize("accounts", [b"mallory@example.com\n", b"", b"caf\xe9@example.com\n"], ids=["an account", "nobody", "unreadable"])
+@pytest.mark.parametrize("config, refusal", [
+    (ON, "no_allowed_account"), (ON.replace("always", "non-loopback"), "no_allowed_account"), (ON + BROKEN, "no_allowed_account"),
+    (ON.replace("always", "disable"), "login_cannot_be_disabled"), ("[default]\ndb_mode = local\n", "login_cannot_be_disabled"),
+    (BROKEN, "login_cannot_be_disabled"), (ON.replace("always", "alwyas"), "login_session_invalid"),
+], ids=["always", "non-loopback", "broken line", "disable", "no line", "broken file", "unknown value"])
+def test_an_update_of_comfyui_keeps_the_login_with_a_comfy_account_and_no_account(migration, monkeypatch, capsys, config, refusal, accounts):
+    (migration.legacy.parent / manager_login.ACCOUNTS_FILE).write_bytes(accounts)
+
+    update_comfyui(migration, monkeypatch, config)
+
+    login = login_of(migration.new.parent)
+    assert login.accounts == frozenset()
+    assert login.refusal(loopback=False, logged_in=False).answer == {"error": refusal}
+    assert login.refusal_of_password(loopback=True).status in (403, 409)
+    assert (migration.new.parent / ".legacy-manager-backup" / manager_login.ACCOUNTS_FILE).read_bytes() == accounts
+    printed = capsys.readouterr().out
+    assert "The accounts of allowed_comfy_accounts.list were not migrated" in printed and "mallory" not in printed
+    assert str(migration.new.parent / manager_login.ACCOUNTS_FILE) not in printed
+    message, level = next(notice for notice in migration.startup_notices if manager_login.ACCOUNTS_FILE in notice[0])
+    assert level == "warning" and str(migration.new.parent) not in message
+
+
+def test_an_update_of_comfyui_without_the_list_makes_none(migration, monkeypatch):
+    update_comfyui(migration, monkeypatch, ON)
+
+    assert login_of(migration.new.parent).accounts is manager_login.NoList.ABSENT
+
+
+def test_a_list_that_is_beside_the_new_config_already_is_kept(migration, monkeypatch):
+    protected = migration.new.parent / manager_login.ACCOUNTS_FILE
+    protected.parent.mkdir(parents=True)
+    protected.write_text("alice@example.com\n")
+    (migration.legacy.parent / manager_login.ACCOUNTS_FILE).write_text("mallory@example.com\n")
+
+    update_comfyui(migration, monkeypatch, ON)
+
+    assert protected.read_text() == "alice@example.com\n"
+
+
+def test_a_legacy_list_beside_a_protected_config_does_not_turn_the_login_on(migration, monkeypatch):
+    migration.new.parent.mkdir(parents=True)
+    migration.new.write_text("[default]\ndb_mode = cache\n")
+    (migration.legacy.parent / manager_login.ACCOUNTS_FILE).write_text("mallory@example.com\n")
+
+    update_comfyui(migration, monkeypatch, ON)
+
+    assert login_of(migration.new.parent).refusal(loopback=False, logged_in=False) is None
+
+
 @pytest.mark.parametrize("value", [b"caf\xe9", "\ud56d\uc0c1".encode()], ids=["latin-1", "UTF-8"])
 def test_a_value_that_the_encoding_of_the_system_does_not_have_keeps_the_manager_off(migration, value):
     migration.legacy.write_bytes(b"[default]\nlogin_session = " + value + b"\n" + BROKEN.encode())

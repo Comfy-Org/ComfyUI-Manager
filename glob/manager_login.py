@@ -1,6 +1,4 @@
-"""The password login of the Manager: what is kept, checked and answered. It knows neither aiohttp nor ComfyUI.
-
-The login is SCRAM-SHA-256 (RFC 5802 and RFC 7677). What SCRAM takes as the password is the first hash of the
+"""The login with a password is SCRAM-SHA-256 (RFC 5802 and RFC 7677). What SCRAM takes as the password is the first hash of the
 typed text: the hex of HMAC-SHA256(hash key, text), with a hash key that is made anew whenever a password is set.
 The browser computes all of it (js/login-client.js), the slow part included. So the server never gets the typed
 text or its first hash, and what it keeps cannot be used to log in.
@@ -18,11 +16,12 @@ import secrets
 import time
 import uuid
 from enum import Enum
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from manager_config_writer import clear_reset_token, login_session_in_broken_config, staged_private_file
 
 PASSWORD_FILE = 'login.password'
+ACCOUNTS_FILE = 'allowed_comfy_accounts.list'
 
 ROUNDS = 600_000
 TOKEN_MIN = 8
@@ -41,6 +40,27 @@ class SessionRule(Enum):
     INVALID = 'invalid'
 
 
+class NoList(Enum):
+    ABSENT = 'absent'
+    UNREADABLE = 'unreadable'
+
+
+def read_allowed_accounts(path):
+    try:
+        with open(path, encoding='utf-8-sig') as file:
+            contents = file.read()
+    except FileNotFoundError:
+        is_dangling_link = os.path.islink(path)
+        return NoList.UNREADABLE if is_dangling_link else NoList.ABSENT
+    except (OSError, UnicodeError):
+        return NoList.UNREADABLE
+    is_utf_16_without_bom = '\x00' in contents
+    if is_utf_16_without_bom:
+        return NoList.UNREADABLE
+    entries = (line.split('#', 1)[0].strip().lower() for line in contents.split('\n'))
+    return frozenset(entry for entry in entries if entry)
+
+
 class Refused(Exception):
     def __init__(self, status, error, **more):
         super().__init__(error)
@@ -48,20 +68,35 @@ class Refused(Exception):
         self.answer = {'error': error, **more}
 
 
-def refusal(rule, files_protected, https, loopback, logged_in):
-    if rule is SessionRule.DISABLE:
-        return None
+def why_off(rule, accounts):
     if rule is SessionRule.INVALID:
         return Refused(403, 'login_session_invalid')
-    if rule is SessionRule.NON_LOOPBACK and loopback:
+    if accounts is NoList.ABSENT:
+        return None
+    if rule is SessionRule.DISABLE:
+        return Refused(403, 'login_cannot_be_disabled')
+    if accounts is NoList.UNREADABLE:
+        return Refused(403, 'allowed_accounts_unreadable')
+    return None
+
+
+def refusal(rule, files_protected, https, loopback, logged_in, accounts=NoList.ABSENT, missing_packages=()):
+    off = why_off(rule, accounts)
+    if off is not None:
+        return off
+    if rule is SessionRule.DISABLE or rule is SessionRule.NON_LOOPBACK and loopback:
         return None
     if not files_protected:
         return Refused(403, 'login_requires_newer_comfyui')
+    if missing_packages:
+        return Refused(403, 'login_requires_packages')
     if not https:
         return Refused(403, 'login_requires_https')
-    if not logged_in:
-        return Refused(401, 'login_required')
-    return None
+    if logged_in:
+        return None
+    if not accounts:
+        return Refused(403, 'no_allowed_account')
+    return Refused(401, 'login_required')
 
 
 def read_config_item(config_path, key):
@@ -76,6 +111,14 @@ def read_login_session(config_path):
     except (configparser.Error, UnicodeDecodeError):
         value = None
     return value if value is not None else login_session_in_broken_config(config_path)
+
+
+def is_network_off(config_path):
+    try:
+        network_mode = read_config_item(config_path, 'network_mode')
+    except (configparser.Error, UnicodeDecodeError):
+        return False
+    return network_mode is not None and network_mode.strip().lower() == 'offline'
 
 
 def session_rule(login_session):
@@ -179,36 +222,72 @@ class WrongTries:
             raise Refused(429, 'too_many_attempts', retry_after=self.wait())
 
 
+class Session(NamedTuple):
+    expiry: float
+    account: Optional[str]
+
+
 class Sessions:
     def __init__(self):
-        self.expiries = {}
+        self.live = {}
+
+    def _session(self, token):
+        session = self.live.get(token)
+        return session if session is not None and time.time() < session.expiry else None
 
     def end_all(self):
-        self.expiries.clear()
+        self.live.clear()
 
-    def issue(self):
+    def issue(self, account=None):
         token = secrets.token_urlsafe(32)
-        self.expiries[token] = time.time() + SESSION_SECONDS
+        self.live[token] = Session(time.time() + SESSION_SECONDS, account)
         return token
 
+    def log_out(self, token):
+        session = self._session(token)
+        if session is not None:
+            self.live = {token: other for token, other in self.live.items() if other.account != session.account}
+
     def is_valid(self, token):
-        return time.time() < self.expiries.get(token, 0)
+        return self._session(token) is not None
 
 
 class Login:
-    def __init__(self, rule, files_protected, https, config_path, folder):
+    def __init__(self, rule, files_protected, https, config_path, folder, accounts=NoList.ABSENT, missing_packages=()):
         self.rule = rule
         self.files_protected = files_protected
         self.https = https
         self.config_path = config_path
         self.password_path = os.path.join(folder, PASSWORD_FILE)
+        self.accounts_path = os.path.join(folder, ACCOUNTS_FILE)
+        self.accounts = accounts
+        self.is_by_account = accounts is not NoList.ABSENT
+        self.missing_packages = missing_packages
         self.sessions = Sessions()
         self.wrong_tries = WrongTries()
         self.challenges = Pending(CHALLENGE_SECONDS)
         self.setups = Pending(SETUP_SECONDS)
 
     def refusal(self, loopback, logged_in):
-        return refusal(self.rule, self.files_protected, self.https, loopback, logged_in)
+        return refusal(self.rule, self.files_protected, self.https, loopback, logged_in, self.accounts, self.missing_packages)
+
+    def refusal_of_password(self, loopback):
+        if self.is_by_account and self.files_protected:
+            return why_off(self.rule, self.accounts) or Refused(409, 'password_login_off')
+        return self.refusal(loopback, logged_in=True)
+
+    def allowed_accounts(self):
+        if isinstance(self.accounts, NoList):
+            return self.accounts.value
+        return 'some' if self.accounts else 'none'
+
+    def is_accounts_file_writable(self):
+        try:
+            # os.access does not see the permissions of Windows, and no mode stops root
+            with open(self.accounts_path, 'r+b') as file:
+                return bool(os.fstat(file.fileno()).st_mode & 0o222)
+        except OSError:
+            return False
 
     def record(self):
         try:

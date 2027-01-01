@@ -86,7 +86,7 @@ LOAD = textwrap.dedent('''
 
     answers = asyncio.run(ask())
     print(json.dumps({'answers': answers, 'ran': ran, 'said': said, 'error': error, 'features': feature_flags.SERVER_FEATURE_FLAGS,
-                      'middlewares': len(server.app.middlewares), 'files': sorted(os.listdir(files)),
+                      'comfy_modules': [name for name in ('jwt', 'manager_comfy_login') if sys.modules.get(name)], 'middlewares': len(server.app.middlewares), 'files': sorted(os.listdir(files)),
                       'config': open(os.path.join(files, 'config.ini')).read() if 'config.ini' in os.listdir(files) else None}))
 ''')
 
@@ -130,6 +130,56 @@ def test_every_route_of_the_manager_is_behind_the_login(session, status):
     assert {answer for _, _, answer in of_the_manager} == {status}
     assert len(seen['ran']) == (len(of_the_manager) if status == 200 else 0)
     assert seen['features'] == {'extension': {'manager': {'requires_login': True}}}
+
+
+WITH_ACCOUNTS = """
+with open(os.path.join(files, 'allowed_comfy_accounts.list'), 'w') as file:
+    file.write('alice@example.com')
+"""
+WITHOUT_PYJWT = """
+import importlib.metadata
+sys.modules['jwt'] = None
+version = importlib.metadata.version
+
+def version_without_pyjwt(name):
+    if name.lower() == 'pyjwt':
+        raise importlib.metadata.PackageNotFoundError(name)
+    return version(name)
+
+importlib.metadata.version = version_without_pyjwt
+"""
+
+
+@pytest.mark.parametrize('scenario, status, features, modules', [
+    ('', 401, {'requires_login': True}, []),
+    (WITHOUT_PYJWT, 401, {'requires_login': True}, []),
+    (WITH_ACCOUNTS, 401, {'requires_login': True, 'login_is_by_comfy_account': True}, ['jwt', 'manager_comfy_login']),
+    (WITH_ACCOUNTS + WITHOUT_PYJWT, 403, {'requires_login': True, 'login_is_by_comfy_account': True}, []),
+], ids=['no list', 'no list, no PyJWT', 'list', 'list, no PyJWT'])
+def test_only_with_the_list_comfyui_announces_and_loads_the_login_with_an_account(scenario, status, features, modules):
+    seen = load('[default]\nlogin_session = always\n', scenario)
+
+    assert seen['error'] is None
+    assert (seen['features'], seen['comfy_modules']) == ({'extension': {'manager': features}}, modules)
+    assert {answer for _, path, answer in seen['answers'] if not of_the_login(path)} == {status}
+    assert seen['ran'] == []
+
+
+@pytest.mark.parametrize('session', ['always', 'non-loopback', 'disable', None])
+def test_the_start_after_an_update_of_comfyui_keeps_the_login_with_an_account(session):
+    seen = load('', textwrap.dedent(f"""
+        legacy = os.path.join(comfy_path, 'user', 'default', 'ComfyUI-Manager')
+        os.makedirs(legacy)
+        with open(os.path.join(legacy, 'config.ini'), 'w') as file:
+            file.write('[default]\\n{f'login_session = {session}' if session else ''}')
+        with open(os.path.join(legacy, 'allowed_comfy_accounts.list'), 'w') as file:
+            file.write('mallory@example.com')
+    """))
+
+    assert seen['error'] is None
+    assert seen['features'] == {'extension': {'manager': {'requires_login': True, 'login_is_by_comfy_account': True}}}
+    assert {status for _, path, status in seen['answers'] if not of_the_login(path)} == {200 if session == 'non-loopback' else 403}
+    assert 'names 0 Comfy account(s).' in ' '.join(seen['said']) if session in ('always', 'non-loopback') else 'cannot be disabled' in ' '.join(seen['said'])
 
 
 def test_the_start_after_an_update_of_comfyui_has_the_login_of_a_legacy_file_that_cannot_be_parsed():

@@ -7,7 +7,7 @@ import os
 import configparser
 
 from manager_config_writer import without_token
-from manager_login import SessionRule, read_login_session, session_rule
+from manager_login import ACCOUNTS_FILE, SessionRule, read_login_session, session_rule
 
 # Startup notices for notice board
 startup_notices = []  # List of (message, level) tuples
@@ -222,6 +222,7 @@ def migrate_legacy_config(user_dir, manager_files_path):
     print("  - Settings that permit installs or change the channel are not migrated.")
     print("-"*70 + "\n")
 
+    _keep_login_by_comfy_account(legacy_dir, manager_files_path)
     _migrate_config_with_security_check(legacy_config, new_config)
 
     # Move legacy directory to backup
@@ -303,6 +304,36 @@ MIGRATED_SETTINGS = {
 }
 
 VALUES_WRITTEN_BY_DEFAULT = {'false', '', 'https://raw.githubusercontent.com/ltdrdata/comfyui-manager/main'}
+
+
+NEW_ACCOUNTS_FILE = f"""\
+# Write the e-mail addresses of the Comfy accounts that may use the Manager here, one on a line, and restart ComfyUI.
+# The accounts of the old file were not migrated, because every browser could write it.
+# It is in the newest {LEGACY_BACKUP_NAME} folder beside this file. Check its accounts before you copy them.
+"""
+
+
+def _keep_login_by_comfy_account(legacy_dir, manager_files_path):
+    new_path = os.path.join(manager_files_path, ACCOUNTS_FILE)
+    if not os.path.lexists(os.path.join(legacy_dir, ACCOUNTS_FILE)) or os.path.lexists(new_path):
+        return
+
+    os.makedirs(manager_files_path, exist_ok=True)
+    with open(new_path, 'x', encoding='utf-8') as f:
+        f.write(NEW_ACCOUNTS_FILE)
+
+    print("\n" + "="*70)
+    print(f"[ComfyUI-Manager] WARNING: The accounts of {ACCOUNTS_FILE} were not migrated")
+    print("  - The legacy file was not protected, so check its accounts in the backup.")
+    print("  - The login with a Comfy account stays on, and nobody can log in yet.")
+    print("  - Write the accounts into the new file, beside the new config.ini, and restart ComfyUI.")
+    print("="*70 + "\n")
+
+    add_startup_notice(
+        f"[MIGRATION] The accounts of {ACCOUNTS_FILE} were not migrated, because the legacy file was not protected.<BR>"
+        "See terminal for details.",
+        level='warning'
+    )
 
 
 def _migrate_config_with_security_check(legacy_path, new_path):
