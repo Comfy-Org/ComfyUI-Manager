@@ -1,6 +1,60 @@
 {
     "custom_nodes": [
         {
+            "author": "66code-cc",
+            "title": "ComfyUI OpenAI Image Relay",
+            "id": "comfyui-openai-image-relay",
+            "reference": "https://github.com/66code-cc/ComfyUI-OpenAI-Image-Relay",
+            "files": [
+                "https://github.com/66code-cc/ComfyUI-OpenAI-Image-Relay"
+            ],
+            "install_type": "git-clone",
+            "description": "Universal ComfyUI custom nodes for OpenAI-compatible /v1/images/generations & /v1/images/edits gateways (GPT Image 2.6, Nano Banana 3, Seedream 5.5) with mask inpainting, batch tensors, and env-var API key safety."
+        },
+        {
+            "author": "BeatAPI",
+            "title": "BeatAPI Image & Video (Muse 2, Seedance, Kling, Nano Banana)",
+            "id": "comfyui-beatapi",
+            "reference": "https://github.com/BeatAPI/comfyui-beatapi",
+            "files": [
+                "https://github.com/BeatAPI/comfyui-beatapi"
+            ],
+            "install_type": "git-clone",
+            "description": "Generate images and videos from text or input images, upload images, and resume tasks by ID. Uses a paid BeatAPI key from the environment and a live model list with an offline fallback. No extra pip dependencies."
+        },
+        {
+            "author": "victorjones2027",
+            "title": "ComfyUI-Renderzy (MiniMax H3, HappyWan & Wan 3.0 Cloud Video)",
+            "id": "comfyui-renderzy",
+            "reference": "https://github.com/victorjones2027/ComfyUI-Renderzy",
+            "files": [
+                "https://github.com/victorjones2027/ComfyUI-Renderzy"
+            ],
+            "install_type": "git-clone",
+            "description": "Cloud AI video and image nodes for MiniMax H3, HappyWan (48kHz native audio), Wan 3.0 (US/EU), Qwen Image, and Seedream 5.5 via pay-per-clip API (T2V & First-Frame I2V for 8-16GB VRAM setups)."
+        },
+        {
+            "author": "mintdotgg",
+            "title": "Mint Free 3D Models",
+            "id": "comfyui-mint-3d-models",
+            "reference": "https://github.com/mintdotgg/ComfyUI-Mint-3D-Models",
+            "files": [
+                "https://github.com/mintdotgg/ComfyUI-Mint-3D-Models"
+            ],
+            "install_type": "git-clone",
+            "description": "One node that finds a free CC0 3D model by name and downloads it as GLB for the Preview 3D and Load 3D nodes, with a preview image. The library has more than 9,000 models: most were made with AI by Mint, others by Poly Haven, Kenney, Quaternius and the Smithsonian. No account, key or extra Python packages."
+        },
+        {
+            "author": "1ouxilisi",
+            "title": "ComfyUI-Storyboard",
+            "reference": "https://github.com/1ouxilisi/comfyui-storyboard",
+            "files": [
+                "https://github.com/1ouxilisi/comfyui-storyboard"
+            ],
+            "install_type": "git-clone",
+            "description": "Split a script or novel chapter into a shot list (shot size, camera move, duration, Chinese prompt) and export it as CSV. Two nodes, pure Python standard library, no dependencies."
+        },
+        {
             "author": "CChusky",
             "title": "ComfyUI-WildcardBridge (Pool Source)",
             "reference": "https://github.com/CChusky/ComfyUI-WildcardBridge",

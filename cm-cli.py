@@ -44,6 +44,8 @@ import git_utils
 
 print = core.print
 
+cnr_utils.never_downloaded_line_is_due = True
+
 comfyui_manager_path = os.path.abspath(os.path.dirname(__file__))
 
 cm_global.pip_blacklist = {'torch', 'torchaudio', 'torchsde', 'torchvision'}
@@ -301,6 +303,11 @@ def uninstall_node(node_spec_str: str, is_all: bool = False, cnt_msg: str = ''):
     res = unified_manager.unified_uninstall(node_name, is_unknown)
     if len(spec) == 1 and res.action == 'skip' and not is_unknown:
         res = unified_manager.unified_uninstall(node_name, True)
+
+    registered_id = unified_manager.cnr_map.canonical_key(node_name)
+    if res.action == 'skip' and not is_unknown and registered_id != node_name:
+        node_name = registered_id
+        res = unified_manager.unified_uninstall(node_name, False)
 
     if res.action == 'skip':
         print(f"{cnt_msg} [  SKIPPED  ]: {node_name:50} => Not installed")

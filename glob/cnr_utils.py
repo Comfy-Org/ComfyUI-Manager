@@ -17,6 +17,8 @@ base_url = "https://api.comfy.org"
 lock = asyncio.Lock()
 
 is_cache_loading = False
+# only cm-cli sets this: the line names a cm-cli command
+never_downloaded_line_is_due = False
 
 async def get_cnr_data(cache_mode=True, dont_wait=True):
     try:
@@ -27,6 +29,7 @@ async def get_cnr_data(cache_mode=True, dont_wait=True):
 
 async def _get_cnr_data(cache_mode=True, dont_wait=True):
     global is_cache_loading
+    global never_downloaded_line_is_due
 
     uri = f'{base_url}/nodes'
 
@@ -97,6 +100,9 @@ async def _get_cnr_data(cache_mode=True, dont_wait=True):
 
         if dont_wait:
             if cache_state == 'not-cached':
+                if never_downloaded_line_is_due:
+                    never_downloaded_line_is_due = False
+                    print("[ComfyUI-Manager] The ComfyRegistry cache has not been downloaded yet, so nodepacks that are only in the registry cannot be looked up. A cm-cli command with `--mode remote` downloads it.")
                 return {}
             else:
                 print("[ComfyUI-Manager] The ComfyRegistry cache update is still in progress, so an outdated cache is being used.")
