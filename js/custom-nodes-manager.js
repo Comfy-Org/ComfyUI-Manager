@@ -1050,8 +1050,9 @@ export class CustomNodesManager {
 			sortAsc: false,
 			width: 100,
 			classMap: "cn-pack-installed-at",
-			formatter: (installed_at) => {
-				if (!installed_at || installed_at < 0) {
+			formatter: (installed_at, rowItem) => {
+				// the grid hands a formatter its own mark in place of a value that is missing
+				if (!rowItem.installed_at || rowItem.installed_at < 0) {
 					return 'N/A';
 				}
 				const ago = getTimeAgo(installed_at);

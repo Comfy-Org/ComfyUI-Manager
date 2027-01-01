@@ -14,7 +14,7 @@ import shutil
 import configparser
 import platform
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime
 
 import git
 from git.remote import RemoteProgress
@@ -1259,6 +1259,8 @@ class UnifiedManager:
             if os.path.lexists(to_path):
                 return result.fail(f'Destination already exists: {to_path}')
 
+            # shutil.move copies the folder when .disabled is missing
+            os.makedirs(os.path.dirname(to_path), exist_ok=True)
             shutil.move(repo_and_path[1], to_path)
             result.append((repo_and_path[1], to_path))
 
@@ -1280,6 +1282,7 @@ class UnifiedManager:
         if os.path.lexists(to_path):
             return result.fail(f'Destination already exists: {to_path}')
 
+        os.makedirs(os.path.dirname(to_path), exist_ok=True)
         shutil.move(ver_and_path[1], to_path)
         result.append((ver_and_path[1], to_path))
 
@@ -2041,37 +2044,6 @@ def flag_invalid_installation(row, node_id):
     if invalid and unified_manager.has_no_valid_installation(node_id):
         row['invalid-installation'] = True
         row['state'] = 'enabled' if any(x.enabled for x in invalid) else 'disabled'
-
-
-def installed_at_of(fullpath):
-    """Best available installed folder birth time, as local ISO with offset.
-
-    This is filesystem creation time, not an install history for moved or
-    copied packs. Metadata change time is not a substitute: updating or
-    enabling/disabling a pack can change it. Return None if birth time is
-    unavailable rather than displaying a misleading install date.
-    """
-    try:
-        info = os.stat(fullpath)
-        birth = getattr(info, 'st_birthtime', None)
-        if birth is None:
-            if platform.system() == 'Windows' and sys.version_info < (3, 12):
-                # On legacy Windows Python only, st_ctime is creation time.
-                birth = info.st_ctime
-            elif platform.system() == 'Linux':
-                # Linux os.stat does not expose birth time on older Python.
-                # GNU stat reports zero when the filesystem cannot provide it.
-                birth = int(subprocess.check_output(
-                    ['stat', '-Lc', '%W', '--', os.fspath(fullpath)],
-                    stderr=subprocess.DEVNULL, text=True, timeout=1,
-                ).strip())
-        if birth is None or birth <= 0:
-            return None
-        stamp = datetime.fromtimestamp(birth, tz=timezone.utc).astimezone()
-    except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
-        return None
-
-    return stamp.isoformat(timespec='seconds')
 
 
 def installed_pack_entry(fullpath, enabled):
@@ -3801,12 +3773,10 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache', *,
             res[cnr_id] = item
 
     if installed_rows:
-        # Probe each folder once in a worker. Linux birth-time fallback runs
-        # stat subprocesses, which must not block other server requests.
         paths = tuple(dict.fromkeys(folder for _, folders in installed_rows for folder in folders))
-        stamp_cache = await asyncio.to_thread(lambda: {folder: installed_at_of(folder) for folder in paths})
+        created = await asyncio.to_thread(manager_util.creation_times, paths)
         for row, folders in installed_rows:
-            stamps = [stamp_cache[folder] for folder in folders if stamp_cache[folder] is not None]
+            stamps = [created[folder] for folder in folders if folder in created]
             if stamps:
                 row['installed_at'] = min(stamps, key=datetime.fromisoformat)
 

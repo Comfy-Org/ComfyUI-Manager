@@ -196,10 +196,10 @@ async def scenario():
     scheduled = False
     reload_task = None
     cleared_during_remote = None
-    probes = 0
+    reads = 0
     original_data = cnr_utils.get_cnr_data
     original_flag = core.flag_invalid_installation
-    original_probe = core.installed_at_of
+    original_read = core.manager_util.creation_times
 
     async def data(*args, **kwargs):
         nonlocal cleared_during_remote
@@ -223,14 +223,14 @@ async def scenario():
             loop.call_soon(kick)
         return original_flag(row, node_id)
 
-    def probe(path):
-        nonlocal probes
-        probes += 1
-        # When offloaded, hold the real probe until the concurrent reload
+    def read(paths):
+        nonlocal reads
+        reads += 1
+        # When offloaded, hold the real read until the concurrent reload
         # reaches its actual registry await. Inline predecessor never yields.
         if threading.get_ident() != caller:
             assert thread_reached.wait(2), 'remote reload did not reach registry await'
-        return original_probe(path)
+        return original_read(paths)
 
     ask = server_function('check_update', core=core, update_check_done=update_check_done,
         update_check_lock=update_check_lock, update_check_paths=update_check_paths,
@@ -240,7 +240,7 @@ async def scenario():
         PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=sent)))
     with mock.patch.object(cnr_utils, 'get_cnr_data', side_effect=data), \
          mock.patch.object(core, 'flag_invalid_installation', side_effect=flag), \
-         mock.patch.object(core, 'installed_at_of', side_effect=probe):
+         mock.patch.object(core.manager_util, 'creation_times', side_effect=read):
         try:
             answer = await ask(request(body={'mode':'cache','ui_id':'race-page'}))
             error = None
@@ -255,7 +255,7 @@ async def scenario():
     if started:
         started.pop()()
     emit({'answer':answer, 'error':error, 'reload_cleared_maps':cleared_during_remote,
-        'remote_reached_before_handler_return':before_return, 'birth_probes':probes,
+        'remote_reached_before_handler_return':before_return, 'date_reads':reads,
         'queued':queued, 'fetched':sorted(fetched), 'final_event':events[-1][1] if events else None})
 asyncio.run(scenario())
 ''')
@@ -263,7 +263,7 @@ asyncio.run(scenario())
     assert data['answer'] == {}
     assert data['reload_cleared_maps']
     assert not data['remote_reached_before_handler_return']
-    assert data['birth_probes'] == 0
+    assert data['date_reads'] == 0
     assert data['queued'] == ['ComfyUI-Bar', 'comfyui-foo']
     assert data['fetched'] == ['ComfyUI-Foo', 'bar-clone']
     assert data['final_event'] == done(['ComfyUI-Bar', 'comfyui-foo'], 'race-page')
@@ -274,13 +274,14 @@ def test_the_node_list_still_collects_installed_dates():
 from unittest import mock
 pack('ComfyUI-Foo', git_url=FOO_URL)
 pack('bar-clone', git_url=BAR_URL)
-with mock.patch.object(core, 'installed_at_of', return_value='2025-05-03T10:00:00+02:00') as probe:
+dates = mock.Mock(side_effect=lambda paths: dict.fromkeys(paths, '2025-05-03T10:00:00+02:00'))
+with mock.patch.object(core.manager_util, 'creation_times', dates):
     rows = node_list({'mode': 'cache'})
     emit({'stamps': {key: row.get('installed_at') for key, row in rows.items() if row['state'] == 'enabled'},
-          'calls': probe.call_count})
+          'calls': dates.call_count})
 ''')
     assert data == {'stamps': {'comfyui-foo': '2025-05-03T10:00:00+02:00',
-                               'ComfyUI-Bar': '2025-05-03T10:00:00+02:00'}, 'calls': 2}
+                               'ComfyUI-Bar': '2025-05-03T10:00:00+02:00'}, 'calls': 1}
 
 
 @pytest.mark.parametrize('shown', [
