@@ -29,6 +29,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A `cm-cli` command that reads the list of the registry while it was never
+  downloaded says so once: ``The ComfyRegistry cache has not been
+  downloaded yet, so nodepacks that are only in the registry cannot be
+  looked up. Run `cm-cli update-cache` to download it.`` On a new install of
+  the pip package, `cm-cli install` of a nodepack that is only in the
+  registry ended in `not found` and nothing named the cause (#3830).
+- `cm-cli update-cache` ends with `Cache update incomplete. Failed: CNR
+  registry` and exit code 1 when the list of the registry could not be
+  downloaded and the cache has none from the last day. It printed
+  `Cache update complete.` and ended with exit code 0, and `cm-cli install`
+  of a nodepack that is only in the registry still ended in `not found`.
 - Restoring a snapshot fetches the commit of a git nodepack when the
   installed clone does not have it, as a clone made with `git_clone_depth`
   and a clone older than the snapshot do not. Such a nodepack was reported

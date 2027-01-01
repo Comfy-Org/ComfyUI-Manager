@@ -14,11 +14,14 @@ import toml
 import logging
 
 base_url = "https://api.comfy.org"
+nodes_uri = f'{base_url}/nodes'
 
 
 lock = asyncio.Lock()
 
 is_cache_loading = False
+# only cm-cli sets this: the line names a cm-cli command
+never_downloaded_line_is_due = False
 
 def get_form_factor():
     """Form factor reported to the registry, based on environment and platform."""
@@ -43,6 +46,10 @@ def get_form_factor():
     return 'other'
 
 
+def is_cache_fresh():
+    return manager_util.get_cache_state(nodes_uri) == 'cached'
+
+
 async def get_cnr_data(cache_mode=True, dont_wait=True):
     try:
         return await _get_cnr_data(cache_mode, dont_wait)
@@ -52,8 +59,7 @@ async def get_cnr_data(cache_mode=True, dont_wait=True):
 
 async def _get_cnr_data(cache_mode=True, dont_wait=True):
     global is_cache_loading
-
-    uri = f'{base_url}/nodes'
+    global never_downloaded_line_is_due
 
     async def fetch_all():
         remained = True
@@ -101,23 +107,26 @@ async def _get_cnr_data(cache_mode=True, dont_wait=True):
 
     if cache_mode:
         is_cache_loading = True
-        cache_state = manager_util.get_cache_state(uri)
+        cache_state = manager_util.get_cache_state(nodes_uri)
 
         if dont_wait:
             if cache_state == 'not-cached':
+                if never_downloaded_line_is_due:
+                    never_downloaded_line_is_due = False
+                    logging.warning("[ComfyUI-Manager] The ComfyRegistry cache has not been downloaded yet, so nodepacks that are only in the registry cannot be looked up. Run `cm-cli update-cache` to download it.")
                 return {}
             else:
                 logging.info("[ComfyUI-Manager] The ComfyRegistry cache update is still in progress, so an outdated cache is being used.")
-                with open(manager_util.get_cache_path(uri), 'r', encoding="UTF-8", errors="ignore") as json_file:
+                with open(manager_util.get_cache_path(nodes_uri), 'r', encoding="UTF-8", errors="ignore") as json_file:
                     return json.load(json_file)['nodes']
 
         if cache_state == 'cached':
-            with open(manager_util.get_cache_path(uri), 'r', encoding="UTF-8", errors="ignore") as json_file:
+            with open(manager_util.get_cache_path(nodes_uri), 'r', encoding="UTF-8", errors="ignore") as json_file:
                 return json.load(json_file)['nodes']
 
     try:
         json_obj = await fetch_all()
-        manager_util.save_to_cache(uri, json_obj)
+        manager_util.save_to_cache(nodes_uri, json_obj)
         return json_obj['nodes']
     except Exception:
         res = {}

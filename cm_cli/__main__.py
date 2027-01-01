@@ -45,6 +45,8 @@ from comfyui_manager.common import git_utils
 
 print = core.print
 
+cnr_utils.never_downloaded_line_is_due = True
+
 comfyui_manager_path = os.path.abspath(os.path.dirname(__file__))
 
 cm_global.pip_blacklist = {'torch', 'torchaudio', 'torchsde', 'torchvision'}
@@ -1579,6 +1581,9 @@ async def _force_update_cache(channel):
     print("Fetching CNR registry data...")
     try:
         await unified_manager.reload('remote', dont_wait=False)
+
+        if not cnr_utils.is_cache_fresh():
+            raise OSError("the list was not downloaded")
     except Exception as e:
         print(f"  [FAILED] CNR registry: {e}", style="bold red")
         failed.append("CNR registry")
