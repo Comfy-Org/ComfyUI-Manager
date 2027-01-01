@@ -1259,6 +1259,8 @@ class UnifiedManager:
             if os.path.lexists(to_path):
                 return result.fail(f'Destination already exists: {to_path}')
 
+            # shutil.move copies the folder when .disabled is missing
+            os.makedirs(os.path.dirname(to_path), exist_ok=True)
             shutil.move(repo_and_path[1], to_path)
             result.append((repo_and_path[1], to_path))
 
@@ -1280,6 +1282,7 @@ class UnifiedManager:
         if os.path.lexists(to_path):
             return result.fail(f'Destination already exists: {to_path}')
 
+        os.makedirs(os.path.dirname(to_path), exist_ok=True)
         shutil.move(ver_and_path[1], to_path)
         result.append((ver_and_path[1], to_path))
 
@@ -3619,10 +3622,19 @@ def aux_id_of_repository_holder(cnr):
     return aux_id_of(cnr['repository']) if holder is not None and holder['id'] == cnr['id'] else None
 
 
-async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
+async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache', *, include_installed_at=True):
     await unified_manager.reload(regsitry_cache_mode)
 
     res = await unified_manager.get_custom_nodes(channel, mode)
+    # Snapshot manager state on the event loop before collecting timestamps.
+    installed_rows = []
+
+    def queue_installed_at(row, node_id):
+        if not include_installed_at:
+            return
+        folders = tuple(unified_manager.installed_folders_of(node_id))
+        if folders:
+            installed_rows.append((row, folders))
 
     # collect pure cnr ids (i.e. not exists in custom-node-list.json)
     # populate state/updatable field to non-pure cnr nodes
@@ -3675,6 +3687,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, cnr_id)
 
+            queue_installed_at(v, cnr_id)
+
             if 'version' not in v:
                 v['version'] = cnr['latest_version']['version']
 
@@ -3698,6 +3712,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
                 v['state'] = 'not-installed'
 
             flag_invalid_installation(v, k)
+
+            queue_installed_at(v, k)
 
     # add items for pure cnr nodes
     if normalize_channel(channel) == DEFAULT_CHANNEL:
@@ -3752,7 +3768,17 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(item, cnr_id)
 
+            queue_installed_at(item, cnr_id)
+
             res[cnr_id] = item
+
+    if installed_rows:
+        paths = tuple(dict.fromkeys(folder for _, folders in installed_rows for folder in folders))
+        created = await asyncio.to_thread(manager_util.creation_times, paths)
+        for row, folders in installed_rows:
+            stamps = [created[folder] for folder in folders if folder in created]
+            if stamps:
+                row['installed_at'] = min(stamps, key=datetime.fromisoformat)
 
     return res
 
