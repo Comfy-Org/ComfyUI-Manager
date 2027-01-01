@@ -84,6 +84,15 @@ def has_provided_matrix_auth(matrix_auth):
 
 @PromptServer.instance.routes.post("/manager/share")
 async def share_art(request):
+    # Sharing uses a locally stored Matrix credential, so require an authenticated
+    # ComfyUI user before accepting any request or accessing that credential.
+    try:
+        user_id = PromptServer.instance.user_manager.get_request_user_id(request)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        user_id = None
+    if not user_id:
+        return web.json_response({"error": "Authentication required."}, status=401)
+
     # get json data
     resp = _reject_non_json_content_type(request)
     if resp is not None:
