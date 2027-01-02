@@ -8,6 +8,7 @@ import importlib.metadata
 import traceback
 import ipaddress
 import socket
+import ssl
 import stat
 
 import aiohttp
@@ -41,6 +42,7 @@ cache_dir = os.path.join(comfyui_manager_path, '.cache')  # This path is also up
 
 use_uv = False
 bypass_ssl = False
+ssl_cert_file = ''
 
 FLAGGED_NODEPACK_INSTALL_ERROR = (
     'This action is not allowed by the current security configuration. '
@@ -297,9 +299,44 @@ def creation_times(paths):
     return created
 
 
+def set_ssl_cert_file(path):
+    global ssl_cert_file
+    if path:
+        try:
+            ssl.create_default_context(cafile=path)
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] ssl_cert_file = '{path}' in config.ini cannot be loaded as CA certificates and is ignored: {e}")
+            path = ''
+    ssl_cert_file = path
+
+
+def ssl_context():
+    # The context the Manager's own urllib fetches verify with: unverified only when
+    # bypass_ssl is on, the configured CA file when ssl_cert_file is set, else None
+    # so the library default (system bundle / SSL_CERT_FILE) applies as before.
+    if bypass_ssl:
+        return ssl._create_unverified_context()
+    if ssl_cert_file:
+        return ssl.create_default_context(cafile=ssl_cert_file)
+    return None
+
+
+def requests_verify():
+    # The verify argument for requests fetches, mirroring ssl_context().
+    if bypass_ssl:
+        return False
+    if ssl_cert_file:
+        return ssl_cert_file
+    return True
+
+
 def aiohttp_connector():
     # aiohttp before 3.9.2 reads ssl=True as "do not check", so ssl is passed only to turn the check off
-    return aiohttp.TCPConnector(ssl=False) if bypass_ssl else None
+    if bypass_ssl:
+        return aiohttp.TCPConnector(ssl=False)
+    if ssl_cert_file:
+        return aiohttp.TCPConnector(ssl=ssl.create_default_context(cafile=ssl_cert_file))
+    return None
 
 
 async def get_data(uri, silent=False):

@@ -3,6 +3,8 @@ from urllib.parse import urlparse
 import urllib
 import logging
 import requests
+
+import manager_util
 from huggingface_hub import HfApi
 from tqdm.auto import tqdm
 
@@ -36,7 +38,7 @@ def basic_download_url(url, dest_folder: str, filename: str):
     dest_path = os.path.join(dest_folder, filename)
 
     # Download the file
-    response = requests.get(url, stream=True)
+    response = requests.get(url, stream=True, verify=manager_util.requests_verify())
     if response.status_code == 200:
         with open(dest_path, 'wb') as file:
             for chunk in response.iter_content(chunk_size=1024):
@@ -54,6 +56,9 @@ def download_url(model_url: str, model_dir: str, filename: str):
         return aria2_download_url(model_url, model_dir, filename)
     else:
         from torchvision.datasets.utils import download_url as torchvision_download_url
+        if manager_util.ssl_context() is not None:
+            import ssl
+            ssl._create_default_https_context = manager_util.ssl_context
         try:
             return torchvision_download_url(model_url, model_dir, filename)
         except Exception as e:
@@ -133,7 +138,7 @@ def download_url_with_agent(url, save_path):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3'}
 
     req = urllib.request.Request(url, headers=headers)
-    response = urllib.request.urlopen(req)
+    response = urllib.request.urlopen(req, context=manager_util.ssl_context())
     data = response.read()
 
     if not os.path.exists(os.path.dirname(save_path)):

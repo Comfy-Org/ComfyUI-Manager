@@ -2352,6 +2352,8 @@ def read_config():
 
         manager_util.use_uv = default_conf['use_uv'].lower() == 'true' if 'use_uv' in default_conf else False
         manager_util.bypass_ssl = get_bool('bypass_ssl', False)
+        # read raw: a CA path on Windows may hold a `%`, taken as the start of a reference otherwise
+        manager_util.set_ssl_cert_file(default_conf.get('ssl_cert_file', '', raw=True))
 
         result = {
                     'http_channel_enabled': get_bool('http_channel_enabled', False),
@@ -2364,6 +2366,7 @@ def read_config():
                     'default_cache_as_channel_url': get_bool('default_cache_as_channel_url', False),
                     'share_option': default_conf.get('share_option', 'all').lower(),
                     'bypass_ssl': get_bool('bypass_ssl', False),
+                    'ssl_cert_file': manager_util.ssl_cert_file,
                     'file_logging': get_bool('file_logging', True),
                     'component_policy': default_conf.get('component_policy', 'workflow').lower(),
                     'update_policy': default_conf.get('update_policy', 'stable-comfyui').lower(),
@@ -2396,6 +2399,7 @@ def read_config():
         # temporary disable `uv` on Windows by default (https://github.com/Comfy-Org/ComfyUI-Manager/issues/1969)
         manager_util.use_uv = importlib.util.find_spec("uv") is not None and platform.system() != "Windows"
         manager_util.bypass_ssl = False
+        manager_util.ssl_cert_file = ''
 
         result = {
             'http_channel_enabled': False,
@@ -2407,6 +2411,7 @@ def read_config():
             'default_cache_as_channel_url': False,
             'share_option': 'all',
             'bypass_ssl': manager_util.bypass_ssl,
+            'ssl_cert_file': manager_util.ssl_cert_file,
             'file_logging': True,
             'component_policy': 'workflow',
             'update_policy': 'stable-comfyui',

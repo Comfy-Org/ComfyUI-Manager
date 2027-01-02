@@ -267,6 +267,7 @@ The following settings are applied based on the section marked as `is_default`.
     use_uv = <Use uv instead of pip for dependency installation.>
     default_cache_as_channel_url = <Determines whether to retrieve the DB designated as channel_url at startup>
     bypass_ssl = <Set to True if SSL errors occur to disable SSL.>
+    ssl_cert_file = <Path to a CA certificate file to verify SSL against, instead of disabling verification with bypass_ssl.>
     file_logging = <Configure whether to create a log file used by ComfyUI-Manager.>
     windows_selector_event_loop_policy = <If an event loop error occurs on Windows, set this to True.>
     model_download_by_agent = <When downloading models, use an agent instead of torchvision_download_url.>
@@ -368,7 +369,9 @@ When you run the `scan.sh` script:
 * If you encounter the error message `Overlapped Object has pending operation at deallocation on ComfyUI Manager load` under Windows
   * Edit `config.ini` file: add `windows_selector_event_loop_policy = True`
 * If the `SSL: CERTIFICATE_VERIFY_FAILED` error occurs.
-  * Edit `config.ini` file: add `bypass_ssl = True`
+  * If your CA is in a file, edit `config.ini` file and add `ssl_cert_file = <path to the CA certificate file>` so verification stays on with your CA. Note that `ssl_cert_file` replaces the default CA bundle instead of adding to it, so point it at a combined bundle if you still need the public CAs. A file that cannot be loaded as CA certificates is reported in the log and the setting is ignored.
+  * The `ssl_cert_file` setting covers the Manager's direct URL fetches, not full Hugging Face repository downloads or downloads delegated to aria2; for aria2, keep `check-certificate=true` and configure trust on the daemon using its system trust store where supported or `ca-certificate` pointing to a PEM file the daemon can read (OpenSSL/GnuTLS builds).
+  * Otherwise, edit `config.ini` file: add `bypass_ssl = True`
 
 
 ## Security policy
