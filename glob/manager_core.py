@@ -1612,6 +1612,41 @@ class UnifiedManager:
         else:
             return self.cnr_switch_version(node_id, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall).with_ver('cnr')
 
+    def _flagged_nightly_failure(self, node_id, version_spec, channel, repo_url, fail_on_unavailable=True):
+        """Refuse a nightly install when the latest CNR release is flagged.
+
+        Returns a failure result, or None to let the install go ahead. Raises
+        FlaggedInstallNotAllowed (a PermissionError) when the latest version is
+        flagged and flagged installs are not allowed, so callers that raise
+        keep that contract. With fail_on_unavailable, a released latest
+        version whose lookup comes back empty or fails is refused as not
+        available, as a fresh install has always refused an unchecked CNR
+        version. Without it, only a positive flagged result blocks, so a
+        dependency preview or a reinstall, which worked from git alone before
+        this check existed, still goes ahead when the registry lookup is
+        unavailable. A pack with no CNR release has the synthetic `nightly`
+        latest version and still installs from git when the lookup fails.
+        """
+        if version_spec != 'nightly' or normalize_channel(channel) not in (None, DEFAULT_CHANNEL):
+            return None
+        cnr = self.cnr_map.get(node_id)
+        latest_version = (cnr.get('latest_version') or {}).get('version') if cnr else None
+        cnr_repository = cnr.get('repository') if cnr else None
+        uses_cnr_repository = cnr and (repo_url is None or (cnr_repository is not None and git_utils.normalize_url(repo_url) == git_utils.normalize_url(cnr_repository)))
+        if not latest_version or not uses_cnr_repository:
+            return None
+        try:
+            node_info = self._get_cnr_install_info(node_id, latest_version)
+        except PermissionError:
+            raise
+        except Exception:
+            if latest_version == 'nightly' or not fail_on_unavailable:
+                return None
+            return ManagedResult('install-git').fail(f'not available node: {node_id}@{latest_version}')
+        if node_info is None and latest_version != 'nightly' and fail_on_unavailable:
+            return ManagedResult('install-git').fail(f'not available node: {node_id}@{latest_version}')
+        return None
+
     async def install_by_id(self, node_id: str, version_spec=None, channel=None, mode=None, instant_execution=False, no_deps=False, return_postinstall=False, repo_url=None):
         """
         priority if version_spec == None
@@ -1661,10 +1696,17 @@ class UnifiedManager:
         if self.is_enabled(node_id, version_spec):
             return ManagedResult('skip').with_target(f"{node_id}@{version_spec}")
 
-        elif self.is_disabled(node_id, version_spec):
+        if self.is_disabled(node_id, version_spec):
             return self.unified_enable(node_id, version_spec)
 
-        elif version_spec in ('unknown', 'nightly'):
+        try:
+            guard = self._flagged_nightly_failure(node_id, version_spec, channel, repo_url)
+        except PermissionError as exc:
+            return ManagedResult('install-git').fail(str(exc))
+        if guard is not None:
+            return guard
+
+        if version_spec in ('unknown', 'nightly'):
             return self._install_git(node_id, version_spec, repo_url, instant_execution, no_deps, return_postinstall)
 
         # Check before changing the existing pack, then reuse this response.
@@ -1744,9 +1786,9 @@ class UnifiedManager:
             except LookupError as exc:
                 return ManagedResult('dependency-changes').fail(str(exc))
 
-        return await asyncio.to_thread(self._dependency_changes, node_id, version_spec, repo_url)
+        return await asyncio.to_thread(self._dependency_changes, node_id, version_spec, repo_url, channel)
 
-    def _dependency_changes(self, node_id, version_spec, repo_url):
+    def _dependency_changes(self, node_id, version_spec, repo_url, channel=None):
         result = ManagedResult('dependency-changes')
         # an install leaves a version that is in custom_nodes as it is, or enables it: it runs no pip command
         if self.is_enabled(node_id, version_spec) or self.is_disabled(node_id, version_spec):
@@ -1760,6 +1802,9 @@ class UnifiedManager:
                 repo_path = self._git_install_path(node_id)
                 if not is_valid_url(repo_url):
                     return result.fail(f"Invalid git url: {git_utils.url_without_credentials(repo_url)}")
+                failure = self._flagged_nightly_failure(node_id, version_spec, channel, repo_url, fail_on_unavailable=False)
+                if failure is not None:
+                    return result.fail(failure.msg)
                 clone_url = git_utils.get_url_for_clone(repo_url)
                 try:
                     # the files that an install would have: the last commit, and each submodule at the commit that it pins
@@ -1863,6 +1908,12 @@ class UnifiedManager:
                     return ManagedResult('fail').fail(exc.reason)
                 except LookupError as exc:
                     return ManagedResult('install').fail(str(exc))
+            try:
+                guard = self._flagged_nightly_failure(node_id, version_spec, channel, repo_url, fail_on_unavailable=False)
+            except PermissionError as exc:
+                return ManagedResult('install-git').fail(str(exc))
+            if guard is not None:
+                return guard
             install_path = self._git_install_path(node_id)
         else:
             try:
