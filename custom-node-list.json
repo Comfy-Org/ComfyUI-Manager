@@ -64459,6 +64459,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "SpicyGate",
+            "title": "ComfyUI-SpicyGate",
+            "id": "comfyui-spicygate",
+            "reference": "https://github.com/spicygate/ComfyUI-SpicyGate",
+            "files": [
+                "https://github.com/spicygate/ComfyUI-SpicyGate"
+            ],
+            "install_type": "git-clone",
+            "description": "Cloud text-to-image, 2K text-to-video (MiniMax H3, Wan 3.0, HappyWan, Seedance), prompt enhancer, and balance check nodes via SpicyGate API — outputs native ComfyUI IMAGE tensors and saves MP4 videos to the output folder with zero local GPU VRAM required."
         }
     ]
 }
