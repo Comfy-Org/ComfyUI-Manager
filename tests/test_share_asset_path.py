@@ -58,7 +58,8 @@ def load_share_art(monkeypatch, output_dir, temp_dir, os_module: object = os):
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in ("share_art", "is_matrix_org")]
     assert len(nodes) == 2
     namespace = {
-        "PromptServer": SimpleNamespace(instance=SimpleNamespace(routes=web.RouteTableDef())),
+        "PromptServer": SimpleNamespace(instance=SimpleNamespace(routes=web.RouteTableDef(),
+                                                               user_manager=SimpleNamespace(get_request_user_id=lambda request: "test-user"))),
         "folder_paths": SimpleNamespace(get_output_directory=lambda: str(output_dir),
                                         get_temp_directory=lambda: str(temp_dir)),
         "os": os_module, "web": web, "json": json, "mimetypes": mimetypes,

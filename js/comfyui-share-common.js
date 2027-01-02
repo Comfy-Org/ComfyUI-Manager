@@ -620,22 +620,9 @@ export class ShareDialog extends ComfyDialog {
 			]),
 		]);
 
-		// get the user's existing matrix auth
+		// Matrix credentials must be entered for each share; the server does not
+		// expose or reuse locally saved passwords.
 		ShareDialog.matrix_auth = { homeserver: "matrix.org", username: "" };
-		try {
-			api.fetchApi(`/manager/get_matrix_auth`)
-				.then(response => response.json())
-				.then(data => {
-					ShareDialog.matrix_auth = data;
-					this.matrix_username_input.value = ShareDialog.matrix_auth.username;
-					this.matrix_password_input.placeholder = "Saved password (leave empty to use it)";
-				})
-				.catch(error => {
-					// console.log(error);
-				});
-		} catch (error) {
-			// console.log(error);
-		}
 
 		this.share_button.onclick = async () => {
 			const prompt = await app.graphToPrompt();
@@ -650,8 +637,7 @@ export class ShareDialog extends ComfyDialog {
 
 			// if destinations includes matrix, make an api call to /manager/check_matrix to ensure that the user has configured their matrix settings
 			if (destinations.includes("matrix")) {
-				const usesSavedPassword = this.matrix_username_input.value == ShareDialog.matrix_auth.username;
-				let definedMatrixAuth = !!this.matrix_username_input.value && (!!this.matrix_password_input.value || usesSavedPassword);
+				const definedMatrixAuth = !!this.matrix_username_input.value && !!this.matrix_password_input.value;
 				if (!definedMatrixAuth) {
 					customAlert("Please set your Matrix account details.");
 					return;
@@ -675,6 +661,16 @@ export class ShareDialog extends ComfyDialog {
 				return;
 			}
 
+			// Capture credentials for this request only, then clear the inputs so they
+			// cannot be reused by another share from this dialog.
+			const matrixAuth = {
+				homeserver: this.matrix_homeserver_input.value,
+				username: this.matrix_username_input.value,
+				password: this.matrix_password_input.value,
+			};
+			this.matrix_username_input.value = "";
+			this.matrix_password_input.value = "";
+
 			// Change the text of the share button to "Sharing..." to indicate that the share process has started
 			this.share_button.textContent = "Sharing...";
 
@@ -684,11 +680,7 @@ export class ShareDialog extends ComfyDialog {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify({
-						matrix_auth: {
-							homeserver: this.matrix_homeserver_input.value,
-							username: this.matrix_username_input.value,
-							password: this.matrix_password_input.value,
-						},
+						matrix_auth: matrixAuth,
 						share_destinations: destinations,
 						credits: this.credits_input.value,
 						title: this.title_input.value,
@@ -760,6 +752,12 @@ export class ShareDialog extends ComfyDialog {
 		res[0].style.textAlign = "center";
 		res[0].style.height = "45px";
 		return res;
+	}
+
+	close() {
+		this.matrix_username_input.value = "";
+		this.matrix_password_input.value = "";
+		super.close();
 	}
 
 	show({potential_outputs, potential_output_nodes}) {

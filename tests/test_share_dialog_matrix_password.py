@@ -119,21 +119,44 @@ def shared(page):
             if request["path"] == "/manager/share"]
 
 
-def test_the_saved_account_is_shown_without_its_password(page):
+def test_dialog_does_not_look_up_saved_account_and_requires_explicit_password(page):
     open_dialog(page, SAVED)
 
-    assert fields(page) == {**SAVED, "password": ""}
-    assert "Saved password" in page.evaluate("dialog.matrix_password_input.placeholder")
+    assert fields(page) == {"homeserver": "matrix.org", "username": "", "password": ""}
+    assert page.evaluate("dialog.matrix_password_input.placeholder") == "Password"
+    assert not any(request["path"] == "/manager/get_matrix_auth" for request in page.evaluate("window.requested"))
+
+    share_to_matrix(page, username="user")
+
+    assert page.alerts == [ASK_FOR_ACCOUNT]
+    assert shared(page) == []
     assert page.errors == []
 
 
-def test_the_saved_account_is_shared_with_an_empty_password(page):
+def test_explicit_credentials_are_shared(page):
     open_dialog(page, SAVED)
 
+    share_to_matrix(page, username="user", password="explicit password")
+
+    assert shared(page) == [{**SAVED, "password": "explicit password"}]
+    assert page.alerts == []
+    assert page.errors == []
+
+
+def test_credentials_are_cleared_after_share_and_when_dialog_reopens(page):
+    open_dialog(page, SAVED)
+
+    share_to_matrix(page, username="user", password="explicit password")
+    assert fields(page) == {"homeserver": "matrix.org", "username": "", "password": ""}
+
+    page.evaluate("""() => {
+        [...dialog.element.querySelectorAll('button')].find(button => button.textContent === 'Close').click();
+        dialog.show({potential_outputs: [{type: 'image', image: {filename: 'a.png', subfolder: '', type: 'output'}, node_id: 1}], potential_output_nodes: [{id: 1}]});
+    }""")
     share_to_matrix(page)
 
-    assert shared(page) == [{**SAVED, "password": ""}]
-    assert page.alerts == []
+    assert page.alerts == [ASK_FOR_ACCOUNT]
+    assert len(shared(page)) == 1
     assert page.errors == []
 
 
@@ -157,11 +180,11 @@ def test_the_homeserver_cannot_be_typed(page):
                          ids=["another homeserver", "matrix.org with a scheme", "empty", "null"])
 def test_a_saved_homeserver_does_not_reach_the_field_or_the_request(page, homeserver):
     open_dialog(page, {"homeserver": homeserver, "username": "user"})
-    assert fields(page) == {"homeserver": "matrix.org", "username": "user", "password": ""}
+    assert fields(page) == {"homeserver": "matrix.org", "username": "", "password": ""}
 
-    share_to_matrix(page)
+    share_to_matrix(page, username="user", password="explicit password")
 
-    assert shared(page) == [{"homeserver": "matrix.org", "username": "user", "password": ""}]
+    assert shared(page) == [{"homeserver": "matrix.org", "username": "user", "password": "explicit password"}]
     assert page.errors == []
 
 
@@ -194,7 +217,9 @@ def test_the_account_that_was_shared_is_the_saved_one_afterwards(page):
     assert page.alerts == [ASK_FOR_ACCOUNT]
 
     share_to_matrix(page, username="someone-else", password="")
-    assert shared(page)[1:] == [{"homeserver": "matrix.org", "username": "someone-else", "password": ""}]
+    assert page.alerts == [ASK_FOR_ACCOUNT, ASK_FOR_ACCOUNT]
+    assert len(shared(page)) == 1
+    assert shared(page)[0] == {"homeserver": "matrix.org", "username": "someone-else", "password": "a new password"}
 
 
 def test_a_field_changed_and_changed_back_is_the_saved_account(page):
@@ -203,8 +228,8 @@ def test_a_field_changed_and_changed_back_is_the_saved_account(page):
     share_to_matrix(page, username="someone-else")
     share_to_matrix(page, username="user")
 
-    assert page.alerts == [ASK_FOR_ACCOUNT]
-    assert shared(page) == [{**SAVED, "password": ""}]
+    assert page.alerts == [ASK_FOR_ACCOUNT, ASK_FOR_ACCOUNT]
+    assert shared(page) == []
 
 
 def test_the_saved_account_that_cannot_be_read_is_no_saved_account(page):

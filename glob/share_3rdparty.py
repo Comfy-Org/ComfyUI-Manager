@@ -58,10 +58,9 @@ def get_matrix_auth():
 
 @PromptServer.instance.routes.get("/manager/get_matrix_auth")
 async def api_get_matrix_auth(request):
-    matrix_auth = get_matrix_auth()
-    if not matrix_auth:
-        return web.Response(status=404)
-    return web.json_response({"homeserver": matrix_auth["homeserver"], "username": matrix_auth["username"]})
+    # ComfyUI does not authenticate HTTP users. Never disclose locally saved account
+    # details through this public route.
+    return web.Response(status=404)
 
 
 def set_matrix_auth(json_data):
@@ -84,6 +83,8 @@ def has_provided_matrix_auth(matrix_auth):
 
 @PromptServer.instance.routes.post("/manager/share")
 async def share_art(request):
+    # ComfyUI does not authenticate HTTP users. Require the caller to provide
+    # Matrix credentials rather than reusing the locally saved password.
     # get json data
     resp = _reject_non_json_content_type(request)
     if resp is not None:
@@ -92,10 +93,6 @@ async def share_art(request):
     json_data = await request.json()
 
     matrix_auth = json_data['matrix_auth']
-
-    saved = get_matrix_auth()
-    if saved and not matrix_auth['password'] and matrix_auth['username'] == saved['username']:
-        matrix_auth['password'] = saved['password']
 
     share_destinations = json_data['share_destinations']
     credits = json_data['credits']
@@ -163,7 +160,7 @@ async def share_art(request):
                 await client.close()
                 return web.json_response({"error": "Invalid Matrix credentials."}, content_type='application/json', status=400)
 
-            set_matrix_auth(matrix_auth)
+            # Do not persist caller-supplied passwords; sharing requires explicit credentials.
 
             # Upload asset
             with open(asset_filepath, 'rb') as f:
