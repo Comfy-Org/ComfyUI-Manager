@@ -64459,6 +64459,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "SculptForge",
+            "title": "ComfyUI-SculptForge",
+            "id": "sculptforge",
+            "reference": "https://github.com/islandmed/ComfyUI-SculptForge",
+            "files": [
+                "https://github.com/islandmed/ComfyUI-SculptForge"
+            ],
+            "install_type": "git-clone",
+            "description": "3D mesh nodes: inflate a picture, voxel remesh, decimate, subdivide, LOD chains and export to GLB, FBX, USD, OBJ, STL and PLY. Works with the core MESH type (Hunyuan3D, TRELLIS). Needs the SculptForge command-line tool, which comes with the SculptForge app."
         }
     ]
 }
