@@ -12,7 +12,8 @@ import {
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
 	rebootAPI, setManagerInstance, show_message, show_no_connection, customAlert, customPrompt,
-	infoToast, showTerminal, generateUUID, outcomeKind, handle403Response, failureOf
+	infoToast, showTerminal, generateUUID, outcomeKind, handle403Response, failureOf,
+	failureReason, managerFetch, isLoginOn, canLogOut, ensureLogin, logOut, stopQueue
 } from "./common.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
 import { ModelManager } from "./model-manager.js";
@@ -415,8 +416,56 @@ const style = `
 }
 `;
 
-async function init_share_option() {
-	api.fetchApi('/v2/manager/share_option')
+async function open_after_login(open) {
+	if(isLoginOn()) {
+		if(!await ensureLogin()) {
+			return;
+		}
+		if(!manager_version) {
+			try {
+				await init_share_option();
+				manager_version = await getVersion();
+			}
+			catch(exception) {
+				show_no_connection(exception);
+				return;
+			}
+			update_share_button();
+		}
+	}
+	open();
+}
+
+function show_menu() {
+	if(!manager_instance)
+		setManagerInstance(new ManagerMenuDialog());
+	manager_instance.show();
+}
+
+function open_share() {
+	if (share_option === 'matrix') {
+		showShareDialog();
+		return;
+	} else if (share_option === 'youml') {
+		showYouMLShareDialog();
+		return;
+	}
+
+	if(!ShareDialogChooser.instance) {
+		ShareDialogChooser.instance = new ShareDialogChooser();
+	}
+	ShareDialogChooser.instance.show();
+}
+
+function update_share_button() {
+	const button = document.getElementById("shareButton");
+	if(button) {
+		button.style.display = share_option === 'none' ? "none" : "inline-block";
+	}
+}
+
+function init_share_option() {
+	return api.fetchApi('/v2/manager/share_option')
 		.then(response => response.text())
 		.then(data => {
 			share_option = to_share_option(data);
@@ -431,7 +480,7 @@ async function init_notice(notice) {
 		})
 }
 
-await init_share_option();
+init_share_option();
 
 
 async function set_inprogress_mode() {
@@ -488,11 +537,14 @@ async function updateComfyUI() {
 	batch['update_comfyui'] = true;
 
 	try {
-		await api.fetchApi(`/v2/manager/queue/batch`, {
+		const res = await managerFetch(`/v2/manager/queue/batch`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(batch)
-		});
+		}, update_title);
+		if(res.status == 401) {
+			reset_action_buttons();
+		}
 	}
 	catch(exception) {
 		reset_action_buttons();
@@ -630,7 +682,7 @@ async function switchComfyUI() {
 	
 	let res;
 	try {
-		res = await api.fetchApi(`/v2/comfyui_manager/comfyui_versions`, { cache: "no-store" });
+		res = await managerFetch(`/v2/comfyui_manager/comfyui_versions`, { cache: "no-store" }, "Switch ComfyUI");
 	}
 	catch(exception) {
 		show_no_connection(exception);
@@ -655,7 +707,7 @@ async function switchComfyUI() {
 		showVersionSelectorDialog(versions, obj.current, async (selected_version) => {
 			let response;
 			try {
-				response = await api.fetchApi('/v2/comfyui_manager/comfyui_switch_version', {
+				response = await managerFetch('/v2/comfyui_manager/comfyui_switch_version', {
 					method: 'POST',
 					cache: "no-store",
 					headers: { 'Content-Type': 'application/json' },
@@ -664,7 +716,7 @@ async function switchComfyUI() {
 						client_id: api.clientId,
 						ui_id: api.clientId,
 					}),
-				});
+				}, "Switch ComfyUI");
 			}
 			catch(exception) {
 				show_no_connection(exception);
@@ -673,7 +725,7 @@ async function switchComfyUI() {
 			if (response.status == 200) {
 				const update_policy = selected_version == 'nightly' ? 'nightly-comfyui' : 'stable-comfyui';
 				update_policy_chosen = true;
-				update_policy_combo.value = update_policy;
+				update_policy_combo.saved = update_policy_combo.value = update_policy;
 				api.fetchApi('/v2/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: update_policy}) });
 
 				infoToast(`ComfyUI version is switched to ${selected_version}`);
@@ -805,11 +857,14 @@ async function updateAll(update_comfyui) {
 	batch['update_all'] = mode;
 
 	try {
-		await api.fetchApi(`/v2/manager/queue/batch`, {
+		const res = await managerFetch(`/v2/manager/queue/batch`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(batch)
-		});
+		}, update_title);
+		if(res.status == 401) {
+			reset_action_buttons();
+		}
 	}
 	catch(exception) {
 		reset_action_buttons();
@@ -829,9 +884,20 @@ function restartOrStop() {
 		rebootAPI();
 	}
 	else {
-		api.fetchApi('/v2/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-		infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
+		stopQueue();
 	}
+}
+
+async function save_setting(combo, request, undo = () => {}) {
+	const { value } = combo;
+	const response = await request;
+	if(response.status != 401) {
+		combo.saved = value;
+		return;
+	}
+	combo.value = combo.saved;
+	undo(combo.saved);
+	show_message({ kind: "error", title: "Setting not saved", text: await failureReason(response) });
 }
 
 // -----------
@@ -982,11 +1048,14 @@ class ManagerMenuDialog extends ComfyDialog {
 		let db_mode_chosen = false;
 		api.fetchApi('/v2/manager/db_mode')
 			.then(response => response.text())
-			.then(data => { if(!db_mode_chosen) this.datasrc_combo.value = data; });
+			.then(data => {
+				this.datasrc_combo.saved ??= data;
+				if(!db_mode_chosen) this.datasrc_combo.value = data;
+			});
 
 		this.datasrc_combo.addEventListener('change', function (event) {
 			db_mode_chosen = true;
-			api.fetchApi('/v2/manager/db_mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: event.target.value}) });
+			save_setting(this, managerFetch('/v2/manager/db_mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: event.target.value}) }, "DB"));
 		});
 
 		const dbRetrievalSetttingItem = createSettingsCombo("DB", this.datasrc_combo);
@@ -1008,10 +1077,10 @@ class ManagerMenuDialog extends ComfyDialog {
 					}
 
 					channel_combo.addEventListener('change', function (event) {
-						api.fetchApi('/v2/manager/channel_url_list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: event.target.value}) });
+						save_setting(channel_combo, managerFetch('/v2/manager/channel_url_list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: event.target.value}) }, "Channel"));
 					});
 
-					channel_combo.value = data.selected;
+					channel_combo.saved = channel_combo.value = data.selected;
 				}
 				catch (exception) {
 
@@ -1033,6 +1102,7 @@ class ManagerMenuDialog extends ComfyDialog {
 		api.fetchApi('/v2/manager/share_option')
 			.then(response => response.text())
 			.then(data => {
+				share_combo.saved ??= to_share_option(data);
 				if(!share_option_chosen) {
 					share_option = to_share_option(data);
 					share_combo.value = share_option;
@@ -1043,13 +1113,11 @@ class ManagerMenuDialog extends ComfyDialog {
 			share_option_chosen = true;
 			const value = event.target.value;
 			share_option = value;
-			api.fetchApi('/v2/manager/share_option', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
-			const shareButton = document.getElementById("shareButton");
-			if (value === 'none') {
-				shareButton.style.display = "none";
-			} else {
-				shareButton.style.display = "inline-block";
-			}
+			save_setting(share_combo, managerFetch('/v2/manager/share_option', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) }, "Share"), (saved) => {
+				share_option = saved;
+				update_share_button();
+			});
+			update_share_button();
 		});
 
 		const shareSetttingItem = createSettingsCombo("Share", share_combo);
@@ -1063,13 +1131,14 @@ class ManagerMenuDialog extends ComfyDialog {
 		api.fetchApi('/v2/manager/policy/update')
 			.then(response => response.text())
 			.then(data => {
+				update_policy_combo.saved ??= data;
 				if(!update_policy_chosen)
 					update_policy_combo.value = data;
 			});
 
 		update_policy_combo.addEventListener('change', function (event) {
 			update_policy_chosen = true;
-			api.fetchApi('/v2/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: event.target.value}) });
+			save_setting(update_policy_combo, managerFetch('/v2/manager/policy/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({value: event.target.value}) }, "Update"));
 		});
 
 		const updateSetttingItem = createSettingsCombo("Update", update_policy_combo);
@@ -1095,7 +1164,7 @@ class ManagerMenuDialog extends ComfyDialog {
 			dependency_policy_chosen = true;
 			const value = event.target.value;
 			try {
-				const res = await api.fetchApi('/v2/manager/policy/dependency', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
+				const res = await managerFetch('/v2/manager/policy/dependency', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) }, "Dependency");
 				if(res.ok) {
 					dependency_policy_before = value;
 					return;
@@ -1282,6 +1351,16 @@ class ManagerMenuDialog extends ComfyDialog {
 			this
 		);	// send this so we can attach close functions
 
+		if(canLogOut()) {
+			frame.querySelector(".cm-ui-close").before($el("button.cm-ui-button.cm-button.cm-logout", {
+				type: "button",
+				onclick: () => {
+					this.close();
+					logOut();
+				}
+			}, [$el("i.mdi.mdi-logout", { ariaHidden: "true" }), $el("span", { textContent: "Log out" })]));
+		}
+
 		this.element = frame;
 	}
 
@@ -1291,14 +1370,6 @@ class ManagerMenuDialog extends ComfyDialog {
 
 	show() {
 		this.element.style.display = "flex";
-	}
-
-	toggleVisibility() {
-		if (this.isVisible) {
-			this.close();
-		} else {
-			this.show();
-		}
 	}
 
 	handleWorkflowGalleryButtonClick(e) {
@@ -1319,20 +1390,7 @@ class ManagerMenuDialog extends ComfyDialog {
 			[
 				{
 					title: "Share your art",
-					callback: () => {
-						if (share_option === 'matrix') {
-							showShareDialog();
-							return;
-						} else if (share_option === 'youml') {
-							showYouMLShareDialog();
-							return;
-						}
-
-						if (!ShareDialogChooser.instance) {
-							ShareDialogChooser.instance = new ShareDialogChooser();
-						}
-						ShareDialogChooser.instance.show();
-					},
+					callback: open_share,
 				},
 				{
 					title: "Open 'youml.com'",
@@ -1363,7 +1421,7 @@ class ManagerMenuDialog extends ComfyDialog {
 
 async function getVersion() {
 	let version = await api.fetchApi(`/v2/manager/version`);
-	return await version.text();
+	return version.ok ? await version.text() : "";
 }
 
 app.registerExtension({
@@ -1371,7 +1429,7 @@ app.registerExtension({
 
 	aboutPageBadges: [
 		{
-			label: `ComfyUI-Manager ${manager_version}`,
+			label: `ComfyUI-Manager ${manager_version}`.trimEnd(),
 			url: 'https://github.com/ltdrdata/ComfyUI-Manager',
 			icon: 'pi pi-th-large'
 		}
@@ -1383,11 +1441,10 @@ app.registerExtension({
 		label: "Toggle Manager Menu Visibility",
 		icon: "mdi mdi-puzzle",
 		function: () => {
-			if (!manager_instance) {
-				setManagerInstance(new ManagerMenuDialog());
-				manager_instance.show();
+			if (manager_instance?.isVisible) {
+				manager_instance.close();
 			} else {
-				manager_instance.toggleVisibility();
+				open_after_login(show_menu);
 			}
 		},
 	},
@@ -1401,13 +1458,15 @@ app.registerExtension({
 				return;
 			}
 
-			if (!manager_instance) {
-				setManagerInstance(new ManagerMenuDialog());
-			}
-			if (!CustomNodesManager.instance) {
-				CustomNodesManager.instance = new CustomNodesManager(app, self);
-			}
-			CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+			open_after_login(() => {
+				if (!manager_instance) {
+					setManagerInstance(new ManagerMenuDialog());
+				}
+				if (!CustomNodesManager.instance) {
+					CustomNodesManager.instance = new CustomNodesManager(app, self);
+				}
+				CustomNodesManager.instance.show(CustomNodesManager.ShowMode.NORMAL);
+			});
 		},
 	}
 	],
@@ -1432,18 +1491,14 @@ app.registerExtension({
 			let cmGroup = new (await import("../../scripts/ui/components/buttonGroup.js")).ComfyButtonGroup(
 				new(await import("../../scripts/ui/components/button.js")).ComfyButton({
 					icon: "puzzle",
-					action: () => {
-						if(!manager_instance)
-							setManagerInstance(new ManagerMenuDialog());
-						manager_instance.show();
-					},
+					action: () => open_after_login(show_menu),
 					tooltip: "ComfyUI Manager",
 					content: "Manager",
 					classList: "comfyui-button comfyui-menu-mobile-collapse primary"
 				}).element,
 				new(await import("../../scripts/ui/components/button.js")).ComfyButton({
 					icon: "star",
-					action: () => {
+					action: () => open_after_login(() => {
 						if(!manager_instance)
 							setManagerInstance(new ManagerMenuDialog());
 
@@ -1451,7 +1506,7 @@ app.registerExtension({
                             CustomNodesManager.instance = new CustomNodesManager(app, self);
                         }
                         CustomNodesManager.instance.show(CustomNodesManager.ShowMode.FAVORITES);
-					},
+					}),
 					tooltip: "Show favorite nodepack list"
 				}).element,
 				new(await import("../../scripts/ui/components/button.js")).ComfyButton({
@@ -1470,20 +1525,7 @@ app.registerExtension({
 				}).element,
 				new(await import("../../scripts/ui/components/button.js")).ComfyButton({
 					icon: "share",
-					action: () => {
-						if (share_option === 'matrix') {
-							showShareDialog();
-							return;
-						} else if (share_option === 'youml') {
-							showYouMLShareDialog();
-							return;
-						}
-
-						if(!ShareDialogChooser.instance) {
-							ShareDialogChooser.instance = new ShareDialogChooser();
-						}
-						ShareDialogChooser.instance.show();
-					},
+					action: () => open_after_login(open_share),
 					tooltip: "Share"
 				}).element
 			);
@@ -1495,30 +1537,13 @@ app.registerExtension({
 		// old style Manager button
 		const managerButton = document.createElement("button");
 		managerButton.textContent = "Manager";
-		managerButton.onclick = () => {
-				if(!manager_instance)
-					setManagerInstance(new ManagerMenuDialog());
-				manager_instance.show();
-			}
+		managerButton.onclick = () => open_after_login(show_menu);
 		menu.append(managerButton);
 
 		const shareButton = document.createElement("button");
 		shareButton.id = "shareButton";
 		shareButton.textContent = "Share";
-		shareButton.onclick = () => {
-			if (share_option === 'matrix') {
-				showShareDialog();
-				return;
-			} else if (share_option === 'youml') {
-				showYouMLShareDialog();
-				return;
-			}
-
-			if(!ShareDialogChooser.instance) {
-				ShareDialogChooser.instance = new ShareDialogChooser();
-			}
-			ShareDialogChooser.instance.show();
-		}
+		shareButton.onclick = () => open_after_login(open_share);
 		// make the background color a gradient of blue to green
 		shareButton.style.background = "linear-gradient(90deg, #00C9FF 0%, #92FE9D 100%)";
 		shareButton.style.color = "black";

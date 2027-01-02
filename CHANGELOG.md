@@ -41,6 +41,31 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   With neither setting nothing changes. git, pip, aria2 and the download of
   a whole Hugging Face repository do not read the setting (#1618).
 
+- The Manager can ask for a login. With `login_session = always` in
+  `config.ini` every request to the Manager needs a session, and without one
+  is answered with status 401 and `{"error": "login_required"}`. With
+  `non-loopback` a browser on the machine that runs ComfyUI needs none.
+  `disable` is the default, and nothing changes with it. The rest of ComfyUI
+  is not covered. The login works only when ComfyUI runs with
+  `--tls-keyfile` and `--tls-certfile`: over HTTP the Manager is off for every
+  browser that needs a session, and says how to get it back. Any other value
+  of `login_session` turns the Manager off. The legacy UI asks for the login
+  when the Manager is opened, and what was waiting for it goes on. For the new
+  UI there is a page, `/api/v2/manager/auth/page`.
+
+  The password is set in the browser with `login_reset_token` of
+  `config.ini`, and the Manager then empties that line. The login is
+  SCRAM-SHA-256 with a first hash of the password in its place, so neither
+  the password nor the token is sent, logged or stored.
+
+  A session lasts 7 days at most, and ends for everybody when somebody logs
+  out, when a password is set and when ComfyUI restarts. An install or an
+  update takes effect with a restart, so the password is asked for again
+  after it.
+
+- `cm-cli reset-login` turns the login on with a new reset token, and
+  `cm-cli make-cert` makes a self-signed certificate for it.
+
 ### Changed
 
 - `bypass_ssl = True` also turns the certificate check off for the download
@@ -72,6 +97,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - In the settings of the legacy UI, a choice of **Dependency** that the
   security level does not allow says so under `Setting not saved`. It said
   `HTTP 403 Forbidden`.
+
+- A setting that the Manager saves changes its own line of `config.ini`.
+  Comments, empty lines and the order of the lines stay as they are, where
+  the file was written anew before. A `config.ini` gets `login_session` and
+  `login_reset_token` as comments when ComfyUI starts.
 
 ### Fixed
 

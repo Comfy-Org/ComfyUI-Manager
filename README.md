@@ -224,6 +224,8 @@ The following settings are applied based on the section marked as `is_default`.
     always_lazy_install = <Whether to perform dependency installation on restart even in environments other than Windows.>
     network_mode = <Set the network mode => public|private|offline|personal_cloud>
     git_clone_depth = <Number of commits to fetch when installing a nodepack from git. 0 (default) clones the full history; 1 downloads only the latest version.>
+    login_session = <When the Manager needs a login => disable|always|non-loopback. Default: disable. See "Manager login">
+    login_reset_token = <Lets whoever knows it set the password of the login. See "Manager login">
     ```
 
     * network_mode:
@@ -357,6 +359,38 @@ The security settings are applied based on whether the ComfyUI server's listener
 | normal-        | * All features are available                                                                                             | * `high+` and `high` level risky features are not allowed<BR>* `middle+` and `middle` level risky features are available | * `high+`, `high` and `middle+` level risky features are not allowed<BR>* `middle` level risky features are available 
 | weak           | * All features are available                                                                                             | * All features are available                                                                                             | * `high+` and `middle+` level risky features are not allowed<BR>* `high`, `middle` and `low` level risky features are available
 
+
+### Manager login
+
+The Manager can ask for a login. A browser then has to log in with the password of this ComfyUI, and every request to the Manager without a login is refused. The rest of ComfyUI, such as running a workflow, is not covered. The login is one more check: what `security_level` and the flags below do not allow stays refused after it.
+
+`login_session` says when a login is needed:
+
+| login_session | A browser on the machine that runs ComfyUI | Every other browser |
+|---------------|--------------------------------------------|---------------------|
+| disable (default) | No login | No login |
+| always | Needs a login, over HTTPS | Needs a login, over HTTPS |
+| non-loopback | No login, over HTTP too | Needs a login, over HTTPS |
+
+To turn the login on:
+
+1. Start ComfyUI over HTTPS, with `--tls-keyfile` and `--tls-certfile`. Over HTTP the Manager stays off for every browser that needs a login. `cm-cli make-cert --out <folder>` makes a certificate of your own.
+2. In the `[default]` section of `config.ini`, take the `#` away from these two lines and type a token of 8 or more letters and digits. `cm-cli reset-login` does the same.
+   ```ini
+   login_session = always
+   login_reset_token = YOUR-TOKEN
+   ```
+3. Restart ComfyUI, open the Manager and set the password with the token. The Manager then empties the line of the token and puts the `#` back.
+
+* The UI of the frontend has no login dialog yet. Log in at `https://<address>/api/v2/manager/auth/page`, then use the Manager. After a restart of ComfyUI, log in there again. The legacy UI asks when the Manager is opened.
+* To set another password later, put a new token into `login_reset_token`. No restart is needed.
+* A session lasts 7 days at most. Every session ends when somebody logs out, when a password is set, and when ComfyUI restarts. An install or an update takes effect with a restart of ComfyUI, so the Manager asks for the password again after it.
+* The password is not sent and not stored. `login.password`, beside `config.ini`, has what is needed to check it.
+* After the third wrong password or token in a row, the next try has to wait.
+* With `non-loopback`, a browser needs no login when it opens ComfyUI at `localhost` or `127.0.0.1` on the machine that runs it. At the network address of that machine it needs one. It can set the password for the others at `http://localhost:8188/api/v2/manager/auth/page`, with the token.
+* Use `always` when a proxy or a tunnel on that machine leads other browsers to ComfyUI. The Manager knows a proxy by the headers `Forwarded`, `X-Forwarded-For`, `X-Real-IP` and `Via`. With `non-loopback`, a proxy that sends none of them lets everybody in without a login.
+* Any other value of `login_session` turns the Manager off until it is put right.
+* A mistake elsewhere in `config.ini` does not turn the login off: a line that sets `login_session` counts even when the rest of the file cannot be read.
 
 ### Dedicated install flags (`allow_git_url_install` / `allow_pip_install`)
 

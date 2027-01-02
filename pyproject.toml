@@ -37,7 +37,8 @@ dependencies = [
     "uv",
     "chardet",
     "packaging",
-    "nh3>=0.3.7"
+    "nh3>=0.3.7",
+    "cryptography"
 ]
 
 [project.optional-dependencies]

@@ -1,10 +1,13 @@
 import os
 import sys
 import traceback
+import configparser
+import getpass
 import json
 import asyncio
 import concurrent
 import threading
+import warnings
 from typing import Optional
 
 import typer
@@ -42,6 +45,9 @@ from comfyui_manager.common import context
 from comfyui_manager.legacy.manager_core import unified_manager
 from comfyui_manager.common import cnr_utils
 from comfyui_manager.common import git_utils
+from comfyui_manager.common import manager_login
+from comfyui_manager.common.config_writer import set_login
+from comfyui_manager.common.self_signed_cert import DAYS, make_cert
 
 print = core.print
 
@@ -1597,6 +1603,75 @@ async def _force_update_cache(channel):
         sys.exit(1)
     else:
         print("Cache update complete.", style="bold green")
+
+
+@app.command("reset-login", help="Turn on the login of ComfyUI-Manager, with a new reset token to set its password in the browser")
+def reset_login(
+        user_directory: str = typer.Option(
+            None,
+            help="user directory"
+        ),
+):
+    if user_directory is not None:
+        context.update_user_directory(user_directory)
+
+    try:
+        with warnings.catch_warnings():
+            # getpass only warns when it cannot hide what is typed
+            warnings.simplefilter('error', getpass.GetPassWarning)
+            token = getpass.getpass('New reset token (not shown): ')
+            again = getpass.getpass('Again: ')
+    except getpass.GetPassWarning:
+        print("This terminal cannot hide what is typed. Nothing was changed. Run this in a terminal window.", style="bold red")
+        raise typer.Exit(code=1)
+
+    if token != again:
+        print("The two entries differ. Nothing was changed.", style="bold red")
+        raise typer.Exit(code=1)
+    if not manager_login.is_usable_token(token):
+        print(f"A reset token has {manager_login.TOKEN_MIN} or more letters, digits and signs of ASCII, with no space at its ends. Nothing was changed.", style="bold red")
+        raise typer.Exit(code=1)
+
+    path = context.manager_config_path
+    try:
+        if not os.path.exists(path):
+            glob_core.write_config()
+        rule = manager_login.session_rule(manager_login.read_login_session(path))
+        turn_on = rule not in (manager_login.SessionRule.ALWAYS, manager_login.SessionRule.NON_LOOPBACK)
+        set_login(path, token, turn_on)
+    except (OSError, UnicodeDecodeError, configparser.Error) as e:
+        # the text of a parsing error quotes lines of the file
+        print(f"config.ini cannot be changed ({type(e).__name__}). Nothing was changed: {path}", style="bold red")
+        raise typer.Exit(code=1)
+
+    written = "login_session = always and login_reset_token" if turn_on else "login_reset_token"
+    where = "/api/v2/manager/auth/page of ComfyUI" if rule is manager_login.SessionRule.NON_LOOPBACK else "the Manager"
+    print(f"Wrote {written} to config.ini. Open {where} and set a password with this token.")
+    if turn_on:
+        print("The login was off until now: if ComfyUI is running, restart it first.")
+
+
+@app.command("make-cert", help="Make a self-signed certificate, for ComfyUI over HTTPS")
+def make_certificate(
+        out: Annotated[
+            str,
+            typer.Option(
+                show_default=False,
+                help="The folder for key.pem and cert.pem"
+            ),
+        ],
+):
+    out = os.path.abspath(out)
+    try:
+        make_cert(out)
+    except FileExistsError as e:
+        print(f"There is a file already: {e}. Nothing was changed. Take it away, or give another folder with --out.", style="bold red")
+        raise typer.Exit(code=1)
+    except OSError as e:
+        print(f"The certificate was not made: {e}", style="bold red")
+        raise typer.Exit(code=1)
+
+    print(f"Wrote key.pem and cert.pem to {out}: a certificate of your own, good for {DAYS} days.")
 
 
 def main():

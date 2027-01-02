@@ -33,7 +33,8 @@ def click(steps, rewrite):
         globalThis.window = {};
         const calls = [];
         const rebootAPI = () => { calls.push('restart'); return true; };
-        const api = {fetchApi: (url) => { calls.push(url); }};
+        const managerFetch = (url) => { calls.push(url); };
+        const isLoginOn = () => false;
         const infoToast = (title, message) => { calls.push('toast: ' + message); };
         %s
         update_comfyui_button = new RewritingButton('Update ComfyUI');
@@ -52,7 +53,7 @@ def click(steps, rewrite):
            JS.lift_span(FILE, "var update_comfyui_button = null;", "var update_policy_chosen = false;"),
            JS.lift_declaration(FILE, "async function set_inprogress_mode()"),
            JS.lift_declaration(FILE, "async function reset_action_buttons()"),
-           JS.lift_declaration(FILE, "function restartOrStop()"),
+           JS.lift_declaration("common.js", "async function stopQueue()") + JS.lift_declaration(FILE, "function restartOrStop()"),
            json.dumps(steps))
     return run_node(script)
 

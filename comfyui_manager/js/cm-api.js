@@ -1,12 +1,12 @@
 import { api } from "../../scripts/api.js";
-import { sleep, show_message, generateUUID, md5, failureReason, refusalReason, handle403Response, askAfterRestart } from "./common.js";
+import { managerFetch, sleep, show_message, generateUUID, md5, failureReason, refusalReason, handle403Response, askAfterRestart } from "./common.js";
 
 // Enable a disabled nodepack as the Enable button of the Custom Nodes Manager does: find the pack
 // in the node list, put it in the queue, and wait until the queue has finished it.
 // Returns { failure }, the reason, when the pack was not enabled, and otherwise { busy }: whether
 // the queue still holds other work.
 async function enableNodePack(target) {
-	const list = await api.fetchApi(`/v2/customnode/getlist?mode=cache&skip_update=true`);
+	const list = await managerFetch(`/v2/customnode/getlist?mode=cache&skip_update=true`, {}, "Enable nodepack");
 	if(list.status != 200) {
 		return { failure: `The nodepack list could not be read: ${await failureReason(list)}` };
 	}
@@ -21,7 +21,7 @@ async function enableNodePack(target) {
 	}
 
 	// Behind other work the pack would be enabled at some later time, after the wait below has ended.
-	const status = await api.fetchApi('/v2/manager/queue/status');
+	const status = await managerFetch('/v2/manager/queue/status', {}, "Enable nodepack");
 	if((await status.json()).is_processing) {
 		return { failure: 'Other tasks are running. Try again when they are done.' };
 	}
@@ -47,7 +47,7 @@ async function enableNodePack(target) {
 	// The queue may report the batch before the request below is answered.
 	api.addEventListener("cm-queue-status", listener);
 	try {
-		const response = await api.fetchApi(`/v2/manager/queue/batch`, {
+		const response = await managerFetch(`/v2/manager/queue/batch`, {
 									method: 'POST',
 									headers: { 'Content-Type': 'application/json' },
 									body: JSON.stringify({
@@ -60,7 +60,7 @@ async function enableNodePack(target) {
 											skip_post_install: true
 										}]
 									})
-								});
+								}, "Enable nodepack");
 
 		if(response.status != 200) {
 			return { failure: await failureReason(response) };
@@ -131,7 +131,7 @@ async function tryInstallCustomNode(event) {
 
 		let response;
 		try {
-			response = await api.fetchApi("/v2/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			response = await managerFetch("/v2/manager/reboot", { method: 'POST', headers: { 'Content-Type': 'application/json' } }, "Restart");
 		}
 		catch(exception) {
 			// The server restarts without answering.

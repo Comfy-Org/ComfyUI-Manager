@@ -47,7 +47,7 @@ SCRIPTS = {
                 const status = window.statuses?.[route] ?? 200;
                 const type = window.contentTypes?.[route] ?? (typeof answer == 'string' ? null : 'application/json');
                 return {status, ok: status < 300, statusText: '', headers: new Headers(type ? {'Content-Type': type} : {}),
-                        json: async () => answer, text: async () => typeof answer == 'string' ? answer : JSON.stringify(answer)};
+                        json: async () => answer, text: async () => typeof answer == 'string' ? answer : JSON.stringify(answer), clone() { return this; }};
             }
             async getNodeDefs() { return {}; }
         }

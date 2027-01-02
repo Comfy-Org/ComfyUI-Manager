@@ -16,6 +16,7 @@ PIP = "/v2/customnode/install/pip"
 BATCH = "/v2/manager/queue/batch"
 URL = "https://example.test/someone/pack"
 PLAIN_TEXT = {"contentType": "text/plain"}
+NOT_LOGGED_IN = "This browser is not logged in to the Manager."
 PACKS = {
     "comfyui-broken": {"id": "comfyui-broken", "title": "Broken Pack", "state": "enabled", "import-fail": True,
                        "author": "someone", "description": "", "files": ["https://example.test/broken"],
@@ -65,6 +66,14 @@ def install_by_git_url(page, url):
 def install_pip(page, packages):
     page.once("dialog", lambda dialog: dialog.accept(packages))
     page.get_by_role("button", name="Install PIP packages", exact=True).click()
+
+
+def stop_with_the_login_on(page):
+    page.evaluate("""async () => {
+        const [{ api }, { stopQueue }] = [await import('/scripts/api.js'), await import('/extensions/comfyui-manager-legacy/common.js')];
+        api.getServerFeature = (name) => name == 'extension.manager.requires_login';
+        await stopQueue();
+    }""")
 
 
 def restart_and_confirm(page, box):
@@ -557,11 +566,18 @@ MESSAGES = [
             ("'Off Pack' is enabled, and ComfyUI is back.", "Reload this page to load what it adds to the page."), confirm="Reload"),
     Message("update-all", ("comfyui-manager.js", '{ kind, title, text: summary'), "Update All, when the queue ends",
             update_all, "done", "Update All", ("Updated", "ComfyUI-TechsToolz"), restart=True),
+    Message("setting-refused", ("comfyui-manager.js", '{ kind: "error", title: "Setting not saved"'),
+            "a choice of a setting that needs a login, and the login is not made",
+            lambda page: page.locator("#cm-manager-dialog .setting-item", has_text="DB").locator("select").select_option("local"),
+            "error", "Setting not saved", (NOT_LOGGED_IN,), answers={"/v2/manager/db_mode": {"status": 401, "json": NOT_LOGGED_IN, **PLAIN_TEXT}}),
     Message("setting-not-saved", ("comfyui-manager.js", '{ kind: "error", title: "Setting not saved"'),
             "a choice of the Dependency setting that the server does not save",
             lambda page: page.locator("#cm-manager-dialog .setting-item", has_text="Dependency").locator("select").select_option("ask"),
             "error", "Setting not saved", ("Invalid request",),
             answers={"/v2/manager/policy/dependency": {"status": 400, "json": "Invalid request", **PLAIN_TEXT}}),
+    Message("not-stopped", ("common.js", '{ kind: "error", title: "Tasks not stopped"'), "Stop needs a login, and the login is not made",
+            stop_with_the_login_on, "error", "Tasks not stopped", (NOT_LOGGED_IN,),
+            answers={"/v2/manager/queue/reset": {"status": 401, "json": NOT_LOGGED_IN, **PLAIN_TEXT}}),
     Message("refused", ("common.js", '{ title: "Not allowed", text: reason'), "Install PIP packages, refused by its own setting",
             lambda page: install_pip(page, "verify-package"), "warning", "Install PIP packages is turned off",
             ("It needs both of these:", "allow_pip_install = true", "network_mode = personal_cloud", "Both values are read once at ComfyUI startup"),
