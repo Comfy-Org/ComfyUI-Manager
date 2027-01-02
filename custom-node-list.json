@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "hero8152",
+            "title": "ComfyUI Qwen2.1 Canvas Presets",
+            "reference": "https://github.com/hero8152/ComfyUI-Qwen21-Canvas-Presets",
+            "files": [
+                "https://github.com/hero8152/ComfyUI-Qwen21-Canvas-Presets"
+            ],
+            "install_type": "git-clone",
+            "description": "Qwen21CanvasPreset: 1K/2K/4K sampling and output sizes, aspect-ratio presets, and horizontal stitching of up to six optional reference images. Requires ComfyUI with comfy_api.latest (V3). No model weights or additional pip dependencies; works without DX OS."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
