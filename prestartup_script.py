@@ -796,6 +796,7 @@ script_executed = False
 
 def execute_startup_script():
     global script_executed
+    fixer = globals().get('pip_fixer')
     print("\n#######################################################################")
     print("[ComfyUI-Manager] Starting dependency installation/(de)activation for the extension\n")
 
@@ -856,7 +857,9 @@ def execute_startup_script():
 
                 elif os.path.exists(script[0]):
                     reinstall = False
+                    forced = False
                     if script[1] == "#FORCE":
+                        forced = True
                         del script[1]
                     else:
                         reinstall = manager_util.is_reinstall(script[1:])
@@ -868,6 +871,10 @@ def execute_startup_script():
                         print(f"\n## ComfyUI-Manager: EXECUTE => {script[1:]}")
                     print(f"\n## Execute management script for '{script[0]}'")
 
+                    installed_before_command = None
+                    if forced and fixer is not None and manager_util.pip_install_packages(script[1:]) & {'torch', 'torchvision', 'torchaudio'}:
+                        installed_before_command = manager_util.get_installed_packages(True)
+
                     new_env = os.environ.copy()
                     if 'COMFYUI_FOLDERS_BASE_PATH' not in new_env:
                         new_env["COMFYUI_FOLDERS_BASE_PATH"] = comfy_path
@@ -878,6 +885,8 @@ def execute_startup_script():
 
                     if exit_code != 0:
                         print(f"management script failed: {script[0]}")
+                    elif forced and fixer is not None:
+                        fixer.accept_explicit_pip_install(script[1:], installed_before_command)
                 else:
                     print(f"\n## ComfyUI-Manager: CANCELED => {script[1:]}")
 

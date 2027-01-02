@@ -1158,6 +1158,156 @@ def pip_install_requirement(cmd):
     return None
 
 
+_PIP_INSTALL_OPTIONS_WITH_VALUE = {
+    '--index-url', '-i', '--extra-index-url', '--find-links', '-f', '--target', '-t',
+    '--upgrade-strategy', '--config-settings', '-C', '--constraint', '-c', '--requirement', '-r',
+    '--proxy', '--timeout', '--exists-action', '--src', '--cache-dir',
+    '--only-binary', '--no-binary', '-e', '--editable', '--retries', '--progress-bar',
+}
+
+
+_PIP_INSTALL_LONG_OPTIONS = frozenset({
+    'abi', 'all-releases', 'break-system-packages', 'build-constraint', 'cache-dir', 'cert',
+    'check-build-dependencies', 'client-cert', 'compile', 'config-settings', 'constraint', 'debug',
+    'disable-pip-version-check', 'dry-run', 'editable', 'exists-action', 'extra-index-url',
+    'find-links', 'force-reinstall', 'group', 'hash', 'help', 'ignore-installed',
+    'ignore-requires-python', 'implementation', 'index-url', 'isolated', 'keyring-provider', 'log',
+    'no-binary', 'no-build-isolation', 'no-cache-dir', 'no-clean', 'no-color', 'no-compile',
+    'no-deps', 'no-index', 'no-input', 'no-proxy-env', 'no-require-hashes', 'no-warn-conflicts',
+    'no-warn-script-location', 'only-binary', 'only-deps', 'only-final', 'platform', 'pre',
+    'prefer-binary', 'prefix', 'progress-bar', 'proxy', 'python', 'python-version', 'quiet',
+    'refresh-package', 'report', 'require-hashes', 'require-virtualenv', 'requirement',
+    'requirements-from-script', 'resume-retries', 'retries', 'root', 'root-user-action', 'src',
+    'target', 'timeout', 'trusted-host', 'upgrade', 'upgrade-strategy', 'uploaded-prior-to',
+    'use-deprecated', 'use-feature', 'user', 'verbose', 'version',
+})
+
+
+def _pip_install_long_option(name):
+    """The pip install long option a spelling means: the exact option, or its unique prefix.
+
+    pip accepts a unique prefix of a long option, so `--dry-r` is `--dry-run` and
+    `--targ` is `--target`, while `--pre` stays itself and is not `--prefix`. A spelling
+    that matches several options, or none, means no option here.
+    """
+    if name in _PIP_INSTALL_LONG_OPTIONS:
+        return name
+    matches = [option for option in _PIP_INSTALL_LONG_OPTIONS if option.startswith(name)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _inside_this_environment(path):
+    """Whether an install path is this environment's prefix or inside it."""
+    base = os.path.abspath(sys.prefix)
+    target = os.path.abspath(path)
+    return os.path.commonpath((base, target)) == base
+
+
+def _pip_install_outside_this_environment(cmd):
+    """Whether a pip install command installs nothing here, or somewhere else.
+
+    A dry run installs nothing and a `--target` install lands in its own directory, so
+    neither describes this environment. `--prefix` and `--root` are decided by where
+    they send the install: a prefix inside this environment, or a root that leaves the
+    install under this environment's prefix, still installs here.
+    """
+    arguments = cmd
+    for i in range(len(cmd) - 1):
+        if cmd[i] == 'pip' and cmd[i + 1] == 'install':
+            arguments = cmd[i + 2:]
+            break
+
+    prefix = None
+    root = None
+    i = 0
+    while i < len(arguments):
+        token = arguments[i]
+        if token == '--':
+            break
+        if token.startswith('--'):
+            name, separator, value = token[2:].partition('=')
+            option = _pip_install_long_option(name)
+            if option in ('dry-run', 'target'):
+                return True
+            if option in ('prefix', 'root'):
+                if not separator:
+                    value = arguments[i + 1] if i + 1 < len(arguments) else None
+                    i += 1
+                if option == 'prefix':
+                    prefix = value
+                else:
+                    root = value
+            elif not separator and option is not None and ('--' + option) in _PIP_INSTALL_OPTIONS_WITH_VALUE:
+                i += 1    # the option's value is the next token, not an option itself
+        elif token == '-t' or (token.startswith('-t') and len(token) > 2):
+            return True
+        elif token in _PIP_INSTALL_OPTIONS_WITH_VALUE:
+            i += 1    # a short option's value is the next token, not an option itself
+        i += 1
+
+    if prefix is None and root is None:
+        return False
+    if prefix is None:
+        if not root:
+            return True
+        anchor = os.path.splitdrive(sys.prefix)[0] + os.sep
+        effective = os.path.join(root, os.path.relpath(sys.prefix, anchor))
+    elif root is None:
+        if not prefix:
+            return True
+        effective = prefix
+    else:
+        if not prefix or not root:
+            return True
+        anchor = os.path.splitdrive(os.path.abspath(prefix))[0] + os.sep
+        effective = os.path.join(root, os.path.relpath(os.path.abspath(prefix), anchor))
+    return not _inside_this_environment(effective)
+
+
+def pip_install_packages(cmd):
+    """Return the normalized names a `pip install` command installs, as a set.
+
+    Options and the values of options that take one are left out, and a token that is not
+    a requirement names no package. This reads the command `pip_install()` reserves for
+    what the user typed in the pip dialog, which may carry several packages and options
+    such as `--pre` and `--index-url` before them.
+    """
+    arguments = None
+    for i in range(len(cmd) - 1):
+        if cmd[i] == 'pip' and cmd[i + 1] == 'install':
+            arguments = cmd[i + 2:]
+            break
+    if arguments is None:
+        return set()
+
+    packages = set()
+    i = 0
+    while i < len(arguments):
+        argument = arguments[i]
+        if argument == '--':
+            i += 1
+            continue
+        if argument.startswith('-'):
+            option = argument.split('=', 1)[0]
+            i += 2 if option in _PIP_INSTALL_OPTIONS_WITH_VALUE and '=' not in argument else 1
+            continue
+        from packaging.requirements import InvalidRequirement, Requirement
+        try:
+            marker = Requirement(argument).marker
+        except InvalidRequirement:
+            marker = None
+        if marker is not None and not marker.evaluate():
+            # pip skips a requirement whose environment marker is false, so it installs nothing
+            # and must not count as an explicit install of that package.
+            i += 1
+            continue
+        name = parse_pip_spec(argument)[0]
+        if name is not None:
+            packages.add(name)
+        i += 1
+    return packages
+
+
 pip_map = None
 
 
@@ -1756,6 +1906,45 @@ class PIPFixer:
                             f"a restore will put no library back: {e!r}")
         self.comfyui_path = comfyui_path
         self.manager_files_path = manager_files_path
+
+    def accept_explicit_pip_install(self, cmd, installed_before_command=None):
+        """Take a pip install the user asked for through the pip dialog as the torch baseline.
+
+        The startup script runs such an install after the snapshot in `__init__` was taken.
+        Without this, `fix_broken` would put the torch packages back to the versions from
+        before the start, undoing the install the user just asked for, nightly builds
+        included. Torch changes from nodepack installs are not accepted here and are
+        still restored.
+
+        A torch family package the command did not name is only accepted when pip moved
+        it during this command itself, checked against the listing taken just before the
+        command ran, so installing a named torchvision that pulls the torch it needs
+        keeps both. A family package that had already moved before the command was run
+        is not accepted by naming another one, and is still restored.
+        """
+        if _pip_install_outside_this_environment(cmd):
+            # A dry run installs nothing and a --target, --prefix or --root install lands
+            # somewhere else, so the installed listing does not describe it and must not
+            # accept a torch change a nodepack made earlier in this startup.
+            return
+        wanted = ('torch', 'torchvision', 'torchaudio')
+        names = [name for name in wanted if name in pip_install_packages(cmd)]
+        if not names:
+            return
+        installed = get_installed_packages(True)
+        accepted = []
+        for name in wanted:
+            if name not in installed:
+                continue
+            moved_by_this_command = (installed_before_command is not None
+                                     and name in installed_before_command
+                                     and installed_before_command[name] != installed[name])
+            if name not in names and not moved_by_this_command:
+                continue
+            self.prev_pip_versions[name] = installed[name]
+            accepted.append(f'{name} {installed[name]}')
+        if accepted:
+            logging.info(f"[ComfyUI-Manager] keep the PyTorch packages from the pip installer: {', '.join(accepted)}")
 
     def fix_broken(self):
         new_pip_versions = get_installed_packages(True)
