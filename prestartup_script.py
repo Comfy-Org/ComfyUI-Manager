@@ -280,10 +280,10 @@ try:
         write_stderr = original_stderr.write
     else:
         def wrapper_stdout(msg):
-            original_stdout.write(msg.encode('utf-8').decode(original_stdout.encoding, errors="ignore"))
+            original_stdout.write(msg.encode(original_stdout.encoding, errors='replace').decode(original_stdout.encoding))
             
         def wrapper_stderr(msg):
-            original_stderr.write(msg.encode('utf-8').decode(original_stderr.encoding, errors="ignore"))
+            original_stderr.write(msg.encode(original_stderr.encoding, errors='replace').decode(original_stderr.encoding))
 
         write_stdout = wrapper_stdout
         write_stderr = wrapper_stderr
