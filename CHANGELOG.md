@@ -40,9 +40,27 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   setting is ignored. With `bypass_ssl = True` as well, the check is off.
   With neither setting nothing changes. git, pip, aria2 and the download of
   a whole Hugging Face repository do not read the setting (#1618).
+- `cm-cli deps-in-workflow --install-missing` installs the nodepacks of the
+  workflow that are not installed, after it writes the dependencies file. A
+  nodepack that the registry knows is installed by its registry id, any
+  other from its repository, and a nodepack that fails does not stop the
+  ones after it. The command ends with exit code 1 when a nodepack could
+  not be installed, with -2 (254 in a POSIX shell) when every nodepack is in
+  place but a step of the install of one failed, such as its requirements
+  or its install script, and with 0 otherwise. A nodepack that is in place
+  counts as installed: a second run does not try its requirements again. A
+  nodepack that is installed or disabled is left alone, and a single-file
+  `.py` nodepack is not installed: a line tells to install it by hand, and
+  the command ends with exit code 1. Without the option the command does
+  what it did (#2256).
 
 ### Changed
 
+- `cm-cli install --exit-on-fail` also ends with exit code 1 when the
+  install of a registry nodepack fails and the versions that are available
+  are listed, for example when the registry has no version to install or
+  the archive it sends is not a zip file. Until now the command ended with
+  exit code 0 after that list.
 - `bypass_ssl = True` also turns the certificate check off for the download
   of the archive of a registry nodepack, and in `cm-cli` for the download of
   a file or a model by its address. Until now these still checked the
