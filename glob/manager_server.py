@@ -63,9 +63,16 @@ def has_per_queue_preview():
 COMFYUI_HAS_PER_QUEUE_PREVIEW = has_per_queue_preview()
 
 
+def console_text(msg, stream):
+    # A character the console cannot show must not end the thread that reads the child process.
+    encoding = getattr(stream, 'encoding', None) or 'utf-8'
+    return msg.encode(encoding, errors='replace').decode(encoding)
+
+
 def handle_stream(stream, prefix):
     stream.reconfigure(encoding=locale.getpreferredencoding(), errors='replace')
     for msg in stream:
+        msg = console_text(msg, sys.stderr if prefix == '[!]' else sys.stdout)
         if prefix == '[!]' and ('it/s]' in msg or 's/it]' in msg) and ('%|' in msg or 'it [' in msg):
             if msg.startswith('100%'):
                 print('\r' + msg, end="", file=sys.stderr),
