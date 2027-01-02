@@ -1042,6 +1042,23 @@ export class CustomNodesManager {
 				const short = sanitizeHTML(String(last_update).split(' ')[0]);
 				return `<span title="${ago}">${short}</span>`;
 			}
+		}, {
+			id: 'installed_at',
+			name: 'Installed',
+			align: 'center',
+			type: 'date',
+			sortAsc: false,
+			width: 100,
+			classMap: "cn-pack-installed-at",
+			formatter: (installed_at, rowItem) => {
+				// the grid hands a formatter its own mark in place of a value that is missing
+				if (!rowItem.installed_at || rowItem.installed_at < 0) {
+					return 'N/A';
+				}
+				const ago = getTimeAgo(installed_at);
+				const short = sanitizeHTML(String(installed_at).slice(0, 10));
+				return `<span title="${ago}">${short}</span>`;
+			}
 		}];
 
 		restoreColumnWidth(gridId, columns);
@@ -1629,6 +1646,19 @@ export class CustomNodesManager {
 				if (!confirmed) {
 					return;
 				}
+			}
+
+			if(mode === "fix") {
+				title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
+
+				const confirmed = await customConfirm(`Try fix ${title}? This forcibly installs the dependencies of ${list.length > 1 ? "these nodepacks" : "the nodepack"}, which can change Python packages that other nodepacks depend on and break them.`);
+				if (!confirmed) {
+					return;
+				}
+
+			if(await this.alertIfQueueBusy()) {
+				return;
+			}
 			}
 
 			target.classList.add("cn-btn-loading");

@@ -364,6 +364,10 @@ class NormalizedKeyDict:
             return key.strip().lower()
         return key
 
+    def canonical_key(self, key):
+        """The stored key matching `key` case-insensitively, or `key` itself when absent."""
+        return self._key_map.get(self._normalize_key(key), key)
+
     def __setitem__(self, key, value):
         norm_key = self._normalize_key(key)
         self._key_map[norm_key] = key
@@ -420,6 +424,42 @@ class NormalizedKeyDict:
 
     def to_dict(self):
         return dict(self._store)
+
+
+def _configured_clone_depth():
+    try:
+        return max(0, int(get_config().get('git_clone_depth', 0) or 0))
+    except Exception:
+        return 0
+
+
+def _fetch_missing_commit(repo, commit_hash):
+    try:
+        repo.commit(commit_hash)
+        return
+    except Exception:
+        pass
+    try:
+        repo.git.fetch('origin', commit_hash)
+        return
+    except Exception:
+        pass
+    try:
+        repo.git.fetch('--unshallow')
+        repo.commit(commit_hash)
+        return
+    except Exception:
+        pass
+    repo.git.fetch('origin', '+refs/heads/*:refs/remotes/origin/*')
+    repo.commit(commit_hash)
+
+
+def _clone_from_kwargs(depth, **kwargs):
+    if depth:
+        kwargs.update(depth=depth, shallow_submodules=True)
+        # git ignores --depth for a plain local-path clone; --no-local forces the transport clone that honors it
+        kwargs['multi_options'] = [*kwargs.get('multi_options', []), '--no-local']
+    return kwargs
 
 
 class UnifiedManager:
@@ -526,6 +566,32 @@ class UnifiedManager:
         """
 
         spec = node_name.split('@')
+        # @unknown and @nightly address the installed folder as typed. A bare
+        # name, and a @latest name with a guess mode, also keep the typed form when
+        # it already keys an installed pack: the installed-state dicts can be
+        # case-sensitive plain dicts keyed by folder name (reload replaces
+        # active_nodes with a plain dict), so the registered CNR case would
+        # miss them. CNR operations canonicalize to the registered case instead.
+        if len(spec) == 2 and spec[1] in ('unknown', 'nightly'):
+            pass
+        elif len(spec) == 1 and (
+            spec[0] in self.unknown_active_nodes
+            or spec[0] in self.unknown_inactive_nodes
+            or spec[0] in self.nightly_inactive_nodes
+            or (isinstance(self.active_nodes, dict) and spec[0] in self.active_nodes)
+        ):
+            pass
+        elif guess_mode in ('active', 'inactive') and (
+            len(spec) == 1 or (len(spec) == 2 and spec[1] == 'latest')
+        ) and (
+            spec[0] in self.unknown_active_nodes
+            or spec[0] in self.unknown_inactive_nodes
+            or spec[0] in self.nightly_inactive_nodes
+            or (isinstance(self.active_nodes, dict) and spec[0] in self.active_nodes)
+        ):
+            pass
+        else:
+            spec[0] = self.cnr_map.canonical_key(spec[0])
 
         # 'latest' names no installed version: with a guess mode the installed one is guessed, as for a bare name
         if len(spec) == 2 and (spec[1] != 'latest' or guess_mode is None):
@@ -1193,6 +1259,8 @@ class UnifiedManager:
             if os.path.lexists(to_path):
                 return result.fail(f'Destination already exists: {to_path}')
 
+            # shutil.move copies the folder when .disabled is missing
+            os.makedirs(os.path.dirname(to_path), exist_ok=True)
             shutil.move(repo_and_path[1], to_path)
             result.append((repo_and_path[1], to_path))
 
@@ -1214,6 +1282,7 @@ class UnifiedManager:
         if os.path.lexists(to_path):
             return result.fail(f'Destination already exists: {to_path}')
 
+        os.makedirs(os.path.dirname(to_path), exist_ok=True)
         shutil.move(ver_and_path[1], to_path)
         result.append((ver_and_path[1], to_path))
 
@@ -1398,7 +1467,7 @@ class UnifiedManager:
 
         return result
 
-    def repo_install(self, url: str, repo_path: str, instant_execution=False, no_deps=False, return_postinstall=False):
+    def repo_install(self, url: str, repo_path: str, instant_execution=False, no_deps=False, return_postinstall=False, clone_depth=None):
         result = ManagedResult('install-git')
         result.append(url)
 
@@ -1416,13 +1485,14 @@ class UnifiedManager:
             clone_url = git_utils.get_url_for_clone(url)
             print(f"Download: git clone '{git_utils.url_without_credentials(clone_url)}'")
 
+            depth = _configured_clone_depth() if clone_depth is None else max(0, clone_depth)
             if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path], cwd=get_default_custom_nodes_path())
+                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + (["-", str(depth)] if depth else []), cwd=get_default_custom_nodes_path())
                 if res != 0:
                     return result.fail(f"Failed to clone repo: {git_utils.url_without_credentials(clone_url)}")
             else:
                 clone_progress = GitProgress()
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress)
+                repo = git.Repo.clone_from(clone_url, repo_path, **_clone_from_kwargs(depth, recursive=True, progress=clone_progress))
                 repo.git.clear_cache()
                 repo.close()
 
@@ -1550,6 +1620,21 @@ class UnifiedManager:
 
         remark: latest version_spec is not allowed. Must be resolved before call.
         """
+        # @unknown and @nightly installs, and a bare install of an already
+        # installed unknown pack, keep the typed folder name: the unknown
+        # dicts are plain case-sensitive dicts keyed by folder name, so the
+        # registered CNR case would miss the enabled/disabled checks below.
+        # Every other path installs from CNR, which wants the registered case.
+        if version_spec not in ('unknown', 'nightly') and not (
+            version_spec is None
+            and (
+                node_id in self.unknown_active_nodes
+                or node_id in self.unknown_inactive_nodes
+                or node_id in self.active_nodes
+                or node_id in self.nightly_inactive_nodes
+            )
+        ):
+            node_id = self.cnr_map.canonical_key(node_id)
 
         if 'comfyui-manager' in node_id.lower():
             return ManagedResult('skip').fail(f"ignored: installing '{node_id}'")
@@ -1605,9 +1690,19 @@ class UnifiedManager:
         if self.is_enabled(node_id, "cnr"):
             return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
 
-        if self.is_enabled(node_id, 'nightly'):
+        # A nightly pack installed under its typed folder name keys a
+        # plain active dict by that folder after reload, so the nightly
+        # replacement check needs the stored key, not the canonical id.
+        installed_id = node_id
+        if isinstance(self.active_nodes, dict):
+            for key, ver_path in self.active_nodes.items():
+                if key.lower() == node_id.lower() and ver_path and ver_path[0] == 'nightly':
+                    installed_id = key
+                    break
+
+        if self.is_enabled(installed_id, 'nightly'):
             # disable nightly nodes
-            res = self.disable_for_replacement(node_id, os.path.join(get_default_custom_nodes_path(), node_id))
+            res = self.disable_for_replacement(installed_id, os.path.join(get_default_custom_nodes_path(), installed_id))
             if not res.result:
                 return res
 
@@ -1730,7 +1825,7 @@ class UnifiedManager:
     def _git_install_path(self, node_id):
         return os.path.abspath(os.path.join(get_default_custom_nodes_path(), node_id))
 
-    def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False):
+    def _install_git(self, node_id, version_spec, repo_url, instant_execution=False, no_deps=False, return_postinstall=False, clone_depth=None):
         to_path = self._git_install_path(node_id)
 
         replaced_version = None
@@ -1742,7 +1837,7 @@ class UnifiedManager:
                 if not res.result:
                     return res
 
-        res = self.repo_install(repo_url, to_path, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall)
+        res = self.repo_install(repo_url, to_path, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall, clone_depth=clone_depth)
         if res.result:
             if version_spec == 'unknown':
                 self.unknown_active_nodes[node_id] = repo_url, to_path
@@ -2244,19 +2339,34 @@ def read_config():
         def get_bool(key, default_value):
             return default_conf[key].lower() == 'true' if key in default_conf else False
 
+        def get_int(key, default_value):
+            try:
+                value = int(default_conf.get(key, default_value))
+            except (TypeError, ValueError):
+                logging.warning(f"[ComfyUI-Manager] {key} = {default_conf.get(key)!r} in config.ini is not valid; '{default_value}' is used.")
+                return default_value
+            if value < 0:
+                logging.warning(f"[ComfyUI-Manager] {key} = {default_conf.get(key)!r} in config.ini is not valid; '{default_value}' is used.")
+                return default_value
+            return value
+
         manager_util.use_uv = default_conf['use_uv'].lower() == 'true' if 'use_uv' in default_conf else False
         manager_util.bypass_ssl = get_bool('bypass_ssl', False)
+        # read raw: a CA path on Windows may hold a `%`, taken as the start of a reference otherwise
+        manager_util.set_ssl_cert_file(default_conf.get('ssl_cert_file', '', raw=True))
 
         result = {
                     'http_channel_enabled': get_bool('http_channel_enabled', False),
                     'preview_method': default_conf.get('preview_method', manager_funcs.get_current_preview_method()).lower(),
                     # read as written: a path of Windows may hold a `%`, which the parser takes as the start of a reference
                     'git_exe': default_conf.get('git_exe', '', raw=True),
+                    'git_clone_depth': get_int('git_clone_depth', 0),
                     'use_uv': get_bool('use_uv', False),
                     'channel_url': normalize_channel_url(default_conf.get('channel_url', DEFAULT_CHANNEL)),
                     'default_cache_as_channel_url': get_bool('default_cache_as_channel_url', False),
                     'share_option': default_conf.get('share_option', 'all').lower(),
                     'bypass_ssl': get_bool('bypass_ssl', False),
+                    'ssl_cert_file': manager_util.ssl_cert_file,
                     'file_logging': get_bool('file_logging', True),
                     'component_policy': default_conf.get('component_policy', 'workflow').lower(),
                     'update_policy': default_conf.get('update_policy', 'stable-comfyui').lower(),
@@ -2289,16 +2399,19 @@ def read_config():
         # temporary disable `uv` on Windows by default (https://github.com/Comfy-Org/ComfyUI-Manager/issues/1969)
         manager_util.use_uv = importlib.util.find_spec("uv") is not None and platform.system() != "Windows"
         manager_util.bypass_ssl = False
+        manager_util.ssl_cert_file = ''
 
         result = {
             'http_channel_enabled': False,
             'preview_method': manager_funcs.get_current_preview_method(),
             'git_exe': '',
+            'git_clone_depth': 0,
             'use_uv': manager_util.use_uv,
             'channel_url': DEFAULT_CHANNEL,
             'default_cache_as_channel_url': False,
             'share_option': 'all',
             'bypass_ssl': manager_util.bypass_ssl,
+            'ssl_cert_file': manager_util.ssl_cert_file,
             'file_logging': True,
             'component_policy': 'workflow',
             'update_policy': 'stable-comfyui',
@@ -2459,8 +2572,11 @@ def __win_check_git_update(path):
 
     new_env = get_script_env()
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=get_default_custom_nodes_path(), env=new_env)
-    output, _ = process.communicate()
-    output = output.decode('utf-8').strip()
+    output, error_output = process.communicate()
+    output = output.decode('utf-8', errors='replace').strip()
+    error_output = error_output.decode('utf-8', errors='replace').strip()
+    if error_output:
+        output = f"{output}\n{error_output}" if output else error_output
 
     if 'detected dubious' in output:
         # fix and try again
@@ -2468,11 +2584,14 @@ def __win_check_git_update(path):
         try:
             print(f"[ComfyUI-Manager] Try fixing 'dubious repository' error on '{safedir_path}' repo")
             process = subprocess.Popen(['git', 'config', '--global', '--add', 'safe.directory', safedir_path], env=new_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            output, _ = process.communicate()
+            config_output, _ = process.communicate()
 
             process = subprocess.Popen(command, env=new_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            output, _ = process.communicate()
-            output = output.decode('utf-8').strip()
+            output, error_output = process.communicate()
+            output = output.decode('utf-8', errors='replace').strip()
+            error_output = error_output.decode('utf-8', errors='replace').strip()
+            if error_output:
+                output = f"{output}\n{error_output}" if output else error_output
         except Exception:
             print('[ComfyUI-Manager] failed to fixing')
 
@@ -2745,13 +2864,14 @@ async def gitclone_install(url, instant_execution=False, msg_prefix='', no_deps=
             clone_url = git_utils.get_url_for_clone(url)
             credentials = git_utils.credentials_of(given_url)
 
+            depth = _configured_clone_depth() if commit_id == "" else 0
             if not instant_execution and platform.system() == 'Windows':
-                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else []), cwd=get_default_custom_nodes_path(), env=git_utils.environment_with_credentials(credentials))
+                res = manager_funcs.run_script([sys.executable, git_script_path, "--clone", get_default_custom_nodes_path(), clone_url, repo_path] + ([commit_id] if commit_id else (["-", str(depth)] if depth else [])), cwd=get_default_custom_nodes_path(), env=git_utils.environment_with_credentials(credentials))
                 if res != 0:
                     return result.fail(f"Failed to clone '{clone_url}' into  '{repo_path}'")
             else:
                 clone_progress = GitProgress()
-                repo = git.Repo.clone_from(clone_url, repo_path, recursive=True, progress=clone_progress, env=git_utils.environment_with_credentials(credentials))
+                repo = git.Repo.clone_from(clone_url, repo_path, **_clone_from_kwargs(depth, recursive=True, progress=clone_progress, env=git_utils.environment_with_credentials(credentials)))
                 if commit_id!= "":
                     repo.git.checkout(commit_id)
                     repo.git.submodule('update', '--init', '--recursive')
@@ -3525,10 +3645,19 @@ def aux_id_of_repository_holder(cnr):
     return aux_id_of(cnr['repository']) if holder is not None and holder['id'] == cnr['id'] else None
 
 
-async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
+async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache', *, include_installed_at=True):
     await unified_manager.reload(regsitry_cache_mode)
 
     res = await unified_manager.get_custom_nodes(channel, mode)
+    # Snapshot manager state on the event loop before collecting timestamps.
+    installed_rows = []
+
+    def queue_installed_at(row, node_id):
+        if not include_installed_at:
+            return
+        folders = tuple(unified_manager.installed_folders_of(node_id))
+        if folders:
+            installed_rows.append((row, folders))
 
     # collect pure cnr ids (i.e. not exists in custom-node-list.json)
     # populate state/updatable field to non-pure cnr nodes
@@ -3581,6 +3710,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(v, cnr_id)
 
+            queue_installed_at(v, cnr_id)
+
             if 'version' not in v:
                 v['version'] = cnr['latest_version']['version']
 
@@ -3604,6 +3735,8 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
                 v['state'] = 'not-installed'
 
             flag_invalid_installation(v, k)
+
+            queue_installed_at(v, k)
 
     # add items for pure cnr nodes
     if normalize_channel(channel) == DEFAULT_CHANNEL:
@@ -3658,7 +3791,17 @@ async def get_unified_total_nodes(channel, mode, regsitry_cache_mode='cache'):
 
             flag_invalid_installation(item, cnr_id)
 
+            queue_installed_at(item, cnr_id)
+
             res[cnr_id] = item
+
+    if installed_rows:
+        paths = tuple(dict.fromkeys(folder for _, folders in installed_rows for folder in folders))
+        created = await asyncio.to_thread(manager_util.creation_times, paths)
+        for row, folders in installed_rows:
+            stamps = [created[folder] for folder in folders if folder in created]
+            if stamps:
+                row['installed_at'] = min(stamps, key=datetime.fromisoformat)
 
     return res
 
@@ -3910,7 +4053,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                     # the url of the snapshot is what is cloned: the node list may not have the nodepack, or have another repository under its name
                     try:
-                        res = unified_manager._install_git(pack_id, 'nightly', git_info[x]['clone_url'], instant_execution=True, no_deps=False, return_postinstall=True)
+                        res = unified_manager._install_git(pack_id, 'nightly', git_info[x]['clone_url'], instant_execution=True, no_deps=False, return_postinstall=True, clone_depth=0)  # a restore checks out the snapshot hash, which a shallow clone may not contain
                     except Exception as e:
                         res = ManagedResult('fail').fail(f"[ComfyUI-Manager] {e}")
                     if res.result:
@@ -4000,7 +4143,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
     for repo_url in git_info.keys():
         repo_name = unknown_node_id(repo_url)
         to_path = os.path.join(get_default_custom_nodes_path(), repo_name)
-        res = unified_manager.repo_install(git_info[repo_url]['clone_url'], to_path, instant_execution=True, no_deps=False, return_postinstall=True)
+        res = unified_manager.repo_install(git_info[repo_url]['clone_url'], to_path, instant_execution=True, no_deps=False, return_postinstall=True, clone_depth=0)  # a restore checks out the snapshot hash, which a shallow clone may not contain
         if not res.result:
             failed.append(repo_name)
             logging.error(res.msg)
@@ -4168,6 +4311,7 @@ def repo_switch_commit(repo_path, commit_hash):
     try:
         repo = git.Repo(repo_path)
         if repo.head.commit.hexsha != commit_hash:
+            _fetch_missing_commit(repo, commit_hash)
             repo.git.checkout(commit_hash)
             repo.git.submodule('update', '--init', '--recursive')
             return True

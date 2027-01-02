@@ -630,6 +630,12 @@ def check_bypass_ssl():
         if 'bypass_ssl' in default_conf and default_conf['bypass_ssl'].lower() == 'true':
             print(f"[ComfyUI-Manager] WARN: Unsafe - SSL verification bypass option is Enabled. (see {manager_config_path})")
             ssl._create_default_https_context = ssl._create_unverified_context  # SSL certificate error fix.
+        elif 'ssl_cert_file' in default_conf:
+            ca_file = default_conf.get('ssl_cert_file', '', raw=True).strip()
+            if ca_file:
+                ssl.create_default_context(cafile=ca_file)  # a file that cannot be loaded raises, and the default stays
+                print(f"[ComfyUI-Manager] Using the configured CA certificate file for SSL verification. ({ca_file}) (see {manager_config_path})")
+                ssl._create_default_https_context = lambda: ssl.create_default_context(cafile=ca_file)
     except Exception:
         pass
 

@@ -8,6 +8,7 @@ import importlib.metadata
 import traceback
 import ipaddress
 import socket
+import ssl
 import stat
 
 import aiohttp
@@ -18,7 +19,7 @@ import threading
 import os
 import shutil
 import contextlib
-from datetime import datetime
+from datetime import datetime, timezone
 import subprocess
 import tempfile
 import sys
@@ -41,6 +42,7 @@ cache_dir = os.path.join(comfyui_manager_path, '.cache')  # This path is also up
 
 use_uv = False
 bypass_ssl = False
+ssl_cert_file = ''
 
 FLAGGED_NODEPACK_INSTALL_ERROR = (
     'This action is not allowed by the current security configuration. '
@@ -254,9 +256,87 @@ def is_file_created_within_one_day(file_path):
     return time_difference <= 86400
 
 
+def creation_times(paths):
+    """
+    The creation time of each path, as local ISO 8601 with the UTC offset.
+    A path whose creation time cannot be read is not in the result.
+    """
+    births = {}
+    not_in_os_stat = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+
+        if hasattr(info, 'st_birthtime'):
+            births[path] = info.st_birthtime
+        elif platform.system() == 'Windows' and sys.version_info < (3, 12):
+            # Before Python 3.12, st_ctime is the creation time on Windows.
+            births[path] = info.st_ctime
+        else:
+            not_in_os_stat.append(path)
+
+    if not_in_os_stat and platform.system() == 'Linux':
+        try:
+            # stat prints the paths it can read even when another one is gone, and 0 for a birth it does not know.
+            answer = subprocess.run(['stat', '-L', '--printf=%W %n\\0', '--', *not_in_os_stat],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+            for line in answer.split(b'\0')[:-1]:
+                birth, _, name = line.partition(b' ')
+                births[os.fsdecode(name)] = int(birth)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+
+    created = {}
+    for path, birth in births.items():
+        if birth > 0:
+            try:
+                created[path] = datetime.fromtimestamp(birth, tz=timezone.utc).astimezone().isoformat(timespec='seconds')
+            except (OSError, ValueError, OverflowError):
+                pass
+
+    return created
+
+
+def set_ssl_cert_file(path):
+    global ssl_cert_file
+    if path:
+        try:
+            ssl.create_default_context(cafile=path)
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] ssl_cert_file = '{path}' in config.ini cannot be loaded as CA certificates and is ignored: {e}")
+            path = ''
+    ssl_cert_file = path
+
+
+def ssl_context():
+    # The context the Manager's own urllib fetches verify with: unverified only when
+    # bypass_ssl is on, the configured CA file when ssl_cert_file is set, else None
+    # so the library default (system bundle / SSL_CERT_FILE) applies as before.
+    if bypass_ssl:
+        return ssl._create_unverified_context()
+    if ssl_cert_file:
+        return ssl.create_default_context(cafile=ssl_cert_file)
+    return None
+
+
+def requests_verify():
+    # The verify argument for requests fetches, mirroring ssl_context().
+    if bypass_ssl:
+        return False
+    if ssl_cert_file:
+        return ssl_cert_file
+    return True
+
+
 def aiohttp_connector():
     # aiohttp before 3.9.2 reads ssl=True as "do not check", so ssl is passed only to turn the check off
-    return aiohttp.TCPConnector(ssl=False) if bypass_ssl else None
+    if bypass_ssl:
+        return aiohttp.TCPConnector(ssl=False)
+    if ssl_cert_file:
+        return aiohttp.TCPConnector(ssl=ssl.create_default_context(cafile=ssl_cert_file))
+    return None
 
 
 async def get_data(uri, silent=False):

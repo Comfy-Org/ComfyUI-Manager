@@ -180,6 +180,110 @@ emit(check_for_updates())
     assert data['check'] == progress(2) + [done(['ComfyUI-Bar', 'comfyui-foo'])]
 
 
+def test_check_update_keeps_paths_when_remote_reload_is_scheduled_during_listing():
+    data = run('''
+from unittest import mock
+pack('ComfyUI-Foo', git_url=FOO_URL)
+pack('bar-clone', git_url=BAR_URL)
+answers.update({'ComfyUI-Foo': (True, True), 'bar-clone': (True, True)})
+
+async def scenario():
+    loop = asyncio.get_running_loop()
+    caller = threading.get_ident()
+    remote_reached = asyncio.Event()
+    release_reload = asyncio.Event()
+    thread_reached = threading.Event()
+    scheduled = False
+    reload_task = None
+    cleared_during_remote = None
+    reads = 0
+    original_data = cnr_utils.get_cnr_data
+    original_flag = core.flag_invalid_installation
+    original_read = core.manager_util.creation_times
+
+    async def data(*args, **kwargs):
+        nonlocal cleared_during_remote
+        if kwargs.get('cache_mode') is False:
+            # This is the actual UnifiedManager.reload's registry await,
+            # reached only after it has cleared its active maps.
+            cleared_during_remote = not manager.active_nodes and not manager.unknown_active_nodes
+            thread_reached.set()
+            remote_reached.set()
+            await release_reload.wait()
+        return await original_data(*args, **kwargs)
+
+    def kick():
+        nonlocal reload_task
+        reload_task = asyncio.create_task(manager.reload('remote', dont_wait=False))
+
+    def flag(row, node_id):
+        nonlocal scheduled
+        if not scheduled:
+            scheduled = True
+            loop.call_soon(kick)
+        return original_flag(row, node_id)
+
+    def read(paths):
+        nonlocal reads
+        reads += 1
+        # When offloaded, hold the real read until the concurrent reload
+        # reaches its actual registry await. Inline predecessor never yields.
+        if threading.get_ident() != caller:
+            assert thread_reached.wait(2), 'remote reload did not reach registry await'
+        return original_read(paths)
+
+    ask = server_function('check_update', core=core, update_check_done=update_check_done,
+        update_check_lock=update_check_lock, update_check_paths=update_check_paths,
+        update_check_ui_ids=update_check_ui_ids, traceback=traceback,
+        threading=SimpleNamespace(Thread=lambda target: started_later(target)),
+        _reject_non_json_content_type=lambda request: None, web=SimpleNamespace(json_response=lambda data: data),
+        PromptServer=SimpleNamespace(instance=SimpleNamespace(send_sync=sent)))
+    with mock.patch.object(cnr_utils, 'get_cnr_data', side_effect=data), \
+         mock.patch.object(core, 'flag_invalid_installation', side_effect=flag), \
+         mock.patch.object(core.manager_util, 'creation_times', side_effect=read):
+        try:
+            answer = await ask(request(body={'mode':'cache','ui_id':'race-page'}))
+            error = None
+        except KeyError as exc:
+            answer = None
+            error = str(exc)
+        before_return = remote_reached.is_set()
+        queued = sorted(update_check_paths)
+        await asyncio.wait_for(remote_reached.wait(), timeout=2)
+        release_reload.set()
+        await reload_task
+    if started:
+        started.pop()()
+    emit({'answer':answer, 'error':error, 'reload_cleared_maps':cleared_during_remote,
+        'remote_reached_before_handler_return':before_return, 'date_reads':reads,
+        'queued':queued, 'fetched':sorted(fetched), 'final_event':events[-1][1] if events else None})
+asyncio.run(scenario())
+''')
+    assert data['error'] is None
+    assert data['answer'] == {}
+    assert data['reload_cleared_maps']
+    assert not data['remote_reached_before_handler_return']
+    assert data['date_reads'] == 0
+    assert data['queued'] == ['ComfyUI-Bar', 'comfyui-foo']
+    assert data['fetched'] == ['ComfyUI-Foo', 'bar-clone']
+    assert data['final_event'] == done(['ComfyUI-Bar', 'comfyui-foo'], 'race-page')
+
+
+def test_the_node_list_still_collects_installed_dates():
+    data = run('''
+from unittest import mock
+pack('ComfyUI-Foo', git_url=FOO_URL)
+pack('bar-clone', git_url=BAR_URL)
+dates = mock.Mock(side_effect=lambda paths: dict.fromkeys(paths, '2025-05-03T10:00:00+02:00'))
+with mock.patch.object(core.manager_util, 'creation_times', dates):
+    rows = node_list({'mode': 'cache'})
+    emit({'stamps': {key: row.get('installed_at') for key, row in rows.items() if row['state'] == 'enabled'},
+          'calls': dates.call_count})
+''')
+    assert data == {'stamps': {'comfyui-foo': '2025-05-03T10:00:00+02:00',
+                               'ComfyUI-Bar': '2025-05-03T10:00:00+02:00'}, 'calls': 1}
+
+
 @pytest.mark.parametrize('shown', [
     "mode = 'local'; listed_under = 'the local mode'",
     "config['channel_url'] = listed_under = 'https://example.invalid/a-channel'; core.valid_channels.add(listed_under)",

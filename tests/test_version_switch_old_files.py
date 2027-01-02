@@ -430,6 +430,7 @@ def test_reserved_switch_whose_download_fails_leaves_no_archive(monkeypatch, tmp
             (custom_nodes / part).write_text('a part of the archive')
         raise Exception('the download failed')
 
+    monkeypatch.setitem(sys.modules, 'manager_util', load_manager_util())
     spec = importlib.util.spec_from_file_location('_manager_downloader_under_test', GLOB_DIR / 'manager_downloader.py')
     downloader = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(downloader)
