@@ -143,6 +143,23 @@ def test_explicit_credentials_are_shared(page):
     assert page.errors == []
 
 
+def test_credentials_are_cleared_after_share_and_when_dialog_reopens(page):
+    open_dialog(page, SAVED)
+
+    share_to_matrix(page, username="user", password="explicit password")
+    assert fields(page) == {"homeserver": "matrix.org", "username": "", "password": ""}
+
+    page.evaluate("""() => {
+        [...dialog.element.querySelectorAll('button')].find(button => button.textContent === 'Close').click();
+        dialog.show({potential_outputs: [{type: 'image', image: {filename: 'a.png', subfolder: '', type: 'output'}, node_id: 1}], potential_output_nodes: [{id: 1}]});
+    }""")
+    share_to_matrix(page)
+
+    assert page.alerts == [ASK_FOR_ACCOUNT]
+    assert len(shared(page)) == 1
+    assert page.errors == []
+
+
 def test_another_account_needs_a_password(page):
     open_dialog(page, SAVED)
 

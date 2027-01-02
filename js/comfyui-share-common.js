@@ -661,6 +661,16 @@ export class ShareDialog extends ComfyDialog {
 				return;
 			}
 
+			// Capture credentials for this request only, then clear the inputs so they
+			// cannot be reused by another share from this dialog.
+			const matrixAuth = {
+				homeserver: this.matrix_homeserver_input.value,
+				username: this.matrix_username_input.value,
+				password: this.matrix_password_input.value,
+			};
+			this.matrix_username_input.value = "";
+			this.matrix_password_input.value = "";
+
 			// Change the text of the share button to "Sharing..." to indicate that the share process has started
 			this.share_button.textContent = "Sharing...";
 
@@ -670,11 +680,7 @@ export class ShareDialog extends ComfyDialog {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify({
-						matrix_auth: {
-							homeserver: this.matrix_homeserver_input.value,
-							username: this.matrix_username_input.value,
-							password: this.matrix_password_input.value,
-						},
+						matrix_auth: matrixAuth,
 						share_destinations: destinations,
 						credits: this.credits_input.value,
 						title: this.title_input.value,
@@ -746,6 +752,12 @@ export class ShareDialog extends ComfyDialog {
 		res[0].style.textAlign = "center";
 		res[0].style.height = "45px";
 		return res;
+	}
+
+	close() {
+		this.matrix_username_input.value = "";
+		this.matrix_password_input.value = "";
+		super.close();
 	}
 
 	show({potential_outputs, potential_output_nodes}) {
