@@ -64459,6 +64459,70 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-ComfyUI-Magi2",
+            "id": "bsai-comfyui-magi2",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-Magi2",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-Magi2"
+            ],
+            "install_type": "git-clone",
+            "description": "Mantis / MAGI-2 two-stage video generation (preview pass -> 1080p refiner pass, with audio) on a single 24 GB GPU.",
+            "tags": [
+                "comfyui",
+                "video",
+                "magi2"
+            ]
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-ComfyUI-Magi2-Batch",
+            "id": "bsai-comfyui-magi2-batch",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-Magi2-Batch",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-Magi2-Batch"
+            ],
+            "install_type": "git-clone",
+            "description": "Multi-segment MAGI-2 series rendering: one script in, per-segment two-stage render out, optional 4K upscale and merge.",
+            "tags": [
+                "comfyui",
+                "video",
+                "batch"
+            ]
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-ComfyUI-Magi2-Prompt",
+            "id": "bsai-comfyui-magi2-prompt",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-Magi2-Prompt",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-Magi2-Prompt"
+            ],
+            "install_type": "git-clone",
+            "description": "Two-stage prompt compiler for MAGI-2: brief + reference images -> caption JSON -> preview and refiner prompts.",
+            "tags": [
+                "comfyui",
+                "prompt",
+                "llm"
+            ]
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-ComfyUI-SanaVideo25",
+            "id": "bsai-comfyui-sanavideo25",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-SanaVideo25",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-SanaVideo25"
+            ],
+            "install_type": "git-clone",
+            "description": "NVIDIA SANA-Video 2.5 (16B joint audio-video) nodes: loader, prompt builder/split, sampler, video and audio decode, 24 GB friendly.",
+            "tags": [
+                "comfyui",
+                "video",
+                "audio"
+            ]
         }
     ]
 }
