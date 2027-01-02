@@ -64459,6 +64459,38 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-ComfyUI-Canvas",
+            "id": "bsai-comfyui-canvas",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-Canvas",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-Canvas"
+            ],
+            "install_type": "git-clone",
+            "description": "BSAI Super Canvas: fold each workflow into a block on one canvas, drag sockets between blocks to chain them into a multi-block graph, plus a block-boundary cleanup node that unloads models and frees VRAM between blocks.",
+            "tags": [
+                "comfyui",
+                "canvas",
+                "workflow"
+            ]
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-Comfyui_Minimax_h3_latent_Upscaler",
+            "id": "bsai-comfyui-minimax-h3-latent-upscaler",
+            "reference": "https://github.com/xm6018924/BSAI-Comfyui_Minimax_h3_latent_Upscaler",
+            "files": [
+                "https://github.com/xm6018924/BSAI-Comfyui_Minimax_h3_latent_Upscaler"
+            ],
+            "install_type": "git-clone",
+            "description": "MiniMax H3 latent upscaler nodes: 2D/3D latent upscale, temporal and spatial split parameters and split-upscale for tiled latent refinement, with example workflows included.",
+            "tags": [
+                "comfyui",
+                "video",
+                "upscale"
+            ]
         }
     ]
 }
