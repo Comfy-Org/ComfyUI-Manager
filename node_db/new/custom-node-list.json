@@ -374,7 +374,7 @@
                 "https://github.com/lingozhi/ComfyUI-Scenepond"
             ],
             "install_type": "git-clone",
-            "description": "Official ComfyUI video, keyframe image, and script-director nodes for Scenepond API: Seedance 2.5 voiced video, HappyWan 45s lip-sync long takes, 4K scene-preserving SKU retouch (Nano Banana 3, Seedream 5.5), free local IMAGE upload, and last_frame multi-shot chaining."
+            "description": "Official ComfyUI cloud video & 4K image API nodes (0 GB local GPU VRAM, pay-per-second): Kling 4.5 3-45s & 3x3 9-grid action, Seedance 2.6 & 2.5 voiced video, HappyWan 45s lipsync / lip-sync long takes, 4K SKU retouch (Nano Banana 3, Seedream 5.5), free local IMAGE upload, and last_frame chaining."
         },
         {
             "author": "lonecatone23",
