@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### An installed nodepack is found by its id in any letter case
+
+`cm-cli` commands such as `install`, `update`, `disable` and `uninstall` took
+an installed registry nodepack as not installed when its id was typed in
+another letter case than the registry's, such as `ComfyUI-Impact-Pack` for
+`comfyui-impact-pack`. The id is now matched without regard to case, as long as
+the Manager has the registry's data for the nodepack.
+
 ### The Snapshot Manager tells the outcome of an action when its list cannot be read again
 
 The Snapshot Manager reads the list of snapshots again after **Save snapshot**,
