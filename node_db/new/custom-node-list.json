@@ -1,6 +1,17 @@
 {
     "custom_nodes": [
         {
+            "author": "lang-d",
+            "title": "ComfyUI_Dousha",
+            "id": "comfyui-dousha",
+            "reference": "https://github.com/lang-d/ComfyUI_Dousha",
+            "files": [
+                "https://github.com/lang-d/ComfyUI_Dousha"
+            ],
+            "install_type": "git-clone",
+            "description": "Zero-dependency ComfyUI node for the Dousha video API (Seedance 2.6/2.5/2.0, HappyWan, Pixverse V7, Muse2, Topaz Video Upscale). Submits POST /v1/videos, polls task status, and downloads the output MP4. Requires DOUSHA_API_KEY."
+        },
+        {
             "author": "66code-cc",
             "title": "ComfyUI OpenAI Image Relay",
             "id": "comfyui-openai-image-relay",
