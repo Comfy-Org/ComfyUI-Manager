@@ -239,6 +239,8 @@ def install_node(node_spec_str, is_all=False, cnt_msg='', **kwargs):
             print(f"\nAvailable version of '{node_name}'")
             show_versions(node_name)
             print("")
+            if raise_on_fail:
+                raise NodeInstallError(node_name)
         else:
             print(f"ERROR: An error occurred while installing '{node_name}'.\n{res.msg}", style="bold red")
             if raise_on_fail:
@@ -1069,6 +1071,33 @@ def simple_show(
         show_list(arg, True)
 
 
+def missing_workflow_specs(custom_nodes):
+    specs = []
+    for url, info in custom_nodes.items():
+        if info.get('state') != 'not-installed':
+            continue
+        cnr = unified_manager.get_cnr_by_repo(url)
+        specs.append(cnr['id'] if cnr else url)
+    return sorted(specs)
+
+
+def install_missing_workflow_packs(custom_nodes):
+    specs = missing_workflow_specs(custom_nodes)
+    incomplete = []
+    for i, spec in enumerate(specs, 1):
+        if spec.split('?', 1)[0].split('#', 1)[0].rstrip('/').endswith('.py'):
+            print(f"SKIP single-file nodepack, install it manually: {spec}", style="bold yellow")
+            incomplete.append(spec)
+            continue
+        try:
+            install_node(spec, cnt_msg=f'[{i}/{len(specs)}]', raise_on_fail=True)
+        except NodeInstallError:
+            incomplete.append(spec)
+        except Exception as e:
+            print(f"ERROR: installing '{spec}' failed: {e}", style="bold red")
+            incomplete.append(spec)
+    return specs, incomplete
+
 
 @app.command(
     "deps-in-workflow", help="Generate dependencies file from workflow (.json/.png)"
@@ -1094,10 +1123,22 @@ def deps_in_workflow(
         user_directory: str = typer.Option(
             None,
             help="user directory"
-        )
+        ),
+        install_missing: Annotated[
+            Optional[bool],
+            typer.Option(
+                "--install-missing",
+                show_default=False,
+                help="Install nodepacks that are not installed yet",
+            ),
+        ] = False,
 ):
     cmd_ctx.set_user_directory(user_directory)
     cmd_ctx.set_channel_mode(channel, mode)
+
+    if install_missing and not unified_manager.cnr_map:
+        # without the registry list an installed registry nodepack looks not-installed. An install reads the list from the cache, so the states do too.
+        asyncio.run(unified_manager.reload('cache'))
 
     input_path = workflow
     output_path = output
@@ -1123,6 +1164,27 @@ def deps_in_workflow(
         json.dump(res, output_file, indent=4)
 
     print(f"Workflow dependencies are being saved into {output_path}.")
+
+    if install_missing:
+        pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), comfy_path, context.manager_files_path)
+        # the spec of a repository changes when the registry list is filled while nodepacks are installed. Its URL does not.
+        urls = {spec: x for x in custom_nodes for spec in missing_workflow_specs({x: custom_nodes[x]})}
+        missing, incomplete = install_missing_workflow_packs(custom_nodes)
+        pip_fixer.fix_broken()
+        if incomplete:
+            # a nodepack that is in place after a failed attempt counts as installed.
+            # the maps do not have the folder of a failed attempt, so they are read from disk again
+            asyncio.run(unified_manager.reload(cmd_ctx.mode, update_cnr_map=False))
+            not_installed = [x for x in incomplete if core.simple_check_custom_node(urls[x]) == 'not-installed']
+            deps_failed = [x for x in incomplete if x not in not_installed]
+            if deps_failed:
+                print(f"WARN: {len(deps_failed)} nodepack(s) are installed, but a step of their install failed: {deps_failed}", style="bold yellow")
+            if not_installed:
+                print(f"ERROR: could not install {len(not_installed)} nodepack(s): {not_installed}", style="bold red")
+                exit(1)
+            exit(-2)
+        if not missing:
+            print("No missing nodepacks to install.")
 
 
 @app.command("save-snapshot", help="Save a snapshot of the current ComfyUI environment. If output path isn't provided. Save to ComfyUI-Manager/snapshots path.")
