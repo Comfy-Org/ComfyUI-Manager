@@ -1,6 +1,16 @@
 {
     "custom_nodes": [
         {
+            "author": "Yao3596",
+            "title": "ComfyUI Eagle Suite",
+            "reference": "https://github.com/Yao3596/ComfyUI_Eagle_Suite",
+            "files": [
+                "https://github.com/Yao3596/ComfyUI_Eagle_Suite"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI tools for Eagle asset library integration, Eagle and LoRA galleries, image/video browsing, layout editing and H3 video workflows. Eagle asset library, LoRA gallery, media browsing, layout editing, and H3 video workflows."
+        },
+        {
             "author": "Carasibana",
             "title": "ComfyUI-SimpleFloatSlider",
             "reference": "https://github.com/Carasibana/ComfyUI-SimplayboyleFloatSlider",
