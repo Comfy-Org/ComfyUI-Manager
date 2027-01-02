@@ -659,6 +659,44 @@ def test_a_refusal_that_names_no_reason_says_only_that_it_was_not_allowed(page):
     assert box.locator(".cm-message-body").inner_text() == "HTTP 403"
 
 
+def test_an_empty_403_names_the_host_and_origin_mismatch_it_usually_is(page):
+    prepare(page, {**SNAPSHOT_LIST, "/snapshot/restore": {"status": 403, "text": "", "contentType": "text/plain"}})
+    drive(page, RESTORE)
+
+    box = message(page, "Not allowed")
+    assert kind_of(box) == "error"
+    assert box.locator(".cm-message-body p").first.inner_text() == "ComfyUI refused this request without giving a reason (HTTP 403). This refusal did not come from the Manager security level, which always names itself. ComfyUI itself answers an empty 403 when the Host and Origin headers do not match, which a reverse proxy that does not forward the Host header causes on POST, PUT and PATCH. Forward the Host header in the proxy, then try again."
+
+
+
+def test_an_empty_403_on_snapshot_save_still_names_the_proxy_fix(page):
+    prepare(page, {**SNAPSHOT_LIST, "/snapshot/save": {"status": 403, "text": "", "contentType": "text/plain"}})
+    drive(page, SAVE)
+
+    body = message(page, "Snapshot not saved").locator(".cm-message-body").inner_text()
+    assert "HTTP 403" in body
+    assert "Host" in body and "Origin" in body
+    assert "security level" in body
+    assert "Forward the Host header" in body
+
+
+def test_an_unreadable_403_body_falls_back_to_the_status_without_the_proxy_guess(page):
+    prepare(page, {**SNAPSHOT_LIST, "/snapshot/restore": {"status": 403, "text": "", "contentType": "text/plain"}})
+    page.evaluate("""async (route) => {
+        const { api } = await import('/scripts/api.js');
+        const answer = api.fetchApi.bind(api);
+        api.fetchApi = async (path, options) => {
+            const res = await answer(path, options);
+            if(path.split('?')[0] == route) res.text = async () => { throw new TypeError('body could not be read'); };
+            return res;
+        };
+    }""", "/snapshot/restore")
+    drive(page, RESTORE)
+
+    box = message(page, "Not allowed")
+    assert kind_of(box) == "error"
+    assert box.locator(".cm-message-body").inner_text() == "HTTP 403"
+
 @pytest.mark.parametrize("refusal, kind, title", [
     ("comfyui_outdated", "error", "ComfyUI is outdated"),
     ("security_level", "warning", "Not allowed"),
