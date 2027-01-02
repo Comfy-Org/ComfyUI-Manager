@@ -37473,11 +37473,11 @@
         },
         {
             "author": "rookiestar28",
-            "title": "ComfyUI-LoRa-Mixer",
+            "title": "ComfyUI-LoRA-Mixer",
             "id": "comfyui-lora-mixer",
-            "reference": "https://github.com/rookiestar28/ComfyUI-LoRa-Mixer",
+            "reference": "https://github.com/rookiestar28/ComfyUI-LoRA-Mixer",
             "files": [
-                "https://github.com/rookiestar28/ComfyUI-LoRa-Mixer"
+                "https://github.com/rookiestar28/ComfyUI-LoRA-Mixer"
             ],
             "install_type": "git-clone",
             "description": "More LoRAs, less compromise. Stack your LoRAs freely in one ComfyUI node, and keep what your model and each LoRA can do."
