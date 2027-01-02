@@ -86666,10 +86666,12 @@
             "title_aux": "ATI_AudioReactive"
         }
     ],
-    "https://github.com/yumaheymans/comfyui-genmagic": [
+    "https://github.com/founden-bot/comfyui-genmagic": [
         [
+            "GenMagicBatch",
             "GenMagicImage",
             "GenMagicMusic",
+            "GenMagicRemoveBackground",
             "GenMagicSpeech",
             "GenMagicText",
             "GenMagicVideo"
