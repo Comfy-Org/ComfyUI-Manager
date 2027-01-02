@@ -37472,6 +37472,17 @@
             "description": "Pro-grade cinematic finishing for ComfyUI. 16 GPU-accelerated nodes for sharpening, color grading, tone mapping and film grain, each with a built-in live-preview editor and presets."
         },
         {
+            "author": "rookiestar28",
+            "title": "ComfyUI-LoRA-Mixer",
+            "id": "comfyui-lora-mixer",
+            "reference": "https://github.com/rookiestar28/ComfyUI-LoRA-Mixer",
+            "files": [
+                "https://github.com/rookiestar28/ComfyUI-LoRA-Mixer"
+            ],
+            "install_type": "git-clone",
+            "description": "More LoRAs, less compromise. Stack your LoRAs freely in one ComfyUI node, and keep what your model and each LoRA can do."
+        },
+        {
             "author": "MoonMoon82",
             "title": "ClipVision_Tools",
             "reference": "https://github.com/MoonMoon82/ClipVision_Tools",
