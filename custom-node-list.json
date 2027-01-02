@@ -64459,6 +64459,17 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "ywave-studio",
+            "title": "YWave AI Video & Image Studio",
+            "id": "comfyui-ywave",
+            "reference": "https://github.com/yuanweizhang94-crypto/ComfyUI-YWave",
+            "files": [
+                "https://github.com/yuanweizhang94-crypto/ComfyUI-YWave"
+            ],
+            "install_type": "git-clone",
+            "description": "ComfyUI custom nodes for YWave Global Studio (Seedance 2.6, HappyWan 45s, MAGI 2.5, Kling 4.5, PixVerse V7, Nano Banana 3, Midjourney v9, Seedream 5.5). Supports T2V/I2V with automatic ComfyUI IMAGE tensor upload, T2I/I2I, async progress bar polling, and credit balance lookup. Requires a paid YWave API key."
         }
     ]
 }
