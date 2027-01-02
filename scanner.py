@@ -1298,6 +1298,21 @@ def clone_or_pull_git_repository(git_url):
             _record_git_error(repo_name, 'clone', e)
 
 
+def _migrate_former_nunchaku_stats(github_stats):
+    # The Nunchaku repository moved nunchaku-tech -> nunchaku-ai -> nunchux-ai.
+    # Migrate a stats cache saved before the rename instead of writing the former URL back.
+    # When more than one address has a record, keep the freshest one.
+    current_url = 'https://github.com/nunchux-ai/ComfyUI-nunchaku'
+    former_urls = ('https://github.com/nunchaku-tech/ComfyUI-nunchaku',
+                   'https://github.com/nunchaku-ai/ComfyUI-nunchaku')
+    records = [github_stats.pop(url) for url in former_urls if url in github_stats]
+    if records:
+        if current_url in github_stats:
+            records.append(github_stats[current_url])
+        github_stats[current_url] = max(records, key=lambda record: record.get('cached_time') or 0)
+    return github_stats
+
+
 def update_custom_nodes(scan_only_mode=False, url_list_file=None):
     """
     Update custom nodes by cloning/pulling repositories
@@ -1355,6 +1370,8 @@ def update_custom_nodes(scan_only_mode=False, url_list_file=None):
                 github_stats = json.load(file)
         except FileNotFoundError:
             pass
+
+        _migrate_former_nunchaku_stats(github_stats)
 
         def is_rate_limit_exceeded():
             return g.rate_limiting[0] <= 20

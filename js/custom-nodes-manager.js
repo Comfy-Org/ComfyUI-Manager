@@ -20,6 +20,17 @@ loadCss("./custom-nodes-manager.css");
 const gridId = "node";
 
 const ACTION_DONE = { install: "installed", enable: "enabled", disable: "disabled", update: "updated", fix: "fixed", reinstall: "reinstalled", uninstall: "uninstalled" };
+
+// Saved workflows can still record a Nunchaku node under a former owner name.
+const FORMER_AUX_ID_ALIASES = {
+	"nunchaku-tech/ComfyUI-nunchaku": "nunchux-ai/ComfyUI-nunchaku",
+	"nunchaku-ai/ComfyUI-nunchaku": "nunchux-ai/ComfyUI-nunchaku",
+};
+
+function canonicalAuxId(aux_id) {
+	return FORMER_AUX_ID_ALIASES[aux_id] ?? aux_id;
+}
+
 function notDoneTitle(mode, count) {
 	if(mode == "switch") {
 		return count > 1 ? "Versions not switched" : "Version not switched";
@@ -2095,13 +2106,13 @@ export class CustomNodesManager {
 			for(let k in this.custom_nodes) {
 				let nodepack = this.custom_nodes[k];
 				if(nodepack.aux_id) {
-					aux_id_to_pack[nodepack.aux_id] = nodepack;
+					aux_id_to_pack[canonicalAuxId(nodepack.aux_id)] = nodepack;
 				}
 			}
 
 			// resolving aux_id
 			for(let k in unresolved_aux_ids) {
-				let nodepack = aux_id_to_pack[k];
+				let nodepack = aux_id_to_pack[canonicalAuxId(k)];
 				if(nodepack) {
 					hashMap[nodepack.hash] = true;
 				}
@@ -2206,7 +2217,7 @@ export class CustomNodesManager {
 		for(let k in this.custom_nodes) {
 			let nodepack = this.custom_nodes[k];
 			if(nodepack.aux_id) {
-				aux_id_to_pack[nodepack.aux_id] = nodepack;
+				aux_id_to_pack[canonicalAuxId(nodepack.aux_id)] = nodepack;
 			}
 		}
 
@@ -2220,7 +2231,7 @@ export class CustomNodesManager {
 				}
 			}
 			else if(allUsedNodes[k].properties.aux_id) {
-				item = aux_id_to_pack[allUsedNodes[k].properties.aux_id];
+				item = aux_id_to_pack[canonicalAuxId(allUsedNodes[k].properties.aux_id)];
 			}
 
 			if(item)

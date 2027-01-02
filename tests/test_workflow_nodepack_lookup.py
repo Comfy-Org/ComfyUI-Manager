@@ -269,3 +269,21 @@ def test_a_node_recorded_by_the_aux_id_of_a_repository_is_of_the_row_that_carrie
 
     assert shown == {"rows": ["ZZ Root"], "status": "1 nodepack", "message": ""}
     assert page.errors == []
+
+
+def nunchaku_rows(state):
+    return {"nunchaku": dict(pack("nunchaku", "ComfyUI-nunchaku", state,
+                                  "https://github.com/nunchux-ai/ComfyUI-nunchaku"),
+                             aux_id="nunchux-ai/ComfyUI-nunchaku")}
+
+
+@pytest.mark.parametrize("mode, state, registered", [("IN_WORKFLOW", "enabled", ["NunchakuFluxDiTLoader"]), ("MISSING", "not-installed", [])],
+                         ids=["in workflow", "missing"])
+@pytest.mark.parametrize("former", ["nunchaku-tech/ComfyUI-nunchaku", "nunchaku-ai/ComfyUI-nunchaku"])
+def test_a_node_recorded_under_a_former_nunchaku_owner_is_of_the_nunchaku_row(page, mode, state, registered, former):
+    node = {"type": "NunchakuFluxDiTLoader", "properties": {"aux_id": former, "ver": "0123abcd"}}
+
+    shown = open_list(page, mode, nunchaku_rows(state), [node], registered, mapped=False)
+
+    assert shown == {"rows": ["ComfyUI-nunchaku"], "status": "1 nodepack", "message": ""}
+    assert page.errors == []

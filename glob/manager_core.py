@@ -60,6 +60,28 @@ version_str = f"V{version_code[0]}.{version_code[1]}" + (f'.{version_code[2]}' i
 DEFAULT_CHANNEL = "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main"
 DEFAULT_CHANNEL_URLS = {"https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main", "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main"}
 
+# GitHub repository 947022036 moved through these orgs. Keep the former URLs
+# as lookup aliases, not extra install files (a CNR pack has one repository).
+_NUNCHAKU_REPOSITORIES = (
+    'https://github.com/nunchux-ai/ComfyUI-nunchaku',
+    'https://github.com/nunchaku-tech/ComfyUI-nunchaku',
+    'https://github.com/nunchaku-ai/ComfyUI-nunchaku',
+)
+_NUNCHAKU_CNR_ID = 'comfyui-nunchaku'
+
+
+def _canonical_repository_alias(url):
+    return _NUNCHAKU_REPOSITORIES[0] if url in _NUNCHAKU_REPOSITORIES else url
+
+
+def _canonical_node_list_entry(node):
+    files = node.get('files', [])
+    if len(files) == 1 and files[0] in _NUNCHAKU_REPOSITORIES:
+        node = dict(node, files=[_canonical_repository_alias(files[0])])
+        if node.get('reference') in _NUNCHAKU_REPOSITORIES:
+            node['reference'] = _canonical_repository_alias(node['reference'])
+    return node
+
 
 default_custom_nodes_path = None
 
@@ -489,7 +511,16 @@ class UnifiedManager:
         return None
 
     def get_cnr_by_repo(self, url):
-        return self.repo_cnr_map.get(git_utils.normalize_url(url))
+        key = git_utils.normalize_url(url)
+        cnr = self.repo_cnr_map.get(key)
+        if cnr is not None or key not in _NUNCHAKU_REPOSITORIES:
+            return cnr
+
+        for alias in _NUNCHAKU_REPOSITORIES:
+            cnr = self.repo_cnr_map.get(alias)
+            if cnr is not None and cnr['id'].lower() == _NUNCHAKU_CNR_ID:
+                return cnr
+        return None
 
     def resolve_unspecified_version(self, node_name, guess_mode=None):
         if guess_mode == 'active':
@@ -861,6 +892,12 @@ class UnifiedManager:
             # reload 'cnr_map' and 'repo_cnr_map'
             cnrs = await cnr_utils.get_cnr_data(cache_mode=cache_mode=='cache', dont_wait=dont_wait)
 
+            # The registry can still name Nunchaku by a former URL. Keep its
+            # registry ID and version, but use the current repository on install.
+            cnrs = [dict(x, repository=_canonical_repository_alias(git_utils.normalize_url(x['repository'])))
+                    if x['id'].lower() == _NUNCHAKU_CNR_ID and git_utils.normalize_url(x.get('repository') or '') in _NUNCHAKU_REPOSITORIES
+                    else x for x in cnrs]
+
             for x in cnrs:
                 self.cnr_map[x['id']] = x
 
@@ -937,7 +974,7 @@ class UnifiedManager:
         res = NormalizedKeyDict()
         added_cnr = set()
         for v in nodes.values():
-            v = v[0]
+            v = _canonical_node_list_entry(v[0])
             if len(v['files']) == 1:
                 cnr = self.get_cnr_by_repo(v['files'][0])
                 if cnr:
@@ -3217,7 +3254,7 @@ def update_path(repo_path, instant_execution=False, no_deps=False):
 
 
 def installed_state_on_disk(url):
-    repository = git_utils.normalize_url(url)
+    repository = _canonical_repository_alias(git_utils.normalize_url(url))
     holder = unified_manager.get_cnr_by_repo(url)
     name = unknown_node_id(url)
     states = set()
@@ -3235,7 +3272,7 @@ def installed_state_on_disk(url):
                 path = os.path.join(parent, folder)
                 origin = git_utils.git_url(path)
                 if origin is not None:
-                    found = git_utils.normalize_url(origin) == repository
+                    found = _canonical_repository_alias(git_utils.normalize_url(origin)) == repository
                 else:
                     info = cnr_utils.read_cnr_info(path) if holder is not None else None
                     found = info is not None and info['id'] == holder['id']
@@ -3247,10 +3284,12 @@ def installed_state_on_disk(url):
 
 
 def lookup_customnode_by_url(data, target):
+    lookup_url = _canonical_repository_alias(target)
     for x in data['custom_nodes']:
-        if target in x['files']:
+        if any(_canonical_repository_alias(url) == lookup_url for url in x['files']):
             state = installed_state_on_disk(target)
             if state is not None:
+                x = _canonical_node_list_entry(x)
                 x['installed'] = state
                 return x
 
@@ -3617,7 +3656,8 @@ def map_to_unified_keys(json_obj):
         if cnr:
             res[cnr['id']] = v
         else:
-            res[k] = [v[0], dict(v[1], id=unknown_node_id(k))]
+            key = _canonical_repository_alias(k)
+            res[key] = [v[0], dict(v[1], id=unknown_node_id(key))]
 
     return res
 
@@ -3792,6 +3832,8 @@ def populate_github_stats(node_packs, json_obj_github):
     for k, v in node_packs.items():
         try:
             url = v['reference']
+            if url not in json_obj_github and url in _NUNCHAKU_REPOSITORIES:
+                url = next((alias for alias in _NUNCHAKU_REPOSITORIES if alias in json_obj_github), url)
             if url in json_obj_github:
                 v['stars'] = json_obj_github[url]['stars']
                 v['last_update'] = json_obj_github[url]['last_update']
@@ -3941,7 +3983,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
             if isinstance(v.get('hash'), str):
                 v['hash'] = v['hash'].strip()
 
-            norm_k = git_utils.normalize_url(k)
+            norm_k = _canonical_repository_alias(git_utils.normalize_url(k))
 
             # a clone saved as disabled is left out: the restore then disables it, leaves it disabled or does not clone it.
             # A nodepack saved at a version of the registry has such a clone, which is restored when that version could not be
@@ -3967,7 +4009,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                 if v[0] == 'nightly' and cnr_repo_map.get(k):
                     repo_url = cnr_repo_map.get(k)
-                    normalized_url = git_utils.normalize_url(repo_url)
+                    normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
                     if normalized_url not in git_info:
                         todo_disable.append(k)
@@ -3982,7 +4024,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
                 if cnr_repo_map.get(k):
                     repo_url = cnr_repo_map.get(k)
-                    normalized_url = git_utils.normalize_url(repo_url)
+                    normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
                     if normalized_url in git_info:
                         commit_hash = git_info[normalized_url]['hash']
@@ -4064,7 +4106,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         if repo_url is None:
             continue
 
-        normalized_url = git_utils.normalize_url(repo_url)
+        normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
         if normalized_url not in git_info:
             todo_disable.append(k2)
@@ -4079,7 +4121,7 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
         if repo_url is None:
             continue
 
-        normalized_url = git_utils.normalize_url(repo_url)
+        normalized_url = _canonical_repository_alias(git_utils.normalize_url(repo_url))
 
         if normalized_url in git_info:
             commit_hash = git_info[normalized_url]['hash']
