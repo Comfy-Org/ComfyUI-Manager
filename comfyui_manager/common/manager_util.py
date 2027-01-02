@@ -23,6 +23,7 @@ import codecs
 import logging
 import platform
 import shlex
+import ssl
 import stat
 import time
 from datetime import datetime, timezone
@@ -45,6 +46,7 @@ cache_dir = os.path.join(comfyui_manager_path, '.cache')  # This path is also up
 use_uv = False
 use_unified_resolver = False
 bypass_ssl = False
+ssl_cert_file = ''
 
 # When False, ComfyUI-Manager will not attempt to install, upgrade, or
 # uninstall Python packages on its own (prestartup auto-healing and the unified
@@ -297,9 +299,41 @@ def creation_times(paths):
     return created
 
 
+def set_ssl_cert_file(path):
+    global ssl_cert_file
+    if path:
+        try:
+            ssl.create_default_context(cafile=path)
+        except OSError as e:
+            logging.warning(f"[ComfyUI-Manager] ssl_cert_file = '{path}' in config.ini cannot be loaded as CA certificates and is ignored: {e}")
+            path = ''
+    ssl_cert_file = path
+
+
+def ssl_context():
+    # None keeps the default of urllib: the CAs of the system, or of SSL_CERT_FILE
+    if bypass_ssl:
+        return ssl._create_unverified_context()
+    if ssl_cert_file:
+        return ssl.create_default_context(cafile=ssl_cert_file)
+    return None
+
+
+def requests_verify():
+    if bypass_ssl:
+        return False
+    if ssl_cert_file:
+        return ssl_cert_file
+    return True
+
+
 def aiohttp_connector():
-    # aiohttp before 3.9.2 reads ssl=True as "do not check", so ssl is passed only to turn the check off
-    return aiohttp.TCPConnector(ssl=False) if bypass_ssl else None
+    # aiohttp before 3.9.2 reads ssl=True as "do not check", so its default check is kept by passing no connector
+    if bypass_ssl:
+        return aiohttp.TCPConnector(ssl=False)
+    if ssl_cert_file:
+        return aiohttp.TCPConnector(ssl=ssl.create_default_context(cafile=ssl_cert_file))
+    return None
 
 
 async def get_data(uri, silent=False):

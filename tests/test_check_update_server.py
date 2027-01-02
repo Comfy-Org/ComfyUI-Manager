@@ -610,7 +610,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     ('a.zip', True, 'File is not a zip file', ['a.zip']),
 ], ids=['not-found', 'folder-not-writable', 'not-a-zip'])
 def test_a_model_download_that_fails_ends_with_its_reason(core, custom_nodes, monkeypatch, tmp_path, filename, writable, reason, left):  # noqa: F811
-    downloader = load_functions(PACKAGE / 'common/manager_downloader.py', {'download_url_with_agent'}, {'urllib': urllib, 'os': os})
+    downloader = load_functions(PACKAGE / 'common/manager_downloader.py', {'download_url_with_agent'}, {'urllib': urllib, 'os': os, 'manager_util': core.manager_util})
     served = tmp_path / 'served'
     served.mkdir()
     (served / 'a.pth').write_bytes(b'weights')
@@ -653,7 +653,7 @@ class Unauthorized(http.server.BaseHTTPRequestHandler):
         'a-repository-through-the-hf-endpoint', 'a-long-password', 'an-address-that-is-not-an-address'])
 def test_the_reason_of_a_failed_download_is_its_message_without_the_user_and_the_password_of_its_address(
         core, custom_nodes, monkeypatch, tmp_path, by_agent, url, login, filename, reason):  # noqa: F811
-    spec = importlib.util.spec_from_file_location('_manager_downloader', PACKAGE / 'common/manager_downloader.py')
+    spec = importlib.util.spec_from_file_location('comfyui_manager.common._manager_downloader', PACKAGE / 'common/manager_downloader.py')
     downloader = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(downloader)
     host = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Unauthorized)
