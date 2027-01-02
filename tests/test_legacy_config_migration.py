@@ -1,18 +1,23 @@
 import configparser
-import importlib.util
 import os
 import shutil
+import subprocess
+import sys
 
 import pytest
 
+from login_testutil import config_writer, load, manager_login
 from manager_test_utils import GLOB_DIR
+from test_version_switch_old_files import OTHER_ENCODING
+
+SessionRule = manager_login.SessionRule
 
 PREFERENCES = {
     "security_level": "strong", "network_mode": "private", "db_mode": "local", "preview_method": "taesd",
     "share_option": "none", "component_policy": "mine", "update_policy": "nightly-comfyui", "use_uv": "True",
     "file_logging": "False", "always_lazy_install": "True", "default_cache_as_channel_url": "True",
     "model_download_by_agent": "True", "downgrade_blacklist": "diffusers, kornia",
-    "windows_selector_event_loop_policy": "True",
+    "windows_selector_event_loop_policy": "True", "login_session": "always",
 }
 LEFT_BEHIND = ["allow_git_url_install", "allow_pip_install", "allow_flagged_nodepack_install",
                "channel_url", "http_channel_enabled", "bypass_ssl", "git_exe"]
@@ -20,9 +25,7 @@ LEFT_BEHIND = ["allow_git_url_install", "allow_pip_install", "allow_flagged_node
 
 @pytest.fixture
 def migration(tmp_path):
-    spec = importlib.util.spec_from_file_location("_manager_migration", GLOB_DIR / "manager_migration.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load("manager_migration", manager_login=manager_login, manager_config_writer=config_writer)
     module.legacy = tmp_path / "user" / "default" / "ComfyUI-Manager" / "config.ini"
     module.new = tmp_path / "user" / "__manager" / "config.ini"
     module.legacy.parent.mkdir(parents=True)
@@ -55,6 +58,13 @@ def test_a_setting_that_permits_an_install_or_changes_the_source_is_left_behind(
     assert migrated(migration, section({**PREFERENCES, key: value})) == PREFERENCES
     assert key in capsys.readouterr().out
     assert [level for _, level in migration.startup_notices] == ["warning"]
+
+
+def test_a_reset_token_that_every_browser_could_read_is_left_behind_and_not_shown(migration, capsys):
+    assert migrated(migration, section({**PREFERENCES, "login_reset_token": "a-token-of-mine"})) == PREFERENCES
+
+    printed = capsys.readouterr().out
+    assert "login_reset_token" in printed and "a-token-of-mine" not in printed
 
 
 AS_WRITTEN = {
@@ -164,8 +174,8 @@ def test_a_file_without_settings_migrates_none(migration, text):
     assert migrated(migration, text) == {}
 
 
-@pytest.mark.parametrize("text", ["db_mode = local\n", "[default\ndb_mode = local\n", "[default]\n[default]\n"],
-                         ids=["no section", "an unclosed section", "a section twice"])
+@pytest.mark.parametrize("text", ["db_mode = local\n", "[default\ndb_mode = local\n", "[default]\n[default]\n", "login_session = disable\n"],
+                         ids=["no section", "an unclosed section", "a section twice", "no section, no login"])
 def test_a_file_that_cannot_be_parsed_is_not_migrated(migration, text):
     assert migrated(migration, text) == {}
     assert not migration.new.exists()
@@ -181,6 +191,102 @@ def test_the_migration_of_the_legacy_directory_leaves_the_install_settings_behin
     config.read(migration.new, encoding="utf-8")
     assert dict(config["default"]) == PREFERENCES
     assert not migration.legacy.exists()
+
+
+def update_comfyui(migration, monkeypatch, config):
+    monkeypatch.setattr(migration, "has_system_user_api", lambda: True)
+    migration.legacy.write_bytes(config if isinstance(config, bytes) else config.encode())
+    migration.migrate_legacy_config(str(migration.new.parents[1]), str(migration.new.parent))
+    assert not migration.legacy.exists()
+
+
+def rule_of(config_path):
+    return manager_login.session_rule(manager_login.read_login_session(str(config_path)))
+
+
+ON = "[default]\nlogin_session = always\n"
+BROKEN = "use_uv True\n"
+
+
+@pytest.mark.parametrize("config, rule", [
+    (ON + BROKEN, SessionRule.ALWAYS),
+    (ON.replace("always", "non-loopback") + BROKEN, SessionRule.NON_LOOPBACK),
+    (ON.replace("always", "alwyas") + BROKEN, SessionRule.INVALID),
+    (ON.replace("always", "") + BROKEN, SessionRule.INVALID),
+    ("[default]\nlogin_session always\n", SessionRule.ALWAYS),
+    ("[default]\nlogin_session\n", SessionRule.INVALID),
+    ("login_session = always\n", SessionRule.ALWAYS),
+    ("[defualt]\nlogin_session = always\n", SessionRule.ALWAYS),
+    ("[DEFAULT]\nlogin_session = always\n", SessionRule.ALWAYS),
+    ("[default]\ndb_mode = local\n[mine]\nlogin_session = always\n", SessionRule.ALWAYS),
+    (ON + "db_mode = local\ndb_mode = cache\n", SessionRule.ALWAYS),
+    ("[default]\nlogin_session = disable\nlogin_session = always\n", SessionRule.ALWAYS),
+    (ON + "[default]\ndb_mode = local\n", SessionRule.ALWAYS),
+    ("\ufeff" + ON, SessionRule.ALWAYS),
+    (ON.encode() + b"# caf\xe9\n", SessionRule.ALWAYS),
+    (ON.encode("utf-16"), SessionRule.ALWAYS),
+    (ON.encode("utf-16-le"), SessionRule.ALWAYS),
+    (ON, SessionRule.ALWAYS),
+    (ON.replace("always", "alwyas"), SessionRule.INVALID),
+    (ON.replace("always", "disable") + BROKEN, SessionRule.DISABLE),
+    ("[default]\n# login_session = always\n" + BROKEN, SessionRule.DISABLE),
+    ("[default]\ndb_mode = local\n", SessionRule.DISABLE),
+], ids=["broken line", "broken line, non-loopback", "broken line, unknown value", "broken line, no value", "no =", "the key alone", "no section",
+        "misspelled section", "the section of configparser", "another section", "a key twice", "login_session twice", "a section twice", "BOM",
+        "not UTF-8", "UTF-16", "UTF-16 without BOM", "no mistake", "unknown value", "broken line, disable", "broken line, comment", "no line"])
+def test_an_update_of_comfyui_leaves_the_login_as_it_was(migration, monkeypatch, config, rule):
+    update_comfyui(migration, monkeypatch, config)
+
+    assert rule_of(migration.new.parent / ".legacy-manager-backup" / "config.ini") == rule
+    assert rule_of(migration.new) == rule
+
+
+def test_of_a_file_that_cannot_be_parsed_only_the_login_is_migrated(migration, monkeypatch, capsys):
+    settings = {**PREFERENCES, **{key: "True" for key in LEFT_BEHIND}, "security_level": "weak"}
+
+    update_comfyui(migration, monkeypatch, section(settings) + "login_reset_token a-token-of-mine\n")
+
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(migration.new)
+    assert {name: dict(config[name]) for name in config} == {"DEFAULT": {}, "default": {"login_session": "always"}}
+    assert "a-token-of-mine" not in capsys.readouterr().out
+
+
+def test_a_password_that_every_browser_could_write_is_worth_nothing(migration, monkeypatch):
+    record = manager_login.PasswordRecord("a-key", 1000, b"salt", bytes(32), bytes(32))
+    (migration.legacy.parent / "login.password").write_text(record.line() + "\n")
+
+    update_comfyui(migration, monkeypatch, ON)
+
+    login = manager_login.Login(rule_of(migration.new), True, True, str(migration.new), str(migration.new.parent))
+    assert login.record() is None
+
+
+@pytest.mark.parametrize("protected", ["[default]\ndb_mode = cache\n", "[default]\nlogin_session = disable\n"], ids=["no line", "disable"])
+def test_a_legacy_file_beside_a_protected_one_does_not_turn_the_login_on(migration, monkeypatch, protected):
+    """Every browser can make a legacy file through /userdata, on a ComfyUI of today too."""
+    migration.new.parent.mkdir(parents=True)
+    migration.new.write_text(protected)
+
+    update_comfyui(migration, monkeypatch, ON)
+
+    assert migration.new.read_text() == protected
+
+
+@pytest.mark.parametrize("value", [b"caf\xe9", "\ud56d\uc0c1".encode()], ids=["latin-1", "UTF-8"])
+def test_a_value_that_the_encoding_of_the_system_does_not_have_keeps_the_manager_off(migration, value):
+    migration.legacy.write_bytes(b"[default]\nlogin_session = " + value + b"\n" + BROKEN.encode())
+    script = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+              "import manager_login, manager_migration\n"
+              "manager_migration.has_system_user_api = lambda: True\n"
+              "manager_migration.migrate_legacy_config(sys.argv[2], sys.argv[3])\n"
+              "print(manager_login.session_rule(manager_login.read_login_session(sys.argv[3] + '/config.ini')).name)\n")
+
+    done = subprocess.run([sys.executable, "-c", script, str(GLOB_DIR), str(migration.new.parents[1]), str(migration.new.parent)],
+                          capture_output=True, text=True, env={**os.environ, **OTHER_ENCODING}, timeout=60)
+
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.splitlines()[-1] == "INVALID"
 
 
 def test_an_earlier_backup_of_the_legacy_directory_is_kept(migration, tmp_path, monkeypatch):

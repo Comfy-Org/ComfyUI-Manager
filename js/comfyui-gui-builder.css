@@ -240,11 +240,12 @@
 	font-size: 12px;
 }
 
-.cm-message-list a {
+.cm-message-body a {
 	color: inherit;
 	text-decoration: underline;
 	text-decoration-color: var(--node-foreground, var(--descrip-text));
 	text-underline-offset: 2px;
+	cursor: pointer;
 }
 
 .cm-message-reason {
@@ -355,4 +356,39 @@
 .cm-message-footer .cm-message-primary {
 	background: var(--primary, var(--comfy-input-bg));
 	color: var(--foreground, var(--fg-color));
+}
+
+.cm-login-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 12px;
+}
+
+.cm-login-field > .cm-ui-input {
+	box-sizing: border-box;
+	width: 100%;
+	height: 32px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--input, var(--comfy-input-bg));
+	font-size: 13px;
+}
+
+.cm-login-note:empty {
+	display: none;
+}
+
+.cm-login-problem {
+	color: var(--foreground, var(--fg-color));
+}
+
+.cm-login-problem > i {
+	color: var(--cm-kind);
+}
+
+.cm-logout {
+	height: 2rem;
+	margin-right: 0.5rem;
 }

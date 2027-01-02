@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js"
-import { sleep, show_message, show_no_connection, customConfirm, customAlert, failureReason } from "./common.js";
+import { sleep, show_message, show_no_connection, customConfirm, customAlert, ensureLogin, failureReason, managerFetch } from "./common.js";
 import { GroupNodeConfig, GroupNodeHandler } from "../../extensions/core/groupNode.js";
 import { ComfyDialog, $el } from "../../scripts/ui.js";
 
@@ -228,13 +228,13 @@ async function save_as_component(node, version, author, prefix, nodename, packna
 
 	let res;
 	try {
-		res = await api.fetchApi('/manager/component/save', {
+		res = await managerFetch('/manager/component/save', {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify(body),
-			});
+			}, "Save component");
 	}
 	catch(exception) {
 		show_no_connection(exception);
@@ -400,7 +400,7 @@ async function handle_import_components(components) {
 	msg += '\nWill you load components?\n';
 	const confirmed = await customConfirm(msg);
 	if(confirmed) {
-		const mode = await customConfirm('\nWill you save components?\n(cancel=load without save)');
+		const mode = await customConfirm('\nWill you save components?\n(cancel=load without save)') && await ensureLogin("Save component");
 
 		for(let name in components) {
 			let component = components[name];
@@ -719,12 +719,15 @@ async function handleFile(file, ...args) {
 app.handleFile = handleFile;
 
 let current_component_policy = 'workflow';
-try {
-	api.fetchApi('/manager/policy/component')
-		.then(response => response.text())
-		.then(data => { current_component_policy = data; });
+
+export async function load_component_policy() {
+	const response = await api.fetchApi('/manager/policy/component');
+	if(response.ok) {
+		current_component_policy = await response.text();
+	}
 }
-catch {}
+
+load_component_policy().catch(() => {});
 
 function getChangedVersion(groupNodes) {
 	if(!Object.keys(pack_map).length || !groupNodes)

@@ -6,6 +6,7 @@ This directory contains the Python backend modules that power ComfyUI-Manager, h
 
 - **manager_core.py**: The central implementation of management functions, handling configuration, installation, updates, and node management.
 - **manager_server.py**: Implements server functionality and API endpoints for the web interface to interact with the backend.
+- **manager_login_routes.py**: Registers the routes of the password login and the check in front of every other route of the Manager.
 - **manager_downloader.py**: Handles downloading operations for models, extensions, and other resources.
 - **manager_util.py**: Provides utility functions used throughout the system.
 
@@ -14,6 +15,9 @@ This directory contains the Python backend modules that power ComfyUI-Manager, h
 - **cm_global.py**: Maintains global variables and state management across the system.
 - **cnr_utils.py**: Helper utilities for interacting with the custom node registry (CNR).
 - **git_utils.py**: Git-specific utilities for repository operations.
+- **manager_certificate.py**: Makes the certificate of `cm-cli.py make-cert`.
+- **manager_config_writer.py**: Changes `config.ini` line by line and keeps the rest of the file.
+- **manager_login.py**: The password login: the record, the SCRAM exchange, the sessions and the decision whether a request is refused.
 - **node_package.py**: Handles the packaging and installation of node extensions.
 - **security_check.py**: Implements the multi-level security system for installation safety.
 - **share_3rdparty.py**: Manages integration with third-party sharing platforms.

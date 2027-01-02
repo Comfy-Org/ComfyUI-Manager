@@ -85,7 +85,7 @@ SCRIPTS = {
                     setTimeout(this.reportWhenStarted ?? nothing, 50);
                 }
                 return {status: answer.status ?? 200, statusText: '', headers: new Headers(answer.json === undefined ? {} : {'Content-Type': 'application/json'}),
-                        json: async () => answer.json, text: async () => answer.text ?? ''};
+                        json: async () => answer.json, text: async () => answer.text ?? '', clone() { return this; }};
             }
         }
         export const api = new Api();

@@ -25,6 +25,7 @@ import asyncio
 import queue
 
 import manager_downloader
+import manager_login_routes
 import manager_migration
 
 
@@ -373,6 +374,10 @@ def _reject_non_json_content_type(request):
             text='Invalid Content-Type for this endpoint. Use application/json.',
         )
     return None
+
+
+boot_id = uuid.uuid4().hex
+manager_login_routes.start(boot_id)
 
 
 def get_model_dir(data, show_log=False):
@@ -2209,9 +2214,6 @@ async def get_startup_alerts(request):
         })
 
     return web.json_response(alerts)
-
-
-boot_id = uuid.uuid4().hex
 
 
 @routes.get("/manager/boot_id")

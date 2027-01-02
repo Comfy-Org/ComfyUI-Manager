@@ -198,6 +198,7 @@ class NodeUsageSinkEscapingTest(unittest.TestCase):
                 return {status: %d, statusText: '', headers: new Headers({'Content-Type': 'text/plain'}),
                         json: async () => ({is_processing: false}), text: async () => %s};
             }};
+            const managerFetch = api.fetchApi;
             const customConfirm = async () => true;
             const md5 = () => 'hash';
             const show_message = message => messages.dialog = message;

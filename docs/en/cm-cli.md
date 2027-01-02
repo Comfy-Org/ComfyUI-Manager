@@ -18,6 +18,8 @@ OPTIONS:
     cli-only-mode [enable|disable]
     restore-dependencies
     clear
+    reset-login ?[--user-directory <path>]
+    make-cert --out <folder>
 ```
 
 ## How To Use?
@@ -145,3 +147,15 @@ You can set whether to use ComfyUI-Manager solely via CLI.
 ### 7. Clear
 
 In the GUI, installations, updates, or snapshot restorations are scheduled to execute the next time ComfyUI is launched. The `clear` command clears this scheduled state, ensuring no pre-execution actions are applied.
+
+### 8. Manager Login
+
+`reset-login ?[--user-directory <path>]`
+
+* Asks for a new reset token twice, without showing it, and writes `login_reset_token` to `config.ini`. The password itself is then set in the browser.
+* Turns the login on with `login_session = always`. A `login_session` that is `always` or `non-loopback` already stays as it is.
+* `--user-directory` is the user directory of a ComfyUI that was started with `--user-directory` or `--base-directory`.
+
+`make-cert --out <folder>`
+
+* Makes a self-signed certificate, `key.pem` and `cert.pem`, for the `--tls-keyfile` and `--tls-certfile` of ComfyUI. The login works only over HTTPS. Files that are there already are not replaced.

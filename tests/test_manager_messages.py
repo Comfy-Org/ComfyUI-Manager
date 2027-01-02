@@ -262,6 +262,7 @@ SAVE_COMPONENT = """
     builder.show();
     builder.save_button.click();
 """ % json.dumps(COMPONENT)
+CANCEL_LOGIN = "await until(() => document.querySelector('.cm-login-field')); button('Cancel').click();"
 PASTE_COMPONENTS = """
     await mod('components-manager.js');
     const data = new DataTransfer();
@@ -427,6 +428,11 @@ MESSAGES = [
             "Save of the component builder, and no answer comes", SAVE_COMPONENT, "error", NO_CONNECTION,
             ("ComfyUI does not answer, so this cannot be done now.", "Check that ComfyUI is running, then try again.", "Failed to fetch"),
             answers={"/manager/component/save": {"fails": True}}),
+    Message("component-save-without-login", ("common.js", '{ kind: "warning", title: "Not logged in"'),
+            "Save of the component builder, the login refuses it, and its dialog is closed", SAVE_COMPONENT + CANCEL_LOGIN, "warning", "Not logged in",
+            ("This browser is not logged in to the Manager.",),
+            answers={"/manager/component/save": {"status": 401, "json": {"error": "login_required"}},
+                     "/manager/auth/status": {"json": {"session_required": True, "logged_in": False, "protected": True, "https": True, "password_set": True}}}),
     Message("component-save-failed", ("components-manager.js", '{ kind: "error", title: "Component not saved"'),
             "Save of the component builder, and the server fails", SAVE_COMPONENT, "error", "Component not saved", ("pack::Pack Node", "HTTP 500"),
             answers={"/manager/component/save": {"status": 500}}),
@@ -495,7 +501,7 @@ MESSAGES = [
     Message("restore-refused", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: await'),
             "Restore of a snapshot, and the server refuses it", RESTORE, "error", "Snapshot not restored", (SNAPSHOT, "Invalid target"),
             answers={**SNAPSHOT_LIST, "/snapshot/restore": REFUSED}),
-    Message("restore-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: String'),
+    Message("restore-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not restored", lists: [{ items: [{ name: target, reason: exceptionReason'),
             "Restore of a snapshot, and no answer comes", RESTORE, "error", "Snapshot not restored", (SNAPSHOT, "Failed to fetch"),
             answers={**SNAPSHOT_LIST, "/snapshot/restore": {"fails": True}}),
     Message("restore-scheduled", ("snapshot.js", '{ kind: "done", title: "Snapshot restore scheduled"'), "Restore of a snapshot, accepted",
@@ -504,7 +510,7 @@ MESSAGES = [
     Message("remove-refused", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: await'),
             "Remove of a snapshot, and the server refuses it", REMOVE, "error", "Snapshot not removed", (SNAPSHOT, "Invalid target"),
             answers={**SNAPSHOT_LIST, "/snapshot/remove": REFUSED}),
-    Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: String'),
+    Message("remove-unanswered", ("snapshot.js", '{ kind: "error", title: "Snapshot not removed", lists: [{ items: [{ name: target, reason: exceptionReason'),
             "Remove of a snapshot, and no answer comes", REMOVE, "error", "Snapshot not removed", (SNAPSHOT, "Failed to fetch"),
             answers={**SNAPSHOT_LIST, "/snapshot/remove": {"fails": True}}),
     Message("backup-failed", ("snapshot.js", '{ kind: "error", title: "Snapshot not saved"'), "Save snapshot, and the server cannot write it",

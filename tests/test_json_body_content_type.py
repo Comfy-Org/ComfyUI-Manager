@@ -127,7 +127,7 @@ def script_calls():
     found = []
     for path in sorted(JS_DIR.glob("*.js")):
         source = path.read_text(encoding="utf-8")
-        for match in re.finditer(r"\bfetch(?:Api|Data)\(", source):
+        for match in re.finditer(r"\b(?:fetchApi|fetchData|managerFetch)\(", source):
             pos, depth, commas = match.end(), 1, []
             while depth:
                 skipped = _skip_literal(source, pos)
@@ -143,7 +143,11 @@ def script_calls():
     return found
 
 
-PASSES_ITS_OPTIONS_ON = [("common.js", "fetchData(route, options)"), ("common.js", "fetchApi(route, options)")]
+PASSES_ITS_OPTIONS_ON = [
+    ("common.js", "fetchApi(`/manager/auth/${path}`, options)"),
+    ("common.js", "managerFetch(route, options, action_label)"), ("common.js", "fetchApi(route, options)"), ("common.js", "fetchApi(route, options)"),
+    ("common.js", "fetchData(route, options, action_label)"), ("common.js", "managerFetch(route, options, action_label)"), ("common.js", "fetchApi(route, options)"),
+]
 
 
 def test_the_options_of_a_call_are_written_where_it_is_made():

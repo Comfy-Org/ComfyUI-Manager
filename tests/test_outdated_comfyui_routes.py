@@ -27,7 +27,8 @@ def routes_of(path):
     return found
 
 
-ROUTES = [route for path in sorted(GLOB_DIR.glob("*.py")) for route in routes_of(path)]
+ROUTES_ONLY_WITH_THE_LOGIN_ON = "manager_login_routes"
+ROUTES = [route for path in sorted(GLOB_DIR.glob("*.py")) if path.stem != ROUTES_ONLY_WITH_THE_LOGIN_ON for route in routes_of(path)]
 REQUESTS = [(prefix, method, path) for prefix in PREFIXES for method, path, _, _ in ROUTES]
 
 

@@ -46,7 +46,8 @@ STAND_INS = {
                 const text = typeof answer == 'string' ? answer : JSON.stringify(answer);
                 const type = window.contentTypes?.[route] ?? (typeof answer == 'string' ? null : 'application/json');
                 return {status, ok: status < 300, statusText: '', headers: new Headers(type ? {'Content-Type': type} : {}),
-                        json: async () => window.unreadable?.includes(route) ? JSON.parse(text) : answer, text: async () => text};
+                        json: async () => window.unreadable?.includes(route) ? JSON.parse(text) : answer, text: async () => text,
+                        clone() { return this; }};
             }
             async getNodeDefs() { return {}; }
         }

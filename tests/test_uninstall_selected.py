@@ -39,6 +39,7 @@ def uninstall_selected(start_status, body="async () => ''"):
             requests.push(request);
             return {status: route === '/manager/queue/start' ? %s : 200, statusText: '', headers: new Headers({'Content-Type': 'text/plain'}), text: %s};
         }};
+        const managerFetch = api.fetchApi;
         const customConfirm = async () => true;
         const show_message = (text) => messages.push(text);
         %s

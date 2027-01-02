@@ -6,6 +6,9 @@ Handles migration from legacy paths to new __manager path structure.
 import os
 import configparser
 
+from manager_config_writer import without_token
+from manager_login import SessionRule, read_login_session, session_rule
+
 # Startup notices for notice board
 startup_notices = []  # List of (message, level) tuples
 
@@ -296,24 +299,28 @@ def _move_legacy_to_backup(legacy_dir, manager_files_path):
 MIGRATED_SETTINGS = {
     'security_level', 'network_mode', 'db_mode', 'preview_method', 'share_option', 'component_policy',
     'update_policy', 'use_uv', 'file_logging', 'always_lazy_install', 'default_cache_as_channel_url',
-    'model_download_by_agent', 'downgrade_blacklist', 'windows_selector_event_loop_policy',
+    'model_download_by_agent', 'downgrade_blacklist', 'windows_selector_event_loop_policy', 'login_session',
 }
 
 VALUES_WRITTEN_BY_DEFAULT = {'false', '', 'https://raw.githubusercontent.com/ltdrdata/comfyui-manager/main'}
 
 
 def _migrate_config_with_security_check(legacy_path, new_path):
+    login_session = read_login_session(legacy_path)
+    login_is_on = session_rule(login_session) is not SessionRule.DISABLE
     legacy = configparser.ConfigParser(interpolation=None)
     try:
         legacy.read(legacy_path)
     except Exception as e:
-        print(f"[ComfyUI-Manager] WARNING: Failed to parse config.ini: {e}")
+        print(f"[ComfyUI-Manager] WARNING: Failed to parse config.ini: {without_token(str(e))}")
         print("  - Creating fresh config with default settings.")
         add_startup_notice(
             "[MIGRATION] Failed to parse legacy config. Using defaults.",
             level='warning'
         )
-        return  # Skip migration, let Manager create fresh config
+        if not login_is_on:
+            return  # Skip migration, let Manager create fresh config
+        legacy.clear()  # the parser keeps what it read before the error
 
     config = configparser.ConfigParser(interpolation=None)
     if 'default' in legacy:
@@ -373,6 +380,9 @@ def _migrate_config_with_security_check(legacy_path, new_path):
             )
         else:
             print(f"  - Security level: {current_level!r} (no change needed)")
+
+    if login_is_on:
+        config.read_dict({'default': {'login_session': login_session}})
 
     # Ensure directory exists
     os.makedirs(os.path.dirname(new_path), exist_ok=True)

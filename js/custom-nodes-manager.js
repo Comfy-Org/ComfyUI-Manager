@@ -5,11 +5,11 @@ import { buildGuiFrameCustomHeader,  createSettingsCombo } from "./comfyui-gui-b
 
 import {
 	manager_instance, rebootAPI, install_via_git_url,
-	fetchData, md5, icons, show_message, customConfirm, customAlert, customPrompt,
-	sanitizeHTML, textOfHTML, sanitizeUrl, infoToast, showTerminal, askAfterRestart,
+	fetchData, managerFetch, md5, icons, show_message, customConfirm, customAlert, customPrompt,
+	sanitizeHTML, textOfHTML, sanitizeUrl, infoToast, showTerminal, stopQueue, askAfterRestart,
 	storeColumnWidth, restoreColumnWidth, getTimeAgo, copyText, loadCss,
 	showPopover, hidePopover, getWorkflowNodeTypes, findPackageByCnrId, analyzeWorkflowUsage, createFlyover, leven,
-	generateUUID, getDialogTheme, failureOf, failureReason, outcomeKind, NO_CONNECTION, show_no_connection
+	generateUUID, getDialogTheme, failureOf, failureReason, outcomeKind, noAnswerReason, show_no_connection
 } from  "./common.js";
 
 // https://cenfun.github.io/turbogrid/api.html
@@ -541,10 +541,7 @@ export class CustomNodesManager {
 			},
 
 			".cn-manager-stop": {
-				click: () => {
-					api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
-					infoToast('Cancel', 'Remaining tasks will stop after completing the current task.');
-				}
+				click: () => stopQueue()
 			},
 
 			".cn-manager-used-in-workflow": {
@@ -829,11 +826,11 @@ export class CustomNodesManager {
 
 		let response;
 		try {
-			response = await api.fetchApi(`/customnode/import_fail_info`, {
+			response = await managerFetch(`/customnode/import_fail_info`, {
 										method: 'POST',
 										headers: { 'Content-Type': 'application/json' },
 										body: JSON.stringify(info)
-									});
+									}, "Import failed");
 		}
 		catch(exception) {
 			show_no_connection(exception);
@@ -1401,7 +1398,7 @@ export class CustomNodesManager {
 	async loadNodes(node_packs) {
 		const mode = manager_instance.datasrc_combo.value;
 		this.showStatus(`Loading node mappings (${mode}) ...`);
-		const res = await fetchData(`/customnode/getmappings?mode=${mode}`);
+		const res = await fetchData(`/customnode/getmappings?mode=${mode}`, {}, "Custom Nodes Manager");
 		if (res.error) {
 			console.log(res.error);
 			return;
@@ -1561,10 +1558,10 @@ export class CustomNodesManager {
 		const encoded_node_id = encodeURIComponent(node_id);
 		try {
 			if(is_enable) {
-				res = await api.fetchApi(`/customnode/disabled_versions/${encoded_node_id}`, { cache: "no-store" });
+				res = await managerFetch(`/customnode/disabled_versions/${encoded_node_id}`, { cache: "no-store" }, "Enable");
 			}
 			else {
-				res = await api.fetchApi(`/customnode/versions/${encoded_node_id}`, { cache: "no-store" });
+				res = await managerFetch(`/customnode/versions/${encoded_node_id}`, { cache: "no-store" }, "Select Version");
 			}
 		}
 		catch(exception) {
@@ -1612,8 +1609,8 @@ export class CustomNodesManager {
 		}
 	}
 
-	async alertIfQueueBusy() {
-		let stats = await api.fetchApi('/manager/queue/status');
+	async alertIfQueueBusy(action_label) {
+		let stats = await managerFetch('/manager/queue/status', {}, action_label);
 		stats = await stats.json();
 		if(stats.is_processing) {
 			customAlert(`[ComfyUI-Manager] There are already tasks in progress. Please try again after it is completed. (${stats.done_count}/${stats.total_count})`);
@@ -1623,11 +1620,11 @@ export class CustomNodesManager {
 
 	async installNodes(list, btn, title, selected_version) {
 		try {
-			if(await this.alertIfQueueBusy()) {
+			const { target, label, mode} = btn;
+
+			if(await this.alertIfQueueBusy(label)) {
 				return;
 			}
-
-			const { target, label, mode} = btn;
 
 			if(mode === "uninstall") {
 				title = title || (list.length === 1 ? "1 nodepack" : `${list.length} nodepacks`);
@@ -1656,7 +1653,7 @@ export class CustomNodesManager {
 					return;
 				}
 
-			if(await this.alertIfQueueBusy()) {
+			if(await this.alertIfQueueBusy(label)) {
 				return;
 			}
 			}
@@ -1664,12 +1661,12 @@ export class CustomNodesManager {
 			target.classList.add("cn-btn-loading");
 			this.showError("");
 
-			const policy = (mode == "install" || mode == "switch") ? await api.fetchApi('/manager/policy/dependency') : undefined;
+			const policy = (mode == "install" || mode == "switch") ? await managerFetch('/manager/policy/dependency', {}, label) : undefined;
 			// a setting that the server does not tell is taken as "ask"
 			if(policy && (!policy.ok || await policy.text() == "ask")) {
 				const status = this.element.querySelector(".cn-manager-status").innerHTML;
 				const question = dependencyQuestion(await this.checkDependencies(list, selected_version));
-				if((question && !await show_message(question)) || await this.alertIfQueueBusy()) {
+				if((question && !await show_message(question)) || await this.alertIfQueueBusy(label)) {
 					target.classList.remove("cn-btn-loading");
 					this.showStatus(status);
 					return;
@@ -1680,7 +1677,7 @@ export class CustomNodesManager {
 			let errorMsg = "";
 			let failure;
 
-			await api.fetchApi('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+			await managerFetch('/manager/queue/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, label);
 
 			// Set install_context BEFORE per-item queue enqueue calls so that any
 			// server-side synchronous completion (e.g., sync enable of an inactive
@@ -1732,11 +1729,11 @@ export class CustomNodesManager {
 					api_mode = 'reinstall';
 				}
 
-				const res = await api.fetchApi(`/manager/queue/${api_mode}`, {
+				const res = await managerFetch(`/manager/queue/${api_mode}`, {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify(data)
-				});
+				}, label);
 
 				if (res.status != 200) {
 					// The title is already escaped by populate_markdown.
@@ -1758,13 +1755,13 @@ export class CustomNodesManager {
 				}
 			}
 			else {
-				await api.fetchApi('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+				await managerFetch('/manager/queue/start', { method: 'POST', headers: { 'Content-Type': 'application/json' } }, label);
 				this.showStop();
 				showTerminal();
 			}
 		}
 		catch(exception) {
-			this.showError(NO_CONNECTION);
+			this.showError(noAnswerReason(exception));
 			show_no_connection(exception);
 			this.element.querySelectorAll(".cn-btn-loading").forEach(button => button.classList.remove("cn-btn-loading"));
 			this.install_context = undefined;
@@ -1781,11 +1778,11 @@ export class CustomNodesManager {
 
 			this.showStatus(`Checking dependencies of ${item.title} ...`);
 
-			const res = await api.fetchApi('/customnode/dependency_changes', {
+			const res = await managerFetch('/customnode/dependency_changes', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ ...item.originalData, selected_version, channel: this.channel, mode: this.mode, ui_id: hash, skip_post_install: false })
-			});
+			}, "Install");
 
 			const name = textOfHTML(item.title);
 			const refusedAsTheInstallIs = [400, 403, 404].includes(res.status);
@@ -1824,7 +1821,7 @@ export class CustomNodesManager {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ mode, ui_id })
-		});
+		}, "Check Update");
 		// the answer to a request of an earlier check says nothing about the check that is waited for now
 		if(error && ui_id == this.checkId) {
 			this.resumeLoad?.();
@@ -2121,7 +2118,7 @@ export class CustomNodesManager {
 	async getMissingNodesLegacy(hashMap, missing_nodes) {
 		const mode = manager_instance.datasrc_combo.value;
 		this.showStatus(`Loading missing nodes (${mode}) ...`);
-		const res = await fetchData(`/customnode/getmappings?mode=${mode}`);
+		const res = await fetchData(`/customnode/getmappings?mode=${mode}`, {}, "Custom Nodes Manager");
 		if (res.error) {
 			this.showError(`Failed to get custom node mappings: ${sanitizeHTML(String(res.error))}`);
 			return;
@@ -2296,7 +2293,7 @@ export class CustomNodesManager {
 		this.showStatus(`Loading nodepacks (${mode}) ...`);
 
 		// a server that was not restarted since its update still fetches every repository without skip_update
-		const res = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`);
+		const res = await fetchData(`/customnode/getlist?mode=${mode}&skip_update=true`, {}, "Custom Nodes Manager");
 		if (res.error) {
 			this.showError(res.status === 403 && res.detail ? sanitizeHTML(res.detail) : "Failed to get nodepack list.");
 			this.hideLoading();
