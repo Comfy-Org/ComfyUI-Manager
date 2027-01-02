@@ -64459,6 +64459,54 @@
             ],
             "install_type": "unzip",
             "description": "This is a node to convert an image into a CMYK Halftone dot image."
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-ComfyUI-Vidu-S3",
+            "id": "bsai-comfyui-vidu-s3",
+            "reference": "https://github.com/xm6018924/BSAI-ComfyUI-Vidu-S3",
+            "files": [
+                "https://github.com/xm6018924/BSAI-ComfyUI-Vidu-S3"
+            ],
+            "install_type": "git-clone",
+            "description": "Vidu S3 avatar and video-editing nodes: engine config, prompt timeline, avatar / editing / live (microphone) nodes on a single 24 GB GPU.",
+            "tags": [
+                "comfyui",
+                "video",
+                "avatar"
+            ]
+        },
+        {
+            "author": "xm6018924",
+            "title": "BSAI-Comfyui-Mosaic-Restore",
+            "id": "bsai-comfyui-mosaic-restore",
+            "reference": "https://github.com/xm6018924/BSAI-Comfyui-Mosaic-Restore",
+            "files": [
+                "https://github.com/xm6018924/BSAI-Comfyui-Mosaic-Restore"
+            ],
+            "install_type": "git-clone",
+            "description": "Mosaic (pixelated) region auto-detection, local super-resolution restore and feathered paste-back; pixels outside the mosaic area are untouched.",
+            "tags": [
+                "comfyui",
+                "image",
+                "restore"
+            ]
+        },
+        {
+            "author": "xm6018924",
+            "title": "ComfyUI_PoseOutfitLocal",
+            "id": "comfyui-poseoutfitlocal",
+            "reference": "https://github.com/xm6018924/ComfyUI_PoseOutfitLocal",
+            "files": [
+                "https://github.com/xm6018924/ComfyUI_PoseOutfitLocal"
+            ],
+            "install_type": "git-clone",
+            "description": "Local stand-ins for the pose / outfit reference helper nodes: OptionalGarmentReference and PosePromptControl, no image upload required.",
+            "tags": [
+                "comfyui",
+                "image",
+                "conditioning"
+            ]
         }
     ]
 }
